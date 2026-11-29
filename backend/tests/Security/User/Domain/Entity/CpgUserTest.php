@@ -356,4 +356,48 @@ final class CpgUserTest extends TestCase
         yield 'revendication présente, mot de passe jamais changé' => [0, 0, false];
         yield 'revendication d\'une version qui n\'existe pas encore' => [0, 1, true];
     }
+
+    /**
+     * Une revendication de compte absente (`null`) est celle d'un jeton émis
+     * avant le déploiement de #732 : toléré, le temps de sa durée de vie.
+     */
+    public function testAnAbsentAccountClaimIsNotAnotherAccount(): void
+    {
+        $user = new CpgUser('jane', 'hashed-password');
+
+        self::assertFalse($user->claimsAnotherAccount(null));
+    }
+
+    public function testTheAccountsOwnIdentifierIsNotAnotherAccount(): void
+    {
+        $user = new CpgUser('jane', 'hashed-password');
+
+        self::assertFalse($user->claimsAnotherAccount($user->getId()->toRfc4122()));
+    }
+
+    /** Un compte supprimé puis recréé sous le même nom a un autre UUID v7 : le jeton de l'ancien ne sert pas le nouveau (#732). */
+    public function testAnotherUuidV7IsAnotherAccount(): void
+    {
+        $recreated = new CpgUser('jane', 'hashed-password');
+        $deleted = new CpgUser('jane', 'hashed-password');
+
+        self::assertTrue($recreated->claimsAnotherAccount($deleted->getId()->toRfc4122()));
+    }
+
+    /** Toute chaîne qui n'est pas l'identifiant exact du compte en désigne un autre, lisible ou non. */
+    #[DataProvider('unreadableAccountClaims')]
+    public function testAnyStringThatIsNotTheExactIdentifierIsAnotherAccount(string $claimed): void
+    {
+        $user = new CpgUser('jane', 'hashed-password');
+
+        self::assertTrue($user->claimsAnotherAccount($claimed));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function unreadableAccountClaims(): iterable
+    {
+        yield 'un entier en chaîne' => ['42'];
+        yield 'la chaîne vide' => [''];
+        yield 'un nom d\'utilisateur' => ['jane'];
+    }
 }

@@ -394,6 +394,28 @@ class CpgUser implements UserInterface, PasswordAuthenticatedUserInterface, Acco
         return ($claimedVersion ?? 0) !== $this->credentialsVersion;
     }
 
+    /**
+     * L'identifiant de compte qu'une session déclare (la revendication `aid` de
+     * son JWT) désigne-t-il **un autre compte** que celui-ci ? Le fournisseur
+     * recharge par nom d'utilisateur : le jeton d'un compte supprimé, puis recréé
+     * sous le même nom, arrive ici avec l'UUID de l'ancien (#732).
+     *
+     * `null` — pas de revendication — est **toléré** (faux) : un JWT émis avant
+     * le déploiement de #732 n'en porte pas, et le refuser ferait sauter chaque
+     * session ouverte à ce moment. La tolérance a une borne : ces jetons meurent
+     * au plus tard `token_ttl` + `clock_skew` après le déploiement ; un jeton émis
+     * après porte toujours la revendication.
+     *
+     * Toute **chaîne** qui n'est pas l'identifiant exact du compte (forme RFC 4122)
+     * en désigne un autre — un UUID différent, mais aussi une valeur illisible
+     * (`''`, `'42'`, un nom) : on ne cherche pas à la comprendre. Une revendication
+     * qui n'est pas une chaîne n'arrive pas jusqu'ici, le lecteur la refuse avant.
+     */
+    public function claimsAnotherAccount(?string $claimedAccountId): bool
+    {
+        return null !== $claimedAccountId && $claimedAccountId !== $this->id->toRfc4122();
+    }
+
     public function eraseCredentials(): void
     {
         // Aucun champ en clair n'est jamais stocké sur l'entité : rien à effacer.

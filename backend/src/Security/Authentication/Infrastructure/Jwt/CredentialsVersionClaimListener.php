@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Security\Authentication\Infrastructure\Jwt;
 
 use App\Security\User\Domain\Entity\CpgUser;
+use App\Shared\Domain\Security\AccountIdClaim;
 use App\Shared\Domain\Security\CredentialsVersionClaim;
 use Lexik\Bundle\JWTAuthenticationBundle\Event\JWTCreatedEvent;
 use Lexik\Bundle\JWTAuthenticationBundle\Events;
@@ -35,6 +36,11 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
  * **Toujours posée, même à 0** : l'absence de revendication est celle d'un jeton
  * émis avant le déploiement (elle vaut 0, `CpgUser::claimsAStaleCredentialsVersion()`) ;
  * un jeton d'après, jamais sans elle.
+ *
+ * **Pose aussi l'identifiant du compte** (`AccountIdClaim`, #732), lu sur la même
+ * instance et pour la même raison : le fournisseur recharge par nom d'utilisateur,
+ * et le jeton d'un compte supprimé servirait le compte recréé sous le même nom.
+ * Un `BaseAccessUser` ne la reçoit pas : le `return` ci-dessus s'en charge.
  */
 #[AsEventListener(event: Events::JWT_CREATED)]
 final readonly class CredentialsVersionClaimListener
@@ -50,6 +56,7 @@ final readonly class CredentialsVersionClaimListener
         $event->setData([
             ...$event->getData(),
             CredentialsVersionClaim::NAME => $user->getCredentialsVersion(),
+            AccountIdClaim::NAME => $user->getId()->toRfc4122(),
         ]);
     }
 }

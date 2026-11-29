@@ -7,6 +7,7 @@ namespace App\Tests\Security\Authentication\Infrastructure\Jwt;
 use App\Security\Authentication\Infrastructure\Jwt\CredentialsVersionClaimListener;
 use App\Security\User\Domain\Entity\CpgUser;
 use App\Security\User\Domain\ValueObject\BaseAccessUser;
+use App\Shared\Domain\Security\AccountIdClaim;
 use App\Shared\Domain\Security\CredentialsVersionClaim;
 use Lexik\Bundle\JWTAuthenticationBundle\Event\JWTCreatedEvent;
 use PHPUnit\Framework\TestCase;
@@ -52,5 +53,31 @@ final class CredentialsVersionClaimListenerTest extends TestCase
         (new CredentialsVersionClaimListener())($event);
 
         self::assertSame(['guest' => true], $event->getData());
+    }
+
+    /**
+     * Le jeton porte aussi l'identifiant du compte (#732) : le fournisseur
+     * recharge par nom d'utilisateur, un compte supprimé puis recréé sous le même
+     * nom serait servi par le jeton de l'ancien.
+     */
+    public function testTheTokenCarriesTheIdentifierOfTheAccountItWasCreatedFor(): void
+    {
+        $account = new CpgUser('jane', 'hashed-password');
+        $event = new JWTCreatedEvent(['username' => 'jane'], $account);
+
+        (new CredentialsVersionClaimListener())($event);
+
+        self::assertSame($account->getId()->toRfc4122(), $event->getData()[AccountIdClaim::NAME] ?? null);
+        self::assertSame('jane', $event->getData()['username'], 'Les autres revendications sont intactes.');
+    }
+
+    /** L'accès de base n'a pas de compte (ADR 0003 D6) : son jeton ne porte aucun identifiant de compte. */
+    public function testTheBaseAccessTokenCarriesNoAccountIdentifier(): void
+    {
+        $event = new JWTCreatedEvent(['guest' => true], new BaseAccessUser('guest-0123'));
+
+        (new CredentialsVersionClaimListener())($event);
+
+        self::assertArrayNotHasKey(AccountIdClaim::NAME, $event->getData());
     }
 }
