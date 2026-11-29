@@ -278,7 +278,9 @@ paths:
     extends `AuthenticationException` directly, is not masked, and answers the same through its `getMessageKey()`. With
     `all` the deleted account would answer « Username could not be found. » (the `all` mutation was proved red by the
     indistinguishability test). `account_status` keeps the `UserNotFoundException` masked — the same test stays green
-    under it, measured — and only unmasks an `AccountStatusException`, which would then answer its own message. **Never
+    under it, measured — and only unmasks an `AccountStatusException`, which would then answer its own message. The value
+    itself is pinned by `ExposeSecurityErrorsIsPinnedTest`, read by reflection on the `AuthenticatorManager` of each of the
+    four firewalls (`api`, `login`, `mcp`, `oauth`), where Symfony consults it — red under `account_status`, measured. **Never
     change this value, never make `SessionOfAnotherAccountException`
     a `CustomUserMessage*` exception nor change its message key, without rereading #732.**
   - **Every refusal is audited** (`session-refused-for-another-account`, `.claude/rules/security-authentication-audit.md`);
