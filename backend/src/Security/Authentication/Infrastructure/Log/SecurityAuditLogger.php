@@ -277,6 +277,14 @@ final readonly class SecurityAuditLogger implements SecurityAuditLoggerInterface
         ]);
     }
 
+    public function sessionRefusedForAnotherAccount(CpgUser $account, ?string $presentedAccountId): void
+    {
+        $this->record('session-refused-for-another-account', 'Session refused: issued to another account.', [
+            ...$this->account($account),
+            'presentedAccountId' => $presentedAccountId,
+        ]);
+    }
+
     public function mcpClientRegistered(string $clientId, string $registration, AuditOrigin $origin): void
     {
         // Acteur forcé à `console` pour une commande lancée à la main, comme

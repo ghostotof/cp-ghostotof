@@ -950,6 +950,43 @@ final class SecurityAuditLoggerTest extends TestCase
     }
 
     /**
+     * #732 : le compte courant par son UUID (celui que le nom d'utilisateur a
+     * rechargé), l'identifiant que le jeton présentait, l'auteur `anonymous` (le
+     * refus précède l'authentification) — ni jeton ni identifiant de connexion.
+     * Une revendication illisible : `presentedAccountId` est `null`.
+     */
+    public function testSessionRefusedForAnotherAccountNamesBothAccountsButNotTheUsername(): void
+    {
+        $this->pushRequest('/api/me', 'GET');
+        $jane = new CpgUser('jane', 'hashed-password');
+        $presented = Uuid::v7()->toRfc4122();
+
+        $this->auditLogger->sessionRefusedForAnotherAccount($jane, $presented);
+
+        $record = $this->singleRecord();
+        self::assertSame([
+            'event' => 'session-refused-for-another-account',
+            'userId' => $jane->accountId(),
+            'presentedAccountId' => $presented,
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/me',
+        ], $record->context);
+        self::assertStringNotContainsString('jane', json_encode([$record->message, $record->context], \JSON_THROW_ON_ERROR));
+    }
+
+    public function testSessionRefusedForAnotherAccountWithAnUnreadableClaimHasNoPresentedId(): void
+    {
+        $this->pushRequest('/api/me', 'GET');
+
+        $this->auditLogger->sessionRefusedForAnotherAccount(new CpgUser('jane', 'hashed-password'), null);
+
+        $context = $this->singleRecord()->context;
+        self::assertArrayHasKey('presentedAccountId', $context);
+        self::assertNull($context['presentedAccountId']);
+    }
+
+    /**
      * Hors requête HTTP (commande, handler Messenger) : ni IP ni chemin, mais
      * l'événement sort quand même — l'absence de requête n'est pas une raison
      * de perdre la trace.
@@ -1058,6 +1095,7 @@ final class SecurityAuditLoggerTest extends TestCase
         $this->auditLogger->mcpAccessTokenRefused(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'), 'token-expired');
         $this->auditLogger->mcpGrantRefused(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'), 'refresh_token', 'token-refused', 'https://client.example.test/metadata.json');
         $this->auditLogger->sessionRefusedAfterCredentialsChange($invited, 0);
+        $this->auditLogger->sessionRefusedForAnotherAccount($invited, Uuid::v7()->toRfc4122());
         $this->auditLogger->mcpClientMetadataRefused('client.example.test', 'address-blocked');
         $this->auditLogger->mcpClientRowNotAdmitted('client.example.test');
         $this->auditLogger->mcpClientRegistered('client-public-id', 'manual', AuditOrigin::Request);
@@ -1066,7 +1104,7 @@ final class SecurityAuditLoggerTest extends TestCase
         $this->auditLogger->mcpClientRemoved('client-public-id', 'manual', 1);
 
         $records = $this->handler->getRecords();
-        self::assertCount(36, $records);
+        self::assertCount(37, $records);
 
         foreach ($records as $record) {
             $serialized = json_encode([$record->message, $record->context, $record->extra], \JSON_THROW_ON_ERROR);

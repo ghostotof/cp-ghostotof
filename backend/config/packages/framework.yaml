@@ -90,6 +90,13 @@ framework:
         # du client, déjà tracée par « Authenticator failed. » (`security`).
         App\Security\Authentication\Infrastructure\Security\SessionPredatesPasswordChangeException:
             log_level: info
+        # JWT de session obtenu par un autre compte que celui que son nom
+        # recharge (#732) : même cas que ci-dessus — levée par un écouteur de
+        # CheckPassportEvent du firewall `api`, rendue en 401 par Lexik sans
+        # atteindre logKernelException. Une erreur du client, déjà tracée par
+        # `session-refused-for-another-account` (`security_audit`).
+        App\Security\Authentication\Infrastructure\Security\SessionOfAnotherAccountException:
+            log_level: info
         # Jeton d'accès MCP refusé sur /api/mcp (#648) : même cas que
         # ci-dessus. Levée par McpBearerAuthenticator, rattrapée par
         # l'AuthenticatorManager du firewall `mcp`, rendue en 401
