@@ -4,8 +4,10 @@
 
 ## Où en est le ticket
 
-- **État au 2026-11-29** : rien d'implémenté. **Prochaine action : étape 04**. Un agent `opus`, effort
-  `medium` (défaut de cpg-dev, sans `-hme`), écrit `tasks/plan-732-suivis.md` avec `superpowers:writing-plans`.
+- **État au 2026-11-29** : rien d'implémenté. **Étape 04 en cours** : un agent `fable`, effort `high` (choix
+  explicite de l'utilisateur à la reprise, au lieu du défaut `opus`/`medium`), écrit `tasks/plan-732-suivis.md`
+  avec `superpowers:writing-plans`. Il rend au fil principal, pour chaque point, le choix entre corriger et
+  accepter la limite.
 - Ticket : #732, « Spec 0007 — Suivi : relectures de « Mes connexions MCP » (#650) ». Parent #379, phase 2.
   Préalable de la tâche 14 (#653). Spec : `.claude/specs/0007-mcp-server.md`.
 - Branche : `feature/spec-0007-732-suivis`, coupée le 2026-11-29 de `origin/feature/379-mcp-paliers`, tête
