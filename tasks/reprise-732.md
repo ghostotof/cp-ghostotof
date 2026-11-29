@@ -91,7 +91,18 @@
   dans `paths:` ; règle audit : `presentedAccountId` à `null` hors UUID, sentinelle 37 vérifiée ; ADR 0003 ; registre RGPD
   §3.3 et §6, en-tête de révision). `check-claude-rules.sh` passe, plus aucun « 129 ». **Écrit pour la PR** : la durée de
   conservation du §6 du registre n'est pas chiffrée (« à confirmer auprès de l'hébergeur »), déjà le cas avant #732.
-- **En cours** : relecture de la micro-série 3 (`/code-review medium diff ca1ac0b0...HEAD`). Plan d'origine de la tâche 4 :
+- **Micro-série 3 relue** (`/code-review medium diff ca1ac0b0...HEAD`, point fixe `07eb4a2a`) : 7 constats, tous faibles,
+  aucun défaut de comportement : **boucle de la micro-série 3 close**. Vérifiés sur le vendor : Lexik pose son propre
+  chargeur dans le `UserBadge` (`JWTAuthenticator.php:105`), donc `UserProviderListener` ne fait rien
+  (`UserProviderListener.php:42`) et le compte est chargé au premier `getUser()`, à 300 ; `--ttl 0` produit un jeton
+  sans `exp` (`GenerateTokenCommand.php:81`) ; `SessionOfAnotherAccountException` n'est **pas** masquée par
+  `expose_security_errors` (ni `UserNotFoundException` ni `AccountStatusException`, `AuthenticatorManager.php:270`) : son
+  « Invalid credentials. » vient de son `getMessageKey()`, le masquage ne sert qu'au compte supprimé. Corrigés en
+  **micro-série 4** (textes, un commentaire de test) : le chargeur, les deux enregistrements 2048/1024, le mécanisme de
+  l'oracle temporel (comparaison + écriture d'audit au même écouteur), le jeton `--ttl 0` d'avant #732 sans borne
+  jusqu'à #784, « absente » retirée de `presentedAccountId` (règle audit, registre), le commentaire de `security.yaml`.
+  **Écrit pour la PR** : un `aid` en majuscules du compte lui-même est refusé (théorique, aucun émetteur ne l'écrit ainsi).
+- **En cours** : micro-série 4. Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
