@@ -6,7 +6,8 @@
 
 - **État au 2026-11-29** : rien d'implémenté. **Étape 04 close** : plan `tasks/plan-732-suivis.md` (commit
   `957021db`, agent `fable`/`high`, choix explicite de l'utilisateur). Arbitrages tranchés (voir « Décisions »).
-  **Prochaine action** : étape 05, tâche 1 du plan (découpe de `security-user.md`), agent `sonnet`/`high`.
+  **En cours** : étape 05, tâche 1 du plan (découpe de `security-user.md`), agent `sonnet`/`high`, lancé sur
+  `2bf7fff4`.
   Avant les tâches 3 et 4 (sensibles), relire leur plan.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
   `RateLimiterLockFailureListener` (priorité 16) passe avant l'écouteur de la tâche 3 ; trois classes de la
