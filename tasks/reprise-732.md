@@ -40,7 +40,19 @@
   à l'interblocage dans les deux règles, l'ordre des écouteurs épinglé sur le vrai répartiteur
   (`TokenEndpointFailureListenerPriorityTest`, rouge par mutation à -97), les `{@see}` complets, et le commentaire de
   la garde de terminaison.
-- **En cours** : relecture de la micro-série, `/code-review medium diff 05850dfd...HEAD`. Ensuite, la tâche 4.
+- **Micro-série 1 relue** (`diff 05850dfd...HEAD`, point fixe `66cdfdea`) : aucun défaut de comportement, rien de
+  critique, haut ni moyen, **la boucle de la série 1 est close**. Dans les constats faibles, ce qui avait un risque réel
+  est corrigé en micro-série 2, dans le fil principal (texte et commentaires seulement) : la limite du COMMIT perdu
+  étendue à l'échange de code (rejeu prouvé, `code-replay`), « may present it again », le commentaire de
+  terminaison, les `{@see}`. Gardes vertes : `CommentedClassNamesExist`, `ImportsStaySorted`, PHPStan, règles.
+  Retiré : citer un test depuis `src/` est un usage du dépôt (`AuthCookieFactory.php:49`). **Écrits pour la PR** :
+  dans `TokenEndpointFailureListenerPriorityTest`, une position écrasée si deux écouteurs ont la même classe, et la
+  valeur -64 non épinglée (seul l'ordre l'est) ; les longues lignes des deux règles retouchées.
+  Pas de relecture de la micro-série 2 : elle ne touche que du texte, et la relecture avant la PR couvrira la branche.
+- **En cours** : tâche 4 (point 5, `aid`, sensible), découpée en deux agents (plus de 4 fichiers) :
+  **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
+  **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
+  relue avec l'auditeur sécurité, car elle touche l'authentification.
 - Plan de la tâche 4 relu : seul le pare-feu `api` a `jwt: ~` (`oauth` n'a pas d'authentificateur), donc
   l'écouteur sur le seul dispatcher `api`, à la priorité 129, couvre tous les endroits où un JWT est accepté.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
