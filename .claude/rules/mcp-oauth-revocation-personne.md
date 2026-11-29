@@ -7,6 +7,7 @@ paths:
   - "backend/src/Mcp/Connection/Domain/Exception/ConsentAccountChangedException.php"
   - "backend/src/Mcp/Connection/Presentation/Controller/OwnMcpConnectionsController.php"
   - "backend/src/Mcp/Connection/Domain/Exception/McpConnectionNotFoundException.php"
+  - "backend/src/Mcp/Connection/Domain/Exception/ReauthenticationRequiredException.php"
   - "backend/src/Mcp/Connection/Infrastructure/Doctrine/RevocationOutsideTransactionException.php"
   - "backend/src/Shared/Application/Security/AccountMcpConnectionsRevokerInterface.php"
   - "backend/src/Shared/Application/Security/AccountAccessWithdrawal.php"
@@ -398,6 +399,15 @@ The first delivery listed three; review R1, R1b and R2 **lifted two of them** an
    would stay correct: `isExpiredAt()` decides, never the SQL; `ConnectionLifetimesTest` pins the value.
 8. **`CpgUserRepository::upgradePassword()` revokes nothing**, by design: same secret.
 9. **Roles edited by hand in SQL are not covered.** Judged at use.
+10. **`ReauthenticationRequiredException::afterAPasswordChange()` shares the `type` `reauthentication-required`
+    with the ten-minute refusal** (#732, CR7; accepted by the author's arbitration on the plan of #732). The
+    consent page would tell a person whose session a password change closed that its authentication is more
+    than ten minutes old. Unreachable over HTTP since R1b: `/api/oauth/consent` sits behind the `api` firewall,
+    whose `SessionBeforePasswordChangeRefusalListener` refuses that session first (the common 401 of an ended
+    session); only `ConsentService` called directly reaches it, which `ConsentServiceTest` and
+    `AccountWideRevocationTest` pin. A `type` of its own would cost an exception, a frontend error, a message
+    in both locales and their tests, for a text nobody can be shown. Revisit if the consent ever leaves the
+    `api` firewall or re-reads the account.
 
 ## Tests
 
