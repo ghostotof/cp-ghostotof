@@ -4,10 +4,17 @@
 
 ## Où en est le ticket
 
-- **État au 2026-11-29** : rien d'implémenté. **Étape 04 en cours** : un agent `fable`, effort `high` (choix
-  explicite de l'utilisateur à la reprise, au lieu du défaut `opus`/`medium`), écrit `tasks/plan-732-suivis.md`
-  avec `superpowers:writing-plans`. Il rend au fil principal, pour chaque point, le choix entre corriger et
-  accepter la limite.
+- **État au 2026-11-29** : rien d'implémenté. **Étape 04 close** : plan `tasks/plan-732-suivis.md` (commit
+  `957021db`, agent `fable`/`high`, choix explicite de l'utilisateur). **Prochaine action** : faire trancher par
+  l'utilisateur les questions ouvertes du plan (corriger ou accepter pour chaque point, voie A/B/C du point 6,
+  sous-choix du point 5, noms des règles découpées, manière de tester le worktree), puis lancer l'étape 05,
+  tâche 1 (découpe de `security-user.md`).
+- Point 1 : déjà corrigé par #748 (`PublicRouteIgnoresRefusedSessionListener`, tests existants), sous réserve
+  de l'accord de l'utilisateur.
+- Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
+  `RateLimiterLockFailureListener` (priorité 16) passe avant l'écouteur de la tâche 3 ; trois classes de la
+  couche Application importent une exception DBAL ; le nom `CredentialsVersionClaimListener` deviendra imprécis
+  après la tâche 4.
 - Ticket : #732, « Spec 0007 — Suivi : relectures de « Mes connexions MCP » (#650) ». Parent #379, phase 2.
   Préalable de la tâche 14 (#653). Spec : `.claude/specs/0007-mcp-server.md`.
 - Branche : `feature/spec-0007-732-suivis`, coupée le 2026-11-29 de `origin/feature/379-mcp-paliers`, tête
