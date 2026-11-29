@@ -226,7 +226,7 @@ paths:
   account or token re-read, the hash not recomputed, the audit written once after the COMMIT that succeeded); it then ends
   after the exchange that won (C1 `superseded`, C2 `password-changed`, one credentials-version increment). A second
   deadlock surfaces (a 500, as before). **The exchange side is not retried** (league, out of scope): the OAuth client gets
-  a 500 from the token endpoint, its code is left unexchanged and it presents it again. No `NOWAIT`, no pair lock before
+  a 500 `server_error` in the OAuth format from the token endpoint, its code is left unexchanged and it presents it again. No `NOWAIT`, no pair lock before
   league. Pinned by `AccountWideRevocationDeadlockTest` (one case per victim), the retry by `DoctrineDeadlockRetryTest` and
   `DeadlockRetryIntegrationTest`; the full statement in `.claude/rules/mcp-oauth-revocation-personne.md`, accepted limit 4.
   **Accepted limit, new** (#726): two simultaneous exchanges of

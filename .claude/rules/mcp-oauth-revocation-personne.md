@@ -365,8 +365,9 @@ The first delivery listed three; review R1, R1b and R2 **lifted two of them** an
    credentials-version increment, one `mcp-connection-revoked` line — C2's — and one `password-changed`, one
    `deadlock-retried` log line). A second deadlock surfaces (a 500, as before). Without the retry the administrator
    remedying a compromised password got a 500, the password unchanged and the connections alive: the remedy failed
-   silently. **The exchange side is not retried** (league, out of scope): the OAuth client gets a 500 from the token
-   endpoint, outside the OAuth format (no OAuth layer catches a `DriverException`), its code is left unexchanged
+   silently. **The exchange side is not retried** (league, out of scope): the OAuth client gets a 500 `server_error` in the OAuth
+   format from the token endpoint (`Infrastructure/Http/TokenEndpointFailureListener`, #732: any failure that is not an HTTP
+   exception, nothing of its cause in the body, still logged `critical` by the kernel), its code is left unexchanged
    (not revoked, `code_exchanged_at` null) and it presents it again; the revocation then ends with C1 and C2 both
    `password-changed`, two audit lines, no retry. No `NOWAIT`, no pair lock before league. **Where the retry lives**: a
    port `Shared/Application/DeadlockRetryInterface::retryOnce(Closure(bool $isRetry): T)` and its adapter

@@ -163,7 +163,9 @@ paths:
   issued), so a failure midway rolls everything back: no orphan access token beside a code still
   exchangeable, no client deprived of its old refresh token without a new one
   (`TokenControllerTest::testAFailedExchange…`, `testAFailedRefresh…`, a database failure forced by a trigger
-  refusing `mcp_refresh_token` inserts, red without the transaction, measured). `DoctrineTransaction`'s
+  refusing `mcp_refresh_token` inserts, red without the transaction, measured). Such a failure answers a 500 `server_error` in the
+  OAuth format, never `problem+json` (`Infrastructure/Http/TokenEndpointFailureListener`, `kernel.exception` -64, #732; also pinned for
+  a `40P01` deadlock, with nothing of the cause in the body). `DoctrineTransaction`'s
   `wrapInTransaction()` closes the EntityManager on any exception, an ordinary `invalid_grant` included:
   harmless, the controller only renders afterwards. **A code presented as `refresh_token` is an
   `invalid_grant`** (`PayloadCheckedRefreshTokenGrant`): codes and refresh tokens share league's key, and a

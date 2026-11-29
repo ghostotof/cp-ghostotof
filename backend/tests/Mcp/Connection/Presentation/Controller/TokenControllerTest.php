@@ -497,7 +497,9 @@ final class TokenControllerTest extends WebTestCase
 
         $failed = $this->exchange($code);
 
-        self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $failed->getStatusCode());
+        // Une panne de la base répond au format OAuth (#732), pas en problem+json.
+        $this->assertOAuthError($failed, Response::HTTP_INTERNAL_SERVER_ERROR, 'server_error');
+        self::assertSame(['error', 'error_description'], array_keys($this->json($failed)));
         $this->assertNoTokenIssued();
         self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM mcp_authorization_code WHERE revoked_at IS NOT NULL'));
 
@@ -522,7 +524,8 @@ final class TokenControllerTest extends WebTestCase
 
         $failed = $this->refresh($issued['refresh_token']);
 
-        self::assertSame(Response::HTTP_INTERNAL_SERVER_ERROR, $failed->getStatusCode());
+        $this->assertOAuthError($failed, Response::HTTP_INTERNAL_SERVER_ERROR, 'server_error');
+        self::assertSame(['error', 'error_description'], array_keys($this->json($failed)));
         self::assertSame(1, $this->countRows('SELECT COUNT(*) FROM mcp_access_token'));
         self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM mcp_access_token WHERE revoked_at IS NOT NULL'));
         self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM mcp_refresh_token WHERE revoked_at IS NOT NULL'));
@@ -530,6 +533,33 @@ final class TokenControllerTest extends WebTestCase
         $this->allowRefreshTokenInserts();
         $retried = $this->refresh($issued['refresh_token']);
         self::assertSame(Response::HTTP_OK, $retried->getStatusCode(), substr((string) $retried->getContent(), 0, 500));
+    }
+
+    /**
+     * Un interblocage (40P01) abandonne l'échange : le client reçoit un
+     * `server_error` au format OAuth, sans rien de la cause (ni état SQL, ni
+     * message du pilote, ni nom de table), et peut présenter le même code
+     * une fois la panne levée (#732).
+     */
+    public function testAnExchangeAbortedByADeadlockAnswersServerErrorWithoutNamingItsCause(): void
+    {
+        $code = $this->grantedCode();
+        // Le déclencheur de panne, levé avec l'état SQL d'un interblocage : une vraie
+        // DeadlockException du pilote, sans service remplacé dans le conteneur (le
+        // client de test redémarre le noyau entre deux requêtes, un double y serait perdu).
+        $this->refuseRefreshTokenInserts(sqlState: '40P01');
+
+        $failed = $this->exchange($code);
+
+        $this->assertOAuthError($failed, Response::HTTP_INTERNAL_SERVER_ERROR, 'server_error');
+        foreach (['40P01', 'SQLSTATE', 'deadlock', 'mcp_'] as $leak) {
+            self::assertStringNotContainsStringIgnoringCase($leak, (string) $failed->getContent());
+        }
+        $this->assertNoTokenIssued();
+        self::assertSame(0, $this->countRows('SELECT COUNT(*) FROM mcp_authorization_code WHERE revoked_at IS NOT NULL'));
+
+        $this->allowRefreshTokenInserts();
+        self::assertSame(Response::HTTP_OK, $this->exchange($code)->getStatusCode());
     }
 
     /** Le code qu'un compte de confiance accorde à PLAIN_CLIENT_ID, enregistré pour l'occasion. */
@@ -564,15 +594,18 @@ final class TokenControllerTest extends WebTestCase
      * que celle du test. Retiré par allowRefreshTokenInserts(), et par le
      * tearDown quoi qu'il arrive.
      */
-    private function refuseRefreshTokenInserts(): void
+    private function refuseRefreshTokenInserts(string $sqlState = 'P0001'): void
     {
+        // Seule une constante du test entre dans la fonction : l'état SQL est
+        // refusé s'il n'a pas la forme d'un état (5 caractères), jamais échappé.
+        self::assertMatchesRegularExpression('/\A[0-9A-Z]{5}\z/', $sqlState);
         $connection = self::getContainer()->get(EntityManagerInterface::class)->getConnection();
-        $connection->executeStatement(<<<'SQL'
-            CREATE OR REPLACE FUNCTION mcp_test_refuse_refresh_token() RETURNS trigger LANGUAGE plpgsql AS $$
+        $connection->executeStatement(<<<SQL
+            CREATE OR REPLACE FUNCTION mcp_test_refuse_refresh_token() RETURNS trigger LANGUAGE plpgsql AS \$\$
             BEGIN
-                RAISE EXCEPTION 'panne de test : insertion refusée';
+                RAISE EXCEPTION 'panne de test : insertion refusée' USING ERRCODE = '{$sqlState}';
             END
-            $$
+            \$\$
             SQL);
         $connection->executeStatement(self::DROP_REFUSAL_TRIGGER);
         $connection->executeStatement('CREATE TRIGGER mcp_test_refuse_refresh_token BEFORE INSERT ON mcp_refresh_token FOR EACH ROW EXECUTE FUNCTION mcp_test_refuse_refresh_token()');
