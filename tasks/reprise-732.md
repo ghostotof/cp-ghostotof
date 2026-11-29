@@ -58,7 +58,13 @@
   `{"code":401,"message":"Invalid credentials."}`, cookies effacés). `make back-test` passe (6795 tests),
   `make back-quality` passe. Écart accepté : `log_level: info` dans `framework.yaml` (exigé par
   `ExceptionLogLevelCoverageTest`, comme pour `SessionPredatesPasswordChangeException`).
-- **En cours** : tâche 4b2 (règles, ADR 0003, `{@see}` de `AccountIdClaim`). Plan d'origine :
+- **Tâche 4b2 close** : `c0d489bb` (puce de `security-authentication-sessions.md`, 26 Ko, +5 chemins exacts ;
+  événement dans `-audit.md`, décompte de la sentinelle 36 → 37 ; amendement du 2026-11-29 de l'ADR 0003 et son
+  statut ; `{@see}` de `AccountIdClaim`). `check-claude-rules.sh` passe. Faits vérifiés : purge des invitations,
+  nom dérivé de l'adresse (`UsernameGenerator`), `token_ttl: 3600`. **Tâche 4 close, série 2 complète.**
+  Phrase proposée pour le résumé de l'ADR 0003 dans `.claude/CLAUDE.md` : à faire trancher.
+- **Prochaine étape** : relecture de la série 2, `/code-review medium diff 8596508c...HEAD` (+ auditeur sécurité à
+  faire trancher). Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
