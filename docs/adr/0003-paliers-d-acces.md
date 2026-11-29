@@ -372,8 +372,10 @@ avec les rôles du nouveau compte : les deux versions des identifiants valent 0,
   reste le nom d'utilisateur. L'accès de base émet un jeton sans compte, donc sans revendication ;
 - **chaque requête compare** cette revendication à l'identifiant du compte rechargé
   (`CpgUser::claimsAnotherAccount()`), sur le firewall `api` seul (`SessionOfAnotherAccountRefusalListener`, priorité
-  300 : sous le chargement du compte (`UserProviderListener`, 1024), au-dessus de `UserCheckerListener` (256) et du
-  jugement de `cv` (128), qui n'a pas de sens sur un autre compte). Aucun `user_checker` n'est configuré aujourd'hui,
+  300 : au-dessus de `UserCheckerListener` (256) et du jugement de `cv` (128), qui n'a pas de sens sur un autre
+  compte). Le compte n'est pas chargé par `UserProviderListener` (2048 et 1024), qui ne fait rien pour un JWT : le
+  `UserBadge` de Lexik porte son propre chargeur, appelé au premier `getUser()` du passeport, celui de cet écouteur ;
+  un compte supprimé échoue donc au même point qu'un compte recréé. Aucun `user_checker` n'est configuré aujourd'hui,
   mais un futur `UserChecker` qui refuserait un compte désactivé ou verrouillé ne doit jamais répondre avant le
   contrôle d'identité : sa réponse dirait quelque chose du compte recréé. Le
   consentement MCP, qui passe par ce firewall, est couvert. Rien n'est ajouté à lire : le passeport porte déjà le
@@ -381,17 +383,22 @@ avec les rôles du nouveau compte : les deux versions des identifiants valent 0,
 - **une revendication absente est servie** : un jeton émis avant le déploiement n'en porte pas, et le refuser ferait
   sauter chaque session ouverte à ce moment. La tolérance a une borne : l'arrêt du dernier pod d'avant
   #732 (un déploiement progressif, ou un `rollout undo`, peut encore signer des jetons sans `aid`), puis `token_ttl`
-  (3600) + `clock_skew` (5) ; seuls les jetons de `lexik:jwt:generate-token --ttl` y échappent, cette commande passant
-  par `JWT_CREATED`, donc portant `cv` et `aid`. Le suivi #784 retirera cette tolérance. Une revendication présente
+  (3600) + `clock_skew` (5). Les jetons de `lexik:jwt:generate-token` générés après le déploiement passent par
+  `JWT_CREATED` et portent `cv` et `aid` ; un jeton généré par cette commande sur un pod d'avant #732 n'a pas `aid`, et
+  avec `--ttl 0` pas d'`exp` non plus : la borne ne l'atteint pas, il reste servi jusqu'à ce que le suivi #784 retire
+  cette tolérance. Une revendication présente
   qui n'est pas une chaîne est refusée ;
 - **le refus est indiscernable d'un compte supprimé** : même statut, même corps
   (`{"code":401,"message":"Invalid credentials."}`), et le 401 d'une route protégée efface les deux cookies
-  (amendement du 2026-10-29) ; une route publique sert l'anonyme. Aucun oracle « ce nom existe de nouveau ». Ce corps est celui que rend `AuthenticatorManager` tant que
-  `expose_security_errors` vaut `none`, valeur désormais épinglée en tête de `security.yaml` pour tous les
-  environnements : `all` ou `account_status` diraient lequel des cas s'est produit, et cette valeur ne se change pas
-  sans relire #732. Un écart de temps d'environ 0,1 ms subsiste (le refus n'arrive pas au même instant que
-  l'échec d'un compte supprimé, dès `UserProviderListener`) : non exploitable à distance au regard de la gigue réseau,
-  accepté. Chaque refus est audité (`session-refused-for-another-account` : les deux identifiants, jamais le jeton ni le nom d'utilisateur).
+  (amendement du 2026-10-29) ; une route publique sert l'anonyme. Aucun oracle « ce nom existe de nouveau ». Pour le
+  compte supprimé, ce corps est celui que rend `AuthenticatorManager` tant que `expose_security_errors` vaut `none`
+  (il masque la `UserNotFoundException`), valeur désormais épinglée en tête de `security.yaml` pour tous les
+  environnements : avec `all` ou `account_status`, le compte supprimé répondrait « Username could not be found. ». Le
+  refus d'un autre compte n'est pas masqué : son exception rend le même message par son `getMessageKey()`. Ni cette
+  valeur ni ce message ne se changent sans relire #732. Un écart de temps subsiste : un compte supprimé échoue au
+  chargement, un compte recréé poursuit par la comparaison et l'écriture synchrone de la ligne d'audit, de l'ordre
+  d'une ligne de journal, non mesuré. Accepté : il faut déjà détenir un JWT signé de l'ancien compte, et la gigue
+  réseau le noie. Chaque refus est audité (`session-refused-for-another-account` : les deux identifiants, jamais le jeton ni le nom d'utilisateur).
 
 Ce que cela ne change pas : `POST /api/logout` n'écrit toujours aucun état, et **le risque accepté ci-dessus reste** — un
 jeton copié avant la déconnexion reste valable jusqu'à son `exp`, la clé de signature reste le coupe-circuit global, et

@@ -406,10 +406,11 @@ class CpgUser implements UserInterface, PasswordAuthenticatedUserInterface, Acco
      * l'arrêt du **dernier pod d'avant #732** (le déploiement est progressif, un
      * `rollout undo` compris : un pod ancien émet encore des jetons sans la
      * revendication), puis ces jetons meurent au plus tard `token_ttl` +
-     * `clock_skew` après. Hors de cette borne, seul un jeton fabriqué par
-     * `lexik:jwt:generate-token --ttl` (durée choisie par qui le lance) peut en être
-     * dépourvu ; un jeton émis par un pod d'après #732, cette commande comprise,
-     * porte toujours la revendication.
+     * `clock_skew` après. Cette borne ne couvre pas un jeton
+     * fabriqué par `lexik:jwt:generate-token` sur un pod d'avant #732 : sans
+     * revendication, et sans `exp` avec `--ttl 0`, il reste servi jusqu'au retrait de
+     * la tolérance (#784). Un jeton émis par un pod d'après #732, cette commande
+     * comprise, porte toujours la revendication.
      *
      * Toute **chaîne** qui n'est pas l'identifiant exact du compte (forme RFC 4122)
      * en désigne un autre — un UUID différent, mais aussi une valeur illisible

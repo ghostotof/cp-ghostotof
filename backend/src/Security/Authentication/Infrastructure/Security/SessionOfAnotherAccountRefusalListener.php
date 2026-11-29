@@ -47,10 +47,16 @@ use Symfony\Component\Uid\Uuid;
  * serait recopié sur chacun. SessionOfAnotherAccountRefusalListenerRegistrationTest
  * le pince.
  *
- * **Priorité 300** : sous UserProviderListener (1024), qui pose le chargeur de
- * compte du passeport — `getUser()` le charge à la demande, une seule fois, au
- * même prix que sous UserCheckerListener —, et **au-dessus** de UserCheckerListener
- * (256) et du jugement de la version des identifiants (128).
+ * **Priorité 300** : sous les deux enregistrements de UserProviderListener (2048,
+ * propre au firewall, et 1024, global), qui pour un JWT ne chargent rien : le
+ * `UserBadge` de Lexik porte son propre chargeur et UserProviderListener sort
+ * aussitôt quand il en trouve un. Le compte est donc chargé paresseusement, par ce
+ * chargeur, au **premier** `getUser()` du passeport, qui est celui de cet écouteur ;
+ * `UserBadge` le mémorise, UserCheckerListener (256) et le jugement de la version
+ * des identifiants (128) réutilisent l'instance, sans requête de plus. Un compte
+ * supprimé lève `UserNotFoundException` ici même, au même point qu'un compte
+ * recréé. L'écouteur est **au-dessus** de UserCheckerListener (256) et du jugement
+ * de la version des identifiants (128).
  *
  * Pourquoi avant UserCheckerListener : il ne refuse rien aujourd'hui pour un
  * `CpgUser` (le vérificateur du firewall est l'`InMemoryUserChecker` de Symfony, qui
@@ -82,9 +88,11 @@ use Symfony\Component\Uid\Uuid;
  * progressif, un `rollout undo` compris, et `k8s/base/backend-deployment.yaml` ne
  * déclare pas de `strategy`) : un pod ancien émet encore des jetons sans `aid`
  * pendant ce temps, puis ces jetons meurent au plus tard `token_ttl` + `clock_skew`
- * après. Hors de cette borne, seul un jeton fabriqué par `lexik:jwt:generate-token
- * --ttl` (durée choisie par la personne qui le lance) peut en être dépourvu : ceux de
- * cette commande passent par `JWT_CREATED` et portent `aid` depuis le déploiement.
+ * après. Les jetons de `lexik:jwt:generate-token` générés **après** le
+ * déploiement passent par `JWT_CREATED` et portent `aid`. Mais un jeton généré par
+ * cette commande sur un pod **d'avant** #732 n'en porte pas, et avec `--ttl 0` il n'a
+ * pas non plus de `exp` (GenerateTokenCommand) : la borne ci-dessus ne l'atteint pas,
+ * il reste servi (`aid` absente tolérée) jusqu'à ce que #784 retire la tolérance.
  * **Échoue fermé** pour le reste : une
  * revendication **présente** qui n'est pas une chaîne est illisible, donc refusée.
  * Notre écouteur de création ne l'écrit jamais ainsi, la signature du site garde ce

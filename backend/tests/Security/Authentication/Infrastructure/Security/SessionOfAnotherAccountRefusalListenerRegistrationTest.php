@@ -17,9 +17,10 @@ use Symfony\Component\Security\Http\EventListener\UserProviderListener;
  * Où vit le refus d'un JWT obtenu par un autre compte (#732) : sur le firewall
  * `api` — le seul qui lit le cookie `BEARER` —, **avant** le contrôle d'état du
  * compte (UserCheckerListener, 256) et le jugement de la version des identifiants
- * (128), sous le chargeur de compte que UserProviderListener (1024) pose ; nulle
- * part ailleurs. L'ordre compte : un contrôle d'état qui parlerait d'un compte avant
- * qu'on sache que le jeton est le sien ferait un oracle.
+ * (128), sous les deux inscriptions de UserProviderListener (2048 et 1024), qui ne
+ * chargent rien pour un JWT (le compte se charge au premier `getUser()`, celui du
+ * refus) ; nulle part ailleurs. L'ordre compte : un contrôle d'état qui parlerait d'un
+ * compte avant qu'on sache que le jeton est le sien ferait un oracle.
  */
 final class SessionOfAnotherAccountRefusalListenerRegistrationTest extends KernelTestCase
 {
@@ -35,15 +36,16 @@ final class SessionOfAnotherAccountRefusalListenerRegistrationTest extends Kerne
      * L'ordre lu sur le **vrai** répartiteur du firewall, pas sur les constantes : le
      * refus d'identité passe avant le contrôle d'état du compte (UserCheckerListener,
      * qui rendrait sinon le message d'un futur `UserChecker` avant qu'on sache que le
-     * jeton est celui de ce compte), sous le chargeur de compte (UserProviderListener,
-     * 1024) et avant le jugement de la version des identifiants (128).
+     * jeton est celui de ce compte), sous UserProviderListener (2048 et 1024) et avant
+     * le jugement de la version des identifiants (128).
      */
     public function testItRunsBeforeTheAccountStateCheckAndBeforeTheCredentialsVersionJudgement(): void
     {
         $order = $this->listenersInOrderOf('api');
 
-        // UserProviderListener est inscrit deux fois (2048 et 1024) : on compare au
-        // dernier, celui qui pose le chargeur du fournisseur du firewall.
+        // UserProviderListener est inscrit deux fois : 2048 (celui du firewall) et 1024
+        // (le global). On compare au dernier. Aucun ne charge rien pour un JWT, Lexik
+        // posant son propre chargeur : le compte se charge au premier getUser().
         $lastPosition = static function (string $class) use ($order): int {
             $positions = array_keys($order, $class, true);
             self::assertNotSame([], $positions, \sprintf('%s n\'est pas inscrit sur le firewall `api`.', $class));
@@ -52,7 +54,7 @@ final class SessionOfAnotherAccountRefusalListenerRegistrationTest extends Kerne
         };
         $identity = $lastPosition(SessionOfAnotherAccountRefusalListener::class);
 
-        self::assertGreaterThan($lastPosition(UserProviderListener::class), $identity, 'Le refus passe après le chargeur de compte, dont getUser() dépend.');
+        self::assertGreaterThan($lastPosition(UserProviderListener::class), $identity, 'Le refus passe après les écouteurs de fournisseur, qui ne chargent rien pour un JWT : le compte se charge à son premier getUser().');
         self::assertLessThan($lastPosition(UserCheckerListener::class), $identity, 'Le refus passe avant le contrôle d\'état du compte.');
         self::assertLessThan($lastPosition(SessionBeforePasswordChangeRefusalListener::class), $identity, 'Le refus passe avant le jugement de la version.');
     }

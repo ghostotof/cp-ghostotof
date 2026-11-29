@@ -134,8 +134,8 @@ paths:
     at the deployment) and refused once it has. A present claim that is not an integer is refused (fails closed).
   - **`Infrastructure/Security/SessionBeforePasswordChangeRefusalListener`** applies it: a `CheckPassportEvent`
     listener **registered on `security.event_dispatcher.api` only**, priority **128** (below `UserCheckerListener` at
-    256, which loads nothing — the account is the one `UserProviderListener` put in the badge — and refuses nothing
-    today, no `user_checker` being configured; above `CheckCredentialsListener` at 0; the identity verdict of the
+    256, which loads nothing and refuses nothing today, no `user_checker` being configured — the account is loaded
+    by the loader Lexik's `JWTAuthenticator` puts in its `UserBadge`, at the passport's first `getUser()`; above `CheckCredentialsListener` at 0; the identity verdict of the
     next section runs before both). It throws
     `SessionPredatesPasswordChangeException`, an `AuthenticationException` (Lexik's common 401, `log_level: info` in
     `framework.yaml`). No query, no second signature check (the passport carries the payload and the reloaded
@@ -247,17 +247,23 @@ paths:
     no `user_checker` is configured (`security.user_checker` is `InMemoryUserChecker`, which refuses nothing for a
     `CpgUser`), but a future `UserChecker` refusing a disabled or locked account must **never answer before the
     identity check**, or its answer would say something about the account recreated under the token's name. Below
-    `UserProviderListener` (1024), which sets the account loader; no query more (`UserBadge::getUser()` memoizes the
-    user: the passport carries the payload and the reloaded account). The `cv` verdict (128) means nothing on an
+    both registrations of `UserProviderListener` (2048, the firewall's own, and 1024, the global one over
+    `security.user_providers`), which **load nothing for a JWT**: Lexik's `JWTAuthenticator` builds its `UserBadge`
+    with its own loader, and `UserProviderListener` returns at once when a badge has one. The account is loaded
+    lazily, by that loader, at the passport's **first** `getUser()`, which is this listener's: a deleted account
+    throws `UserNotFoundException` here, at the same point as a recreated one. No query more (`UserBadge::getUser()`
+    memoizes the user; `UserCheckerListener` and the `cv` verdict reuse the instance). The `cv` verdict (128) means nothing on an
     account that is not the token's own, so the identity refusal comes first, under its own cause in the log. The
     reasons for the event and the dispatcher are those of `SessionBeforePasswordChangeRefusalListener` above, and the
     MCP consent (`/api/oauth/consent`, `api` firewall) is covered. It tests the user's class, never the claim: a
     `BaseAccessUser` is ignored.
   - **An absent claim is served**: a JWT issued before the deployment has none, and refusing it would drop every open
     session. Bound: **the stop of the last pod from before #732** (a rolling deployment, a `rollout undo`
-    included, can still sign tokens without `aid`), then `token_ttl` (3600) + `clock_skew` (5); only a token of
-    `lexik:jwt:generate-token --ttl` escapes it, and that command goes through `JWT_CREATED`, so its tokens carry
-    `cv` and `aid`. Follow-up #784 removes the tolerance. **A present claim
+    included, can still sign tokens without `aid`), then `token_ttl` (3600) + `clock_skew` (5). Tokens of
+    `lexik:jwt:generate-token` made **after** the deployment go through `JWT_CREATED` and carry `cv` and `aid`; one made
+    by that command on a pod **from before** #732 has no `aid`, and with `--ttl 0` no `exp` either
+    (`GenerateTokenCommand`): the bound does not reach it, it stays served until follow-up #784 removes the
+    tolerance. **A present claim
     that is not a string is refused** (fails closed). A **second authenticator** on this firewall must put the account
     id in the passport's `payload` attribute, or not serve an account. A JWT refresh added some day must carry the
     **original** `aid`, never the current account's (the rule on `cv` above).
@@ -266,16 +272,21 @@ paths:
     `{"code":401,"message":"Invalid credentials."}`), so no oracle « this name exists again »; the 401 of a protected
     route clears both cookies (#748) and a public route serves the anonymous, as for any refused session. Its own
     key would say what this answer must not. `log_level: info` in `framework.yaml`. **`expose_security_errors: none`
-    is pinned at the top of `security.yaml`, for every environment**: it is what makes `AuthenticatorManager`
-    replace the exception by « Invalid credentials. »; with `all` or `account_status` the 401 would say which case
-    occurred (the `all` mutation was proved red by the indistinguishability test). **Never change this value
-    without rereading #732.**
+    is pinned at the top of `security.yaml`, for every environment**: with it `AuthenticatorManager::isSensitiveException()`
+    replaces a `UserNotFoundException` (and any `AccountStatusException` but `CustomUserMessageAccountStatusException`)
+    by « Invalid credentials. » — that masking serves the **deleted account** only; `SessionOfAnotherAccountException`
+    extends `AuthenticationException` directly, is not masked, and answers the same through its `getMessageKey()`. With
+    `all` or `account_status` the deleted account would answer « Username could not be found. » (the `all` mutation was
+    proved red by the indistinguishability test). **Never change this value, never make `SessionOfAnotherAccountException`
+    a `CustomUserMessage*` exception nor change its message key, without rereading #732.**
   - **Every refusal is audited** (`session-refused-for-another-account`, `.claude/rules/security-authentication-audit.md`);
     `presentedAccountId` is logged only if it passes `Uuid::isValid()`, else `null` (bounds the size and content of a
     value that came from the token).
-  - **Accepted limit: a timing oracle of about 0.1 ms remains.** The refusal at 300 does not happen at the same
-    instant as a deleted account's path, which fails at `UserProviderListener`. Not exploitable remotely given
-    network jitter; accepted.
+  - **Accepted limit: a timing gap remains.** Both paths load the account at the same point (above); a deleted account
+    throws `UserNotFoundException` at that load, a recreated one goes on to the UUID comparison **and the synchronous
+    write of the `session-refused-for-another-account` audit line** (Monolog): that write is the real source of the gap,
+    of the order of one log line, not measured. Accepted: it needs a JWT already signed for the deleted account, and
+    network jitter drowns it.
   Pinned by `SessionBeforePasswordChangeTest`: `testASessionOfADeletedAccountIsRefusedOnTheAccountRecreatedUnderTheSameUsername`;
   `testTheRefusalAnswersExactlyWhatADeletedAccountAnswers` (status, body, `WWW-Authenticate`, sorted `Set-Cookie` with
   `expires=` removed and `Max-Age=0` kept: red under `expose_security_errors: all`); `testTheJwtOfARealLoginCarriesTheAccountId`

@@ -34,7 +34,9 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
  * mot de passe ni version (ADR 0003 D6). Tout jeton passe par `JWT_CREATED`, y
  * compris ceux de la commande `lexik:jwt:generate-token` (pour un compte réel, ils
  * portent `cv` et `aid` comme ceux de la connexion). Le seul jeton sans ces
- * revendications est celui d'un pod d'avant leur déploiement.
+ * revendications est celui d'un pod d'avant leur déploiement, la commande comprise :
+ * un jeton généré sur un ancien pod, `--ttl 0` (sans `exp`) compris, reste servi
+ * jusqu'au retrait de la tolérance (#784).
  *
  * **Toujours posée, même à 0** : l'absence de revendication est celle d'un jeton
  * émis avant le déploiement (elle vaut 0, `CpgUser::claimsAStaleCredentialsVersion()`) ;
