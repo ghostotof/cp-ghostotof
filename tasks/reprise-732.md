@@ -34,7 +34,13 @@
   `refuseRefreshTokenInserts()` (gardée par une regex, test seulement) et les en-têtes de cache du point de jeton
   dupliqués entre `TokenController` et l'écouteur.
   **Auditeur sécurité de la série 1 : non** (décision de l'utilisateur), l'audit se fait avant la PR.
-- **En cours** : relecture de la série de correction, `/code-review medium diff 0eccc624...HEAD`. Ensuite, la tâche 4.
+- **Série de correction relue** (`diff 0eccc624...HEAD`, point fixe `05850dfd`) : aucun constat critique, haut ni moyen.
+  Cinq constats faibles à risque réel ont été corrigés en micro-série (`201f0207`) : la limite acceptée du COMMIT perdu
+  (une bibliothèque qui retente sur tout 5xx déclenche la révocation pour réutilisation), la nouvelle tentative limitée
+  à l'interblocage dans les deux règles, l'ordre des écouteurs épinglé sur le vrai répartiteur
+  (`TokenEndpointFailureListenerPriorityTest`, rouge par mutation à -97), les `{@see}` complets, et le commentaire de
+  la garde de terminaison.
+- **En cours** : relecture de la micro-série, `/code-review medium diff 05850dfd...HEAD`. Ensuite, la tâche 4.
 - Plan de la tâche 4 relu : seul le pare-feu `api` a `jwt: ~` (`oauth` n'a pas d'authentificateur), donc
   l'écouteur sur le seul dispatcher `api`, à la priorité 129, couvre tous les endroits où un JWT est accepté.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
