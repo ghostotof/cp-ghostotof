@@ -107,9 +107,21 @@
   `security_authenticator.php:73-77` 1024 global) ; règles sessions et audit, ADR 0003 et registre RGPD finis dans le fil
   principal. Seule ligne non-commentaire : le message d'une assertion. Filtre ciblé (187 tests), `make back-quality` et
   `check-claude-rules.sh` passent. Pas de relecture dédiée : textes seulement, la relecture d'avant PR couvrira.
-- **Tâche 6 close** : ``cf927dc9` (limite n° 10 de `mcp-oauth-revocation-personne.md`, 41 Ko ;
+- **Tâche 6 close** : `cf927dc9` (limite n° 10 de `mcp-oauth-revocation-personne.md`, 41 Ko ;
   `ReauthenticationRequiredException.php` ajouté aux `paths:` ; `check-claude-rules.sh` passe).
-- **En cours** : tâche 5 (`v-show` dans `AppHeader.vue`, agent). Plan d'origine de la tâche 4 :
+- **Tâche 5 close** : `311a6714` (agent sonnet, preuve contrôlée sur le dépôt : trois `v-if` → `v-show`, rouge vu sur
+  `nav-group-parcours` aux trois paliers). Écarts de l'agent, à regarder à la relecture : `attachTo: document.body`
+  ajouté à `mountHeader` (sans lui, `isVisible()` faux passait à vide dans jsdom) ; le test axe à deux en-têtes démonte
+  le premier ; « super-admin : le lien est présent aussi » compte 2 dans le DOM, 1 visible ; deux `exists()` faux gardés
+  après déconnexion (bloc retiré par le `v-if` de palier, plus fort que « non visible »).
+- **Toutes les tâches du plan sont faites.** Vérification complète au 2026-11-29 sur `311a6714` : `make back-test`
+  (6800 tests), `make back-quality`, `make front-test` (2950 tests), `make front-lint`, `make front-build`,
+  `tools/check-claude-rules.sh`, tous verts.
+- **PAUSE (redémarrage du poste demandé par l'auteur).** Prochaine étape : 07, les quatre relectures avant la PR sur
+  `diff 69373799...HEAD` (`/code-review medium`, `mattpocock-skills:code-review`, l'auditeur sécurité ; arrêt sans
+  constat critique, haut ni moyen), puis 08 (PR vers `feature/379-mcp-paliers`, avec accord ; #732 fermée à la main
+  après fusion), puis la mise à jour de l'artefact de suivi (`suivi/instantane`, version 41 lue en dernier).
+- Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
