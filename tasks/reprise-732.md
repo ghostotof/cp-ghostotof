@@ -5,12 +5,9 @@
 ## Où en est le ticket
 
 - **État au 2026-11-29** : rien d'implémenté. **Étape 04 close** : plan `tasks/plan-732-suivis.md` (commit
-  `957021db`, agent `fable`/`high`, choix explicite de l'utilisateur). **Prochaine action** : faire trancher par
-  l'utilisateur les questions ouvertes du plan (corriger ou accepter pour chaque point, voie A/B/C du point 6,
-  sous-choix du point 5, noms des règles découpées, manière de tester le worktree), puis lancer l'étape 05,
-  tâche 1 (découpe de `security-user.md`).
-- Point 1 : déjà corrigé par #748 (`PublicRouteIgnoresRefusedSessionListener`, tests existants), sous réserve
-  de l'accord de l'utilisateur.
+  `957021db`, agent `fable`/`high`, choix explicite de l'utilisateur). Arbitrages tranchés (voir « Décisions »).
+  **Prochaine action** : étape 05, tâche 1 du plan (découpe de `security-user.md`), agent `sonnet`/`high`.
+  Avant les tâches 3 et 4 (sensibles), relire leur plan.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
   `RateLimiterLockFailureListener` (priorité 16) passe avant l'écouteur de la tâche 3 ; trois classes de la
   couche Application importent une exception DBAL ; le nom `CredentialsVersionClaimListener` deviendra imprécis
@@ -20,18 +17,23 @@
 - Branche : `feature/spec-0007-732-suivis`, coupée le 2026-11-29 de `origin/feature/379-mcp-paliers`, tête
   `69373799` (fusion de la PR #782, T13). Pas d'amont configuré, branche non poussée. La PR visera la mère,
   jamais `develop`. #732 se ferme à la main après la fusion.
-- **Arbre de travail** : worktree `/home/ghostotof/dev/cp-ghostotof-732`. L'arbre principal reste sur
-  `feature/spec-0007-t13-backoffice-mcp`, déjà fusionnée.
-  - Point à trancher avant l'étape 05 : les cibles `make` montent l'arbre principal dans les conteneurs, donc
-    elles ne testent pas le code du worktree.
-  - Deux voies possibles : basculer l'arbre principal sur la branche avec l'accord de l'utilisateur (le
-    classificateur a refusé un `git switch` non demandé le 2026-11-29), ou bien monter le worktree.
+- **Arbre de travail** : l'arbre principal `/home/ghostotof/dev/cp-ghostotof`, sur la branche (voie V1, le
+  worktree `cp-ghostotof-732` a été retiré le 2026-11-29). Les cibles `make` testent donc la branche.
+  Lancer `docker compose restart backend frontend` avant les premiers tests (bind-mount après un `switch`).
 - Point fixe de relecture : aucun pour l'instant. Base de diff de la branche : `69373799`.
 
 ## Décisions de l'utilisateur (2026-11-29)
 
 - Plan d'abord (étape 04), puis implémentation.
 - Une session neuve pour ce ticket : `/clear`, puis `/cpg-dev reprise 732`.
+- Toutes les recommandations du plan ont été retenues :
+  - point 1 : clos par #748, sans tâche ;
+  - point 2 : limite n° 10 de `mcp-oauth-revocation-personne.md` ;
+  - point 3 : `v-show` dans `AppHeader.vue` ;
+  - point 5 : revendication `aid`, une revendication absente est tolérée, le refus est audité ;
+  - point 6 : voie A (format OAuth seul) ;
+  - point 7 : découpes proposées ;
+  - tests : voie V1.
 
 ## Ce que le plan doit couvrir (texte du ticket)
 
