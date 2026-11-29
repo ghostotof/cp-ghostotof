@@ -48,7 +48,7 @@ final class TokenEndpointFailureListenerTest extends TestCase
 
     /**
      * Une requête malformée (en-têtes contradictoires) : le noyau convertit la
-     * {@see \Symfony\Component\HttpFoundation\Exception\RequestExceptionInterface} en `BadRequestHttpException` avant `kernel.exception`,
+     * {@see \Symfony\Component\HttpFoundation\Exception\RequestExceptionInterface} en {@see BadRequestHttpException} avant `kernel.exception`,
      * et la route est déjà connue. Le 400 garde son rendu habituel.
      */
     public function testAnHttpExceptionIsLeftAlone(): void

@@ -16,9 +16,9 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * répartiteur réel et non sur l'attribut de la classe.
  *
  * Pourquoi ce test existe : l'écouteur ne vaut que par sa place dans la file. Il doit passer
- * après le journal du noyau (`ErrorListener::logKernelException`, priorité 0), pour que la panne
- * reste journalisée en `critical`, et avant l'écouteur d'API Platform (-96) et
- * `ApiProblemResponseListener` (-98), qui rendraient la panne en `application/problem+json`, un
+ * après le journal du noyau ({@see ErrorListener::logKernelException()}, priorité 0), pour que la panne
+ * reste journalisée en `critical`, et avant l'écouteur d'API Platform ({@see ExceptionListener}, -96) et
+ * {@see ApiProblemResponseListener} (-98), qui rendraient la panne en `application/problem+json`, un
  * format que le client OAuth ne sait pas lire. Un test qui lit l'attribut ne verrait ni une
  * priorité surchargée dans la configuration, ni un écouteur d'un autre composant qui change de
  * priorité : le répartiteur, lui, donne l'ordre d'exécution effectif (un rang plus grand passe

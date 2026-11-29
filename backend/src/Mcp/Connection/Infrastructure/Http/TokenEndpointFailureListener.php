@@ -22,11 +22,12 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * jeton, et le texte ne propose aucune nouvelle tentative. Un interblocage annule avant le
  * COMMIT et laisse le code échangeable (mesuré par {@see \App\Tests\Mcp\Connection\Presentation\Controller\TokenControllerTest}) ; une connexion
  * perdue pendant l'accusé du COMMIT peut en revanche avoir validé la rotation, et renvoyer
- * l'ancien jeton de rafraîchissement déclencherait la détection de réutilisation, qui révoque
- * toute la connexion MCP. Aucun rejeu côté serveur.
+ * l'ancien jeton de rafraîchissement déclencherait la détection de réutilisation, comme renvoyer
+ * un code consommé avec son verifier un rejeu prouvé : l'une et l'autre révoquent toute la
+ * connexion MCP. Aucun rejeu côté serveur.
  *
  * `server_error` n'est pas un code du point de jeton dans la RFC 6749 (§5.2) : choix de
- * confort, aligné sur `OAuthServerException::serverError()` de league.
+ * confort, aligné sur {@see \League\OAuth2\Server\Exception\OAuthServerException::serverError()}.
  *
  * Priorité -64, pour trois raisons :
  * - après le journal du noyau (priorité 0) : la panne reste journalisée en `critical`, ce qui
@@ -50,8 +51,9 @@ final readonly class TokenEndpointFailureListener
 
     public function __invoke(ExceptionEvent $event): void
     {
-        // Pendant `kernel.terminate`, la réponse du point de jeton est déjà envoyée et la panne ne la
-        // concerne pas : on laisse le rendu par défaut du noyau.
+        // Pendant `kernel.terminate`, la requête du point de jeton a déjà reçu sa réponse : une
+        // panne survenue alors n'est pas une réponse du point de jeton, le noyau la rend par son
+        // chemin par défaut, hors format OAuth.
         if ($event->isKernelTerminating()) {
             return;
         }
