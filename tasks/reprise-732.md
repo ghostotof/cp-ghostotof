@@ -22,10 +22,15 @@
   +15 chemins exacts). `McpConnectionPurgeLockOrderTest` et `OAuthFlowTest` ont été ajoutés aux `paths:` de
   `rotation-rejeu`. La note d'historique de `mcp-oauth-revocation-personne.md:66` ne nomme pas `rotation-rejeu` :
   laissée telle quelle, constat écrit.
-- **En cours** : tâche 3 (point 6, voie A, sensible), agent `sonnet`/`high`, lancé sur la tête qui suit ce commit.
-  **Série 1** = tâches 1 à 3 : sa relecture `/code-review medium` (point fixe `69373799`) se fait après la
-  tâche 3, avec la question de l'auditeur sécurité (la tâche 3 touche le point de jeton OAuth).
-  Avant les tâches 3 et 4 (sensibles), relire leur plan.
+- **Tâche 3 close** : `6a81500a` (`TokenEndpointFailureListener`, `kernel.exception` -64 ; rouge vu : classe absente
+  et `no-cache, private` au lieu de `no-store`). `make back-test` passe (6761 tests), `make back-quality` passe,
+  `check-claude-rules.sh` passe. Priorité contrôlée par `debug:event-dispatcher` : rien entre 0 et -96 sauf
+  `RouterListener` (-64, une `NotFoundHttpException` seulement). Écarts acceptés : `Pragma: no-cache`, un test
+  `40P01` en plus, une ligne de plus dans `mcp-oauth.md` et dans `mcp-oauth-cycle-de-vie.md`.
+- **En cours** : relecture de la **série 1** (tâches 1 à 3), `/code-review medium diff 69373799...HEAD`, dans le fil
+  principal. La question de l'auditeur sécurité est posée à l'utilisateur avec le résultat.
+- Plan de la tâche 4 relu : seul le pare-feu `api` a `jwt: ~` (`oauth` n'a pas d'authentificateur), donc
+  l'écouteur sur le seul dispatcher `api`, à la priorité 129, couvre tous les endroits où un JWT est accepté.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
   `RateLimiterLockFailureListener` (priorité 16) passe avant l'écouteur de la tâche 3 ; trois classes de la
   couche Application importent une exception DBAL ; le nom `CredentialsVersionClaimListener` deviendra imprécis
