@@ -63,8 +63,22 @@
   statut ; `{@see}` de `AccountIdClaim`). `check-claude-rules.sh` passe. Faits vérifiés : purge des invitations,
   nom dérivé de l'adresse (`UsernameGenerator`), `token_ttl: 3600`. **Tâche 4 close, série 2 complète.**
   Phrase proposée pour le résumé de l'ADR 0003 dans `.claude/CLAUDE.md` : à faire trancher.
-- **Prochaine étape** : relecture de la série 2, `/code-review medium diff 8596508c...HEAD` (+ auditeur sécurité à
-  faire trancher). Plan d'origine de la tâche 4 :
+- **Série 2 relue** (`/code-review medium diff 8596508c...HEAD` + auditeur sécurité, décision de l'utilisateur ;
+  phrase de `.claude/CLAUDE.md` acceptée, `4cf6d1a6`). Aucun constat critique, haut ni moyen : **boucle de la série 2
+  close**. Faibles à risque réel, en micro-série 3 (deux agents) :
+  - **M3a (code et tests)** : priorité 129 → 300, au-dessus de `UserCheckerListener` (256), pour qu'un futur
+    `UserChecker` ne réponde jamais avant le contrôle d'identité ; docblocks faux (« UserCheckerListener refuse un
+    compte désactivé » : aucun `user_checker`, `InMemoryUserChecker`) dans les deux écouteurs ; `expose_security_errors`
+    épinglé ; test d'indiscernabilité étendu à `WWW-Authenticate` et aux `Set-Cookie` ; test explicite « le JWT de la
+    connexion porte `aid` » ; `presentedAccountId` journalisé seulement s'il est un UUID ; borne exacte et
+    `lexik:jwt:generate-token` dans les docblocks.
+  - **M3b (textes)** : règle sessions (priorité, borne au dernier pod d'avant #732, oracle temporel en limite acceptée,
+    couplage `expose_security_errors`, `UserChecker`), règle audit, ADR 0003, registre RGPD (§3.3 `aid`, §6 l'événement).
+  **Écrits pour la PR** : audit non dédoublonné sur route publique (même compromis que #650) ; UUID d'un compte supprimé
+  dans les journaux (pseudonyme) ; nom `CredentialsVersionClaimListener` ; tests qui suppriment en SQL brut. **Suivi à
+  proposer** (issue, accord requis) : retirer la tolérance d'un `aid` absent une fois `token_ttl` écoulé après la mise
+  en production.
+- **En cours** : M3a. Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
