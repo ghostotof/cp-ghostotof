@@ -6,6 +6,22 @@ paths:
   - "backend/src/Security/User/Infrastructure/Doctrine/**"
   - "backend/tests/Security/User/Infrastructure/Doctrine/**"
   - "backend/src/Security/User/Infrastructure/ApiPlatform/**"
+  - "backend/src/Security/User/Domain/Exception/ActingAccountNoLongerSuperAdminException.php"
+  - "backend/src/Security/User/Domain/Exception/CpgUserNotFoundException.php"
+  - "backend/src/Security/User/Domain/Exception/EmailAlreadyUsedException.php"
+  - "backend/src/Security/User/Domain/Exception/UsernameAlreadyUsedException.php"
+  - "backend/src/Security/User/Domain/Repository/CpgUserRepositoryInterface.php"
+  - "backend/src/Shared/Application/DeadlockRetryInterface.php"
+  - "backend/src/Shared/Application/Security/AccountMcpConnectionsRevokerInterface.php"
+  - "backend/src/Shared/Domain/Exception/InvalidRetentionPeriodException.php"
+  - "backend/src/Shared/Domain/ValueObject/RetentionPeriod.php"
+  - "backend/src/Shared/Infrastructure/Doctrine/DoctrineDeadlockRetry.php"
+  - "backend/src/Shared/Infrastructure/Doctrine/RereadUnderLock.php"
+  - "backend/src/Shared/Infrastructure/Doctrine/VanishedEntities.php"
+  - "backend/src/Shared/Infrastructure/Lock/PostgresLockedTransaction.php"
+  - "backend/src/Mcp/Connection/Application/McpClientAdministrator.php"
+  - "backend/tests/Security/User/Fixtures/administer-account.php"
+  - "frontend/src/infrastructure/admin/users/HttpAdminUserRepository.ts"
 ---
 
 # Backend — `Security/User`: the `Application/` use cases, the account locks, the credentials version
