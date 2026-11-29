@@ -75,8 +75,8 @@
   - **M3b (textes)** : règle sessions (priorité, borne au dernier pod d'avant #732, oracle temporel en limite acceptée,
     couplage `expose_security_errors`, `UserChecker`), règle audit, ADR 0003, registre RGPD (§3.3 `aid`, §6 l'événement).
   **Écrits pour la PR** : audit non dédoublonné sur route publique (même compromis que #650) ; UUID d'un compte supprimé
-  dans les journaux (pseudonyme) ; nom `CredentialsVersionClaimListener` ; tests qui suppriment en SQL brut. **Suivi à
-  proposer** (issue, accord requis) : retirer la tolérance d'un `aid` absent une fois `token_ttl` écoulé après la mise
+  dans les journaux (pseudonyme) ; nom `CredentialsVersionClaimListener` ; tests qui suppriment en SQL brut. **Suivi créé**
+  (accord de l'utilisateur) : **#784**, retirer la tolérance d'un `aid` absent une fois `token_ttl` écoulé après la mise
   en production.
 - **En cours** : M3a. Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
