@@ -165,7 +165,7 @@ paths:
   (`TokenControllerTest::testAFailedExchange…`, `testAFailedRefresh…`, a database failure forced by a trigger
   refusing `mcp_refresh_token` inserts, red without the transaction, measured). Such a failure answers a 500 `server_error` in the
   OAuth format, never `problem+json` (`Infrastructure/Http/TokenEndpointFailureListener`, `kernel.exception` -64, #732; also pinned for
-  a `40P01` deadlock, with nothing of the cause in the body). `DoctrineTransaction`'s
+  a `40P01` deadlock, with nothing of the cause in the body). **Accepted limits** (#732): an `HttpExceptionInterface` thrown on `oauth_token`, a 5xx included, keeps its usual `problem+json` rendering (the listener stands down for every HTTP exception; the real case is a malformed request's 400); a rate-limiter lock failure is rendered as `problem+json` by `RateLimiterLockFailureListener` (priority 16, before -64); a future domain exception of the token route would leave as a 500 `server_error`, so it must then be rendered in the OAuth format by the controller itself. `DoctrineTransaction`'s
   `wrapInTransaction()` closes the EntityManager on any exception, an ordinary `invalid_grant` included:
   harmless, the controller only renders afterwards. **A code presented as `refresh_token` is an
   `invalid_grant`** (`PayloadCheckedRefreshTokenGrant`): codes and refresh tokens share league's key, and a
