@@ -31,7 +31,10 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
  * pour le compte du jeton d'authentification) passe ici. L'accès de base
  * (`BaseAccessController`, `createFromPayload()` pour un `BaseAccessUser`) passe
  * aussi par l'événement, que cet écouteur laisse intact : pas de compte, donc ni
- * mot de passe ni version (ADR 0003 D6). Aucun autre code n'émet de JWT.
+ * mot de passe ni version (ADR 0003 D6). Tout jeton passe par `JWT_CREATED`, y
+ * compris ceux de la commande `lexik:jwt:generate-token` (pour un compte réel, ils
+ * portent `cv` et `aid` comme ceux de la connexion). Le seul jeton sans ces
+ * revendications est celui d'un pod d'avant leur déploiement.
  *
  * **Toujours posée, même à 0** : l'absence de revendication est celle d'un jeton
  * émis avant le déploiement (elle vaut 0, `CpgUser::claimsAStaleCredentialsVersion()`) ;

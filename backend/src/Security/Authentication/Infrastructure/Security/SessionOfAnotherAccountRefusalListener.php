@@ -10,6 +10,7 @@ use App\Shared\Domain\Security\AccountIdClaim;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
 use Symfony\Component\Security\Http\Event\CheckPassportEvent;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Refuse, sur **toute** l'API authentifiée par le cookie `BEARER`, un JWT de
@@ -46,11 +47,29 @@ use Symfony\Component\Security\Http\Event\CheckPassportEvent;
  * serait recopié sur chacun. SessionOfAnotherAccountRefusalListenerRegistrationTest
  * le pince.
  *
- * **Priorité 129** : sous UserCheckerListener (256), qui charge le compte et refuse
- * un compte désactivé avant tout ; juste au-dessus du jugement de la version des
- * identifiants (128), qui n'a pas de sens sur un autre compte : comparer la version
- * d'un jeton à celle d'un compte qui n'est pas le sien ne dirait rien, et le
+ * **Priorité 300** : sous UserProviderListener (1024), qui pose le chargeur de
+ * compte du passeport — `getUser()` le charge à la demande, une seule fois, au
+ * même prix que sous UserCheckerListener —, et **au-dessus** de UserCheckerListener
+ * (256) et du jugement de la version des identifiants (128).
+ *
+ * Pourquoi avant UserCheckerListener : il ne refuse rien aujourd'hui pour un
+ * `CpgUser` (le vérificateur du firewall est l'`InMemoryUserChecker` de Symfony, qui
+ * ne contrôle que ses propres utilisateurs en mémoire, et aucun `user_checker` n'est
+ * configuré). Un `UserChecker` ajouté un jour qui lèverait une
+ * `CustomUserMessageAccountStatusException` (un compte réinvité encore en attente,
+ * par exemple) rendrait son message propre, que `AuthenticatorManager` ne masque pas,
+ * à qui présente le jeton d'un **autre** compte : un oracle « ce nom existe, et il
+ * est dans cet état ». Placé avant, le refus d'identité répond `Invalid credentials.`
+ * d'abord, et tout futur contrôle d'état ne tourne plus que sur un jeton qui est
+ * bien celui de ce compte. Le contrôle d'identité ne dépend d'aucun état du compte :
+ * il compare deux UUID. La priorité 129 d'origine le plaçait après ce contrôle.
+ *
+ * Le jugement de la version des identifiants (128,
+ * SessionBeforePasswordChangeRefusalListener) reste où il est, après les deux : comparer
+ * la version d'un jeton à celle d'un compte qui n'est pas le sien ne dirait rien, et le
  * refus d'identité doit venir en premier et sous sa propre cause dans le journal.
+ * SessionOfAnotherAccountRefusalListenerRegistrationTest lit l'ordre sur le vrai
+ * répartiteur.
  *
  * **L'accès de base n'est pas concerné** : son utilisateur est un `BaseAccessUser`
  * reconstruit du seul payload (ADR 0003 D6), sans compte — donc sans identifiant à
@@ -58,8 +77,15 @@ use Symfony\Component\Security\Http\Event\CheckPassportEvent;
  * d'une revendication ; le jeton de l'accès de base n'en porte d'ailleurs aucune.
  *
  * **Une revendication absente est servie** : un JWT émis avant le déploiement n'en
- * porte pas, et chaque session ouverte à ce moment sauterait sinon. Il meurt au plus
- * tard `token_ttl` + `clock_skew` après. **Échoue fermé** pour le reste : une
+ * porte pas, et chaque session ouverte à ce moment sauterait sinon. La tolérance dure
+ * jusqu'à ce que le **dernier pod d'avant #732** soit arrêté (le déploiement est
+ * progressif, un `rollout undo` compris, et `k8s/base/backend-deployment.yaml` ne
+ * déclare pas de `strategy`) : un pod ancien émet encore des jetons sans `aid`
+ * pendant ce temps, puis ces jetons meurent au plus tard `token_ttl` + `clock_skew`
+ * après. Hors de cette borne, seul un jeton fabriqué par `lexik:jwt:generate-token
+ * --ttl` (durée choisie par la personne qui le lance) peut en être dépourvu : ceux de
+ * cette commande passent par `JWT_CREATED` et portent `aid` depuis le déploiement.
+ * **Échoue fermé** pour le reste : une
  * revendication **présente** qui n'est pas une chaîne est illisible, donc refusée.
  * Notre écouteur de création ne l'écrit jamais ainsi, la signature du site garde ce
  * cas hors d'atteinte. Un second authentificateur ajouté un jour sur ce firewall
@@ -77,7 +103,7 @@ use Symfony\Component\Security\Http\Event\CheckPassportEvent;
  * route publique sert la session refusée comme l'anonyme et audite chaque requête, le
  * premier 401 d'une route protégée efface les cookies.
  */
-#[AsEventListener(event: CheckPassportEvent::class, priority: 129, dispatcher: 'security.event_dispatcher.api')]
+#[AsEventListener(event: CheckPassportEvent::class, priority: 300, dispatcher: 'security.event_dispatcher.api')]
 final readonly class SessionOfAnotherAccountRefusalListener
 {
     public function __construct(
@@ -97,9 +123,11 @@ final readonly class SessionOfAnotherAccountRefusalListener
         $claim = $this->claimedAccountId($passport);
         // `false` : une revendication présente mais illisible, refusée d'emblée.
         if (false === $claim || $user->claimsAnotherAccount($claim)) {
-            // Avant de lever : l'identifiant présenté (`null` quand la revendication
-            // est illisible), jamais le jeton. Le compte courant est lu par le journal.
-            $this->auditLogger->sessionRefusedForAnotherAccount($user, false === $claim ? null : $claim);
+            // Avant de lever : l'identifiant présenté, jamais le jeton. Le compte
+            // courant est lu par le journal. Le journal ne reçoit l'identifiant que
+            // s'il est un UUID : `null` pour une revendication illisible, comme pour
+            // une chaîne qui n'en est pas un (la valeur n'a aucun sens à écrire).
+            $this->auditLogger->sessionRefusedForAnotherAccount($user, \is_string($claim) && Uuid::isValid($claim) ? $claim : null);
 
             throw new SessionOfAnotherAccountException();
         }

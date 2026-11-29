@@ -49,7 +49,7 @@ final class SessionOfAnotherAccountRefusalListenerTest extends TestCase
     {
         $account = new CpgUser('jane', 'hashed-password');
         $auditLogger = $this->createMock(SecurityAuditLoggerInterface::class);
-        $auditLogger->expects(self::once())->method('sessionRefusedForAnotherAccount')->with($account, null);
+        $auditLogger->expects(self::once())->method('sessionRefusedForAnotherAccount')->with($account, self::identicalTo(null));
 
         $this->expectException(SessionOfAnotherAccountException::class);
         (new SessionOfAnotherAccountRefusalListener($auditLogger))($this->eventFor($account, [AccountIdClaim::NAME => $claim]));
@@ -100,13 +100,13 @@ final class SessionOfAnotherAccountRefusalListenerTest extends TestCase
         yield 'payload sans revendication' => [['username' => 'jane', 'iat' => 1_793_000_000]];
     }
 
-    /** Une revendication différente est refusée, et auditée **avant** de lever, avec l'identifiant présenté. */
-    #[DataProvider('anotherAccountClaims')]
-    public function testAClaimOfAnotherAccountIsRefusedAndAuditedWithThePresentedId(string $claim): void
+    /** Une revendication d'un autre compte est refusée, et auditée **avant** de lever, avec l'identifiant présenté. */
+    public function testAClaimOfAnotherAccountIsRefusedAndAuditedWithThePresentedId(): void
     {
+        $claim = '0190f5b0-0000-7000-8000-000000000000';
         $account = new CpgUser('jane', 'hashed-password');
         $auditLogger = $this->createMock(SecurityAuditLoggerInterface::class);
-        $auditLogger->expects(self::once())->method('sessionRefusedForAnotherAccount')->with($account, $claim);
+        $auditLogger->expects(self::once())->method('sessionRefusedForAnotherAccount')->with($account, self::identicalTo($claim));
 
         try {
             (new SessionOfAnotherAccountRefusalListener($auditLogger))($this->eventFor($account, [AccountIdClaim::NAME => $claim]));
@@ -117,12 +117,32 @@ final class SessionOfAnotherAccountRefusalListenerTest extends TestCase
         }
     }
 
-    /** @return iterable<string, array{string}> */
-    public static function anotherAccountClaims(): iterable
+    /**
+     * L'identifiant présenté n'entre dans le journal que s'il est un UUID : une chaîne
+     * qui n'en est pas un est refusée comme toute revendication d'un autre compte, mais
+     * auditée comme une revendication illisible (`null`). Le jeton est signé par le
+     * site, donc la chaîne vient de lui ; le journal n'a pas à porter un contenu non
+     * borné pour autant, ni une valeur qu'un futur émetteur y mettrait.
+     */
+    #[DataProvider('claimsThatAreNotAnUuid')]
+    public function testAClaimThatIsNotAnUuidIsRefusedAndAuditedAsUnreadable(string $claim): void
     {
-        yield 'un autre UUID' => ['0190f5b0-0000-7000-8000-000000000000'];
+        $account = new CpgUser('jane', 'hashed-password');
+        $auditLogger = $this->createMock(SecurityAuditLoggerInterface::class);
+        $auditLogger->expects(self::once())->method('sessionRefusedForAnotherAccount')->with($account, self::identicalTo(null));
+
+        $this->expectException(SessionOfAnotherAccountException::class);
+        (new SessionOfAnotherAccountRefusalListener($auditLogger))($this->eventFor($account, [AccountIdClaim::NAME => $claim]));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function claimsThatAreNotAnUuid(): iterable
+    {
+        yield 'un entier en chaîne' => ['42'];
         yield 'une chaîne quelconque' => ['not-an-uuid'];
         yield 'la chaîne vide' => [''];
+        yield 'un nom d\'utilisateur' => ['jane'];
+        yield 'une chaîne très longue' => [str_repeat('a', 10_000)];
     }
 
     /** @param array<string, mixed>|null $payload */

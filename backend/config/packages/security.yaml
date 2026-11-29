@@ -1,4 +1,19 @@
 security:
+    # Ce que les échecs d'authentification laissent voir au client (#732). Écrit
+    # à sa valeur par défaut, `none`, pour que ce ne soit pas un défaut de Symfony
+    # qui le décide : avec `none`, AuthenticatorManager remplace la
+    # `UserNotFoundException` et tout `AccountStatusException` (hors
+    # `CustomUserMessageAccountStatusException`) par `Bad credentials.`. C'est ce
+    # qui fait répondre au JWT d'un compte supprimé, et à celui d'un compte qui
+    # n'est plus le sien (SessionOfAnotherAccountRefusalListener), le même
+    # `Invalid credentials.` : aucun oracle « ce nom existe de nouveau ». Avec `all`
+    # (ou `account_status`), le 401 dirait lequel des cas s'est produit.
+    # Pour tous les environnements, jamais pour un seul : un environnement qui
+    # répondrait autrement n'éprouverait pas celui de la production.
+    # SessionBeforePasswordChangeTest::testTheRefusalAnswersExactlyWhatADeletedAccountAnswers
+    # le pince.
+    expose_security_errors: none
+
     # https://symfony.com/doc/current/security.html#registering-the-user-hashing-passwords
     password_hashers:
         # bcrypt et son coût écrits en clair, pas `auto` (issue #590, constat

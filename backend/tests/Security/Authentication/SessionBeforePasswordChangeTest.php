@@ -389,7 +389,12 @@ final class SessionBeforePasswordChangeTest extends WebTestCase
     /**
      * Aucun oracle « ce nom existe de nouveau » : le même cookie, présenté d'abord
      * quand le compte est supprimé, puis quand il est recréé sous le même nom, reçoit
-     * le même statut et le même corps. Le refus ne dit pas non plus *qui* rejoue.
+     * la même réponse — statut, corps, `WWW-Authenticate` et cookies posés (nom, valeur
+     * et attributs, triés). Le refus ne dit pas non plus *qui* rejoue.
+     *
+     * Garde, verte dès l'écriture : elle tient parce que `expose_security_errors` vaut
+     * `none` (`security.yaml`), qui fait remplacer la `UserNotFoundException` par
+     * `Bad credentials.` ; avec `all`, ou un en-tête ajouté par le seul refus, elle rougit.
      */
     public function testTheRefusalAnswersExactlyWhatADeletedAccountAnswers(): void
     {
@@ -399,22 +404,64 @@ final class SessionBeforePasswordChangeTest extends WebTestCase
         $this->connection()->executeStatement('DELETE FROM cpg_user WHERE username = :u', ['u' => self::USERNAME]);
 
         $this->client->request('GET', self::ME);
-        $afterDeletion = [$this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent()];
+        $afterDeletion = $this->theWholeAnswer();
 
         $this->registerTrusted();
         // Le premier 401 a effacé les cookies : le même cookie est présenté de nouveau.
         $this->restoreCookies($held);
         $this->client->request('GET', self::ME);
-        $afterRecreation = [$this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent()];
+        $afterRecreation = $this->theWholeAnswer();
 
-        self::assertSame(401, $afterDeletion[0], 'Le témoin : un compte supprimé répond 401.');
+        self::assertSame(401, $afterDeletion['status'], 'Le témoin : un compte supprimé répond 401.');
+        self::assertCount(2, $afterDeletion['cookies'], 'Le témoin : le 401 efface les deux cookies.');
         self::assertSame($afterDeletion, $afterRecreation);
     }
 
     /**
+     * Tout ce que la réponse laisse voir d'un refus de session : le statut, le corps,
+     * l'en-tête `WWW-Authenticate` et la liste triée des cookies posés (chaque cookie
+     * tel qu'il part sur le fil : nom, valeur, attributs). Seule la date `expires=` est
+     * retirée : Symfony la calcule d'après l'heure courante pour un cookie effacé (une
+     * seconde peut séparer deux réponses), et `Max-Age=0`, gardé, dit déjà qu'il expire.
+     *
+     * @return array{status: int, body: string, wwwAuthenticate: string|null, cookies: list<string>}
+     */
+    private function theWholeAnswer(): array
+    {
+        $response = $this->client->getResponse();
+        $cookies = array_map(static fn (HttpFoundationCookie $cookie): string => (string) preg_replace('/ expires=[^;]*;/', '', (string) $cookie), $response->headers->getCookies());
+        sort($cookies);
+
+        return [
+            'status' => $response->getStatusCode(),
+            'body' => (string) $response->getContent(),
+            'wwwAuthenticate' => $response->headers->get('WWW-Authenticate'),
+            'cookies' => $cookies,
+        ];
+    }
+
+    /**
+     * Le JWT que la **vraie** connexion pose porte l'identifiant de son compte
+     * (`aid`, #732) sous sa forme RFC 4122 : c'est ce que l'écouteur de refus compare
+     * ensuite. Garde fonctionnelle : le reste des tests forge ses jetons, aucun ne
+     * prouvait que `POST /api/login_check` pose la revendication.
+     */
+    public function testTheJwtOfARealLoginCarriesTheAccountId(): void
+    {
+        $account = $this->registerTrusted();
+        $this->signInAs(self::USERNAME, TestCredentials::plainPassword());
+        $jwt = $this->client->getCookieJar()->get('BEARER')?->getValue() ?? self::fail('Aucun cookie BEARER.');
+
+        $payload = self::getContainer()->get(JWTEncoderInterface::class)->decode($jwt);
+
+        self::assertSame($account->getId()->toRfc4122(), $payload[AccountIdClaim::NAME] ?? null);
+        self::assertTrue(Uuid::isValid($payload[AccountIdClaim::NAME]));
+    }
+
+    /**
      * Un jeton d'avant le déploiement n'a pas de revendication de compte : il reste
-     * servi, sinon chaque session ouverte au déploiement sauterait (il meurt au plus
-     * tard `token_ttl` + `clock_skew` après). Garde de non-régression, verte avant la correction.
+     * servi, sinon chaque session ouverte au déploiement sauterait (la tolérance dure
+     * jusqu'à l'arrêt du dernier pod d'avant #732). Garde de non-régression, verte avant la correction.
      */
     public function testATokenWithoutAccountClaimIsServed(): void
     {

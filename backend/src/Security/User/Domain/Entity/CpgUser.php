@@ -402,9 +402,14 @@ class CpgUser implements UserInterface, PasswordAuthenticatedUserInterface, Acco
      *
      * `null` — pas de revendication — est **toléré** (faux) : un JWT émis avant
      * le déploiement de #732 n'en porte pas, et le refuser ferait sauter chaque
-     * session ouverte à ce moment. La tolérance a une borne : ces jetons meurent
-     * au plus tard `token_ttl` + `clock_skew` après le déploiement ; un jeton émis
-     * après porte toujours la revendication.
+     * session ouverte à ce moment. La tolérance a une borne : elle dure jusqu'à
+     * l'arrêt du **dernier pod d'avant #732** (le déploiement est progressif, un
+     * `rollout undo` compris : un pod ancien émet encore des jetons sans la
+     * revendication), puis ces jetons meurent au plus tard `token_ttl` +
+     * `clock_skew` après. Hors de cette borne, seul un jeton fabriqué par
+     * `lexik:jwt:generate-token --ttl` (durée choisie par qui le lance) peut en être
+     * dépourvu ; un jeton émis par un pod d'après #732, cette commande comprise,
+     * porte toujours la revendication.
      *
      * Toute **chaîne** qui n'est pas l'identifiant exact du compte (forme RFC 4122)
      * en désigne un autre — un UUID différent, mais aussi une valeur illisible
