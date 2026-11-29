@@ -18,8 +18,13 @@
   Les renvois #560 vers `security-user-invitation.md` sont gardés.
 - **L'utilisateur demande d'enchaîner les tâches au fil des retours** (2026-11-29), sans attendre son accord
   entre deux tâches. Il est consulté seulement quand une question est rendue ou qu'une preuve ne tient pas.
-- **En cours** : tâche 2 (`mcp-oauth-cycle-de-vie.md`), agent `sonnet`/`high`, lancé sur la tête qui suit ce commit.
-  Les `paths:` de la nouvelle règle suivent la même décision (fichiers exacts).
+- **Tâche 2 close** : `40a20401` (`diff` vide, `check-claude-rules.sh` vert, 29/24 Ko, `ImportsStaySortedTest` vert,
+  +15 chemins exacts). `McpConnectionPurgeLockOrderTest` et `OAuthFlowTest` ont été ajoutés aux `paths:` de
+  `rotation-rejeu`. La note d'historique de `mcp-oauth-revocation-personne.md:66` ne nomme pas `rotation-rejeu` :
+  laissée telle quelle, constat écrit.
+- **En cours** : tâche 3 (point 6, voie A, sensible), agent `sonnet`/`high`, lancé sur la tête qui suit ce commit.
+  **Série 1** = tâches 1 à 3 : sa relecture `/code-review medium` (point fixe `69373799`) se fait après la
+  tâche 3, avec la question de l'auditeur sécurité (la tâche 3 touche le point de jeton OAuth).
   Avant les tâches 3 et 4 (sensibles), relire leur plan.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
   `RateLimiterLockFailureListener` (priorité 16) passe avant l'écouteur de la tâche 3 ; trois classes de la
