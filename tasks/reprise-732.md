@@ -6,8 +6,13 @@
 
 - **État au 2026-11-29** : rien d'implémenté. **Étape 04 close** : plan `tasks/plan-732-suivis.md` (commit
   `957021db`, agent `fable`/`high`, choix explicite de l'utilisateur). Arbitrages tranchés (voir « Décisions »).
-  **En cours** : étape 05, tâche 1 du plan (découpe de `security-user.md`), agent `sonnet`/`high`, lancé sur
-  `2bf7fff4`.
+  **Tâche 1 close** : `63c781e2`, découpe de `security-user.md` (`diff` vides, `check-claude-rules.sh` vert,
+  13/18/20 Ko). Avant la tâche 2, faire trancher la couverture des `paths:` des deux nouvelles règles : des
+  fichiers cités n'y sont pas atteints (`SendEmailMessageStaysSynchronousTest.php`, les exceptions du domaine,
+  `CpgUserRepositoryInterface`, `AccountLockInterface`, `PostgresAccountRowLock*`, `RereadUnderLock.php`,
+  `PostgresLockedTransaction.php`, `DeadlockRetryInterface`, `McpClientAdministrator.php`). Le précédent de
+  `security-authentication-*.md` (#650) liste les fichiers exacts, ceux de `Shared/` et de `Mcp/` compris.
+  Ensuite : tâche 2 (`mcp-oauth-cycle-de-vie.md`), agent `sonnet`/`high`.
   Avant les tâches 3 et 4 (sensibles), relire leur plan.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
   `RateLimiterLockFailureListener` (priorité 16) passe avant l'écouteur de la tâche 3 ; trois classes de la
