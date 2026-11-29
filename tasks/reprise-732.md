@@ -102,7 +102,14 @@
   l'oracle temporel (comparaison + écriture d'audit au même écouteur), le jeton `--ttl 0` d'avant #732 sans borne
   jusqu'à #784, « absente » retirée de `presentedAccountId` (règle audit, registre), le commentaire de `security.yaml`.
   **Écrit pour la PR** : un `aid` en majuscules du compte lui-même est refusé (théorique, aucun émetteur ne l'écrit ainsi).
-- **En cours** : micro-série 4. Plan d'origine de la tâche 4 :
+- **Micro-série 4 close** : `af077336`. L'agent est mort sur « Autocompact is thrashing » après les 6 fichiers PHP/YAML
+  (docblocks relus, faits revérifiés sur le vendor : `SecurityExtension.php:396` 2048 propre au pare-feu,
+  `security_authenticator.php:73-77` 1024 global) ; règles sessions et audit, ADR 0003 et registre RGPD finis dans le fil
+  principal. Seule ligne non-commentaire : le message d'une assertion. Filtre ciblé (187 tests), `make back-quality` et
+  `check-claude-rules.sh` passent. Pas de relecture dédiée : textes seulement, la relecture d'avant PR couvrira.
+- **Tâche 6 close** : ``cf927dc9` (limite n° 10 de `mcp-oauth-revocation-personne.md`, 41 Ko ;
+  `ReauthenticationRequiredException.php` ajouté aux `paths:` ; `check-claude-rules.sh` passe).
+- **En cours** : tâche 5 (`v-show` dans `AppHeader.vue`, agent). Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
