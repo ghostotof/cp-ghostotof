@@ -79,6 +79,12 @@ paths:
   ADR 0005-compliant) would cost an SQL read and write per refused request, on the very path a replay would hammer, to
   remove one line among several already written; the rate is bounded upstream by the nginx zones, and that replay is
   what the person reading the log wants to see).
+  `session-refused-for-another-account` (#732, `SessionOfAnotherAccountRefusalListener` **before it throws**,
+  `.claude/rules/security-authentication-sessions.md`: a JWT issued to another account than the one its username
+  reloads — the account was deleted and recreated under the same name: `userId` (the **current** account, as in the
+  event above), `presentedAccountId` — the UUID the token's `aid` claim carries, `null` when the claim is present but
+  not a string —, actor `anonymous` (the refusal precedes the authentication); never the token, its payload nor the
+  username. Not de-duplicated, for the reasons of the event above).
   `mcp-client-metadata-refused` (#651, `CimdClientAdmission`, `SecurityAuditLogger::mcpClientMetadataRefused()`:
   `clientHost`, `cause`; **only a host of the allowed list** (the contract of the caller, the method checks
   nothing), never the URL, the `client_id` nor the body; the `cause` is a `ClientMetadataRefusal` value:
@@ -209,7 +215,7 @@ paths:
   `userCreated()`, `Request` reads the token; the two others have no console path and read the token.
   `SecurityAuditLoggerTest::testNoContextValueEverCarriesAPasswordATokenOrAnEmail` pins that with
   sentinel values run through every method (login identifiers of the actor and the subject included; it counts the
-  records, 36 today, so a new method fails it until it is extended); extend it when adding one. **`tests/Security/AccountIdentifierReachesNoLogTest.php` is the guard on
+  records, 37 today, so a new method fails it until it is extended); extend it when adding one. **`tests/Security/AccountIdentifierReachesNoLogTest.php` is the guard on
   every channel** (issue #363): an account invited from `prenom.sentinelle@…` goes through invitation,
   activation, replay, failed and successful login, authenticated requests, a backoffice 403, both
   per-account AI quotas, logout, the three reachable backoffice 409s, role and password changes,

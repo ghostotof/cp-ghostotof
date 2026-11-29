@@ -6,6 +6,9 @@ paths:
   - "backend/src/Security/Authentication/Infrastructure/Security/PublicRouteIgnoresRefusedSessionListener.php"
   - "backend/src/Security/Authentication/Infrastructure/Security/SessionBeforePasswordChangeRefusalListener.php"
   - "backend/src/Security/Authentication/Infrastructure/Security/SessionPredatesPasswordChangeException.php"
+  - "backend/src/Security/Authentication/Infrastructure/Security/SessionOfAnotherAccountRefusalListener.php"
+  - "backend/src/Security/Authentication/Infrastructure/Security/SessionOfAnotherAccountException.php"
+  - "backend/src/Shared/Domain/Security/AccountIdClaim.php"
   - "backend/src/Shared/Domain/Security/CredentialsVersionClaim.php"
   - "backend/src/Mcp/Connection/Infrastructure/Security/JwtAuthenticationInstant.php"
   - "backend/config/packages/lexik_jwt_authentication.yaml"
@@ -16,6 +19,8 @@ paths:
   - "backend/tests/Security/Authentication/Infrastructure/Jwt/**"
   - "backend/tests/Security/Authentication/Infrastructure/Security/PublicRouteIgnoresRefusedSession*Test.php"
   - "backend/tests/Security/Authentication/Infrastructure/Security/SessionBeforePasswordChange*Test.php"
+  - "backend/tests/Security/Authentication/Infrastructure/Security/SessionOfAnotherAccountRefusalListenerTest.php"
+  - "backend/tests/Security/Authentication/Infrastructure/Security/SessionOfAnotherAccountRefusalListenerRegistrationTest.php"
   - "backend/tests/Support/CookieConstructions.php"
   - "backend/tests/Support/ReadsResponseCookies.php"
   - "backend/tests/Support/PutsTheBearerCookie.php"
@@ -221,3 +226,36 @@ paths:
   the change, a token created after it: refused, red under the old rule —, the base tier, a closed
   session served as anonymous on a public route and cleared by
   the first protected one), `…RefusalListenerTest`, `…RegistrationTest`, `CredentialsVersionClaimListenerTest`.
+- **A session JWT serves only the account it was issued to** (#732, ADR 0003 amended 2026-11-29). The `api`
+  firewall's user provider reloads the account **by `username`** (`user_id_claim` is not set in
+  `lexik_jwt_authentication.yaml`), so the JWT of an account deleted then recreated under the same name (a `ROLE_SUPER`
+  deletion followed by `app:user:create` or a re-invitation of the same address, whose name is derived) served the
+  new account, with its roles, for the rest of `token_ttl`: both credentials versions are 0, `cv` cannot tell them
+  apart. Three pieces:
+  - **The `aid` claim** (`Shared/Domain/Security/AccountIdClaim::NAME`; not `sub`, which a reader would take for the
+    identifier the provider loads by) holds the account's RFC 4122 UUID, set by `CredentialsVersionClaimListener` from
+    the `CpgUser` of the event, **never re-read**, like `cv`. The base access's `BaseAccessUser` does not get one.
+  - **The predicate** is `CpgUser::claimsAnotherAccount(?string)`: `false` for `null`, `true` for any string that is not
+    the account's own UUID (an unreadable value such as `''` or `'42'` included).
+  - **`Infrastructure/Security/SessionOfAnotherAccountRefusalListener`** applies it: a `CheckPassportEvent` listener on
+    `security.event_dispatcher.api` only, priority **129**: below `UserCheckerListener` (256), above the `cv` verdict
+    (128), which means nothing on an account that is not the token's own, and the identity refusal must come first,
+    under its own cause in the log. No query (the passport carries the payload and the reloaded account); the
+    reasons for the event and the dispatcher are those of `SessionBeforePasswordChangeRefusalListener` above, and the
+    MCP consent (`/api/oauth/consent`, `api` firewall) is covered. It tests the user's class, never the claim: a
+    `BaseAccessUser` is ignored.
+  - **An absent claim is served**: a JWT issued before the deployment has none, and refusing it would drop every open
+    session. Bound: `token_ttl` + `clock_skew` after the deployment, a later token always carries it. **A present claim
+    that is not a string is refused** (fails closed). A **second authenticator** on this firewall must put the account
+    id in the passport's `payload` attribute, or not serve an account. A JWT refresh added some day must carry the
+    **original** `aid`, never the current account's (the rule on `cv` above).
+  - **The refusal is indistinguishable from a deleted account's**: `SessionOfAnotherAccountException` returns
+    `Invalid credentials.` as `getMessageKey()` (the body `AuthenticatorManager` gives a `UserNotFoundException`:
+    `{"code":401,"message":"Invalid credentials."}`), so no oracle « this name exists again »; the 401 of a protected
+    route clears both cookies (#748) and a public route serves the anonymous, as for any refused session. Its own
+    key would say what this answer must not. `log_level: info` in `framework.yaml`.
+  - **Every refusal is audited** (`session-refused-for-another-account`, `.claude/rules/security-authentication-audit.md`).
+  Pinned by `SessionBeforePasswordChangeTest` (the deleted-and-recreated account refused, the body identical to the
+  deleted account's, an absent claim served, an unreadable one refused, the own claim served and not audited, the audit
+  line without the token nor the username, the base access without claim), `SessionOfAnotherAccountRefusalListenerTest`,
+  its `…RegistrationTest` (the dispatcher and the priority, read in the container) and `CredentialsVersionClaimListenerTest`.

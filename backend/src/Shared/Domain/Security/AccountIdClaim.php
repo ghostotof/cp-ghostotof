@@ -8,8 +8,8 @@ namespace App\Shared\Domain\Security;
  * Le nom de la revendication du JWT de session qui porte l'**identifiant du
  * compte** (UUID v7, forme RFC 4122) pour lequel le jeton a été créé (#732) :
  * posée à la création du jeton ({@see \App\Security\Authentication\Infrastructure\Jwt\CredentialsVersionClaimListener}),
- * lue à chaque requête de l'API par l'écouteur de refus de la tâche 4b,
- * `SessionOfAnotherAccountRefusalListener`.
+ * lue à chaque requête de l'API par
+ * {@see \App\Security\Authentication\Infrastructure\Security\SessionOfAnotherAccountRefusalListener}.
  *
  * **Pourquoi elle existe** : le fournisseur d'utilisateurs recharge le compte par
  * son nom d'utilisateur, que le JWT porte déjà. Le JWT d'un compte supprimé servait
