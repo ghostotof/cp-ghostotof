@@ -177,7 +177,7 @@ held by the exchange, which waits for C1: `40P01`. Each child starts once the ot
 (`SessionLockWait::untilBlocked()`). **The victim is chosen, not left to the timers** (measured: 9 runs in 12 aborted the
 exchange, 3 the revocation): the child meant to lose starts with `deadlock_timeout = 100ms`, the other keeps the default
 second, so it is the first to look for the cycle. One test per victim. **Since S3 the revocation victim is retried once**
-(`DeadlockRetryInterface`, `.claude/rules/security-user.md`): the revocation child no longer fails, it prints
+(`DeadlockRetryInterface`, `.claude/rules/security-user-cas-d-usage.md`): the revocation child no longer fails, it prints
 `retried <n>` (the deadlocks the single retry absorbed, read on a probe of every channel), and the test proves the cycle
 happened by that line; the exchange victim keeps its `failed 40P01` (league, out of scope, not retried). The final state
 of each is asserted — revocation victim: the exchange won the cycle (C1 `superseded`, already inactive, C2

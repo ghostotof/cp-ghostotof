@@ -172,7 +172,7 @@ paths:
   context keeps its own delivery exception, whose transport factory is identical on purpose (`Domain/`
   never imports `Shared/Infrastructure`). The invitation one has a second factory since issue #419,
   `becauseSendingFailed()`, for any other failure of `send()` (template rendering, after the token is
-  valid — see `.claude/rules/security-user.md`); the contact one too since issue #427
+  valid — see `.claude/rules/security-user-invitation.md`); the contact one too since issue #427
   (`ContactMessageDeliveryException::becauseSendingFailed()`): a template error or an `Address` Mime
   refuses quotes what the visitor typed (address, name, text), on every retry and up to the
   `failure_transport`. Both handlers build the e-mail **inside** the `try`, catch any `Throwable` and

@@ -29,7 +29,9 @@ under `.claude/rules/`, loaded automatically when a file matching its `paths:` i
 | `backend-architecture.md` | backend DDD layout, UUID v7 keys, timestamps — and the index of the two below | adding an entity, a bounded context, a migration |
 | `backend-integrite.md` | authenticated envelopes and cache values, derived keys, `KeyedMac` | touching Messenger serialization, a cache pool, an HMAC, `APP_SECRET` |
 | `backend-conventions.md` | exceptions, `#[SensitiveParameter]`, regexes, imports, `sprintf` | writing any backend class |
-| `security-user.md` | `Security/User` | touching accounts, invitations, password setup |
+| `security-user.md` | `Security/User` — and the index of the two below | touching accounts, invitations, password setup |
+| `security-user-cas-d-usage.md` | the `Application/` use cases, the account locks (never inside an open transaction), `CpgUser::credentialsVersion`, `upgradePassword()`, the administration under lock | touching a use case of `Security/User/Application`, an account lock, `replacePassword()`, a backoffice user processor |
+| `security-user-invitation.md` | the invitation token created by the Messenger handler, what never reaches the mailer's message or the worker's failure, a token whose e-mail did not leave, a superseded invitation | touching `SendAccountInvitationHandler`, `CpgUserInviter`, `PasswordSetupService`, the invitation e-mail, the pending-invitation purge |
 | `security-authentication.md` | `Security/Authentication`: CSRF guards, base access, `CanonicalPath`, firewall anchoring — and the index of the three below | touching CSRF, a `kernel.request` guard, a firewall or `access_control` pattern, `/api/account/base-access` |
 | `security-authentication-sessions.md` | `BEARER` / `XSRF-TOKEN` cookies, JWT claims (`iat`, `cv`), the refusal of a session opened before the last password change | touching a cookie, a JWT claim, `lexik_jwt_authentication.yaml`, `SessionBeforePasswordChangeRefusalListener` |
 | `security-authentication-connexion.md` | login failure timing, overlong password, `password_hashers` | touching the `login` firewall's failures, `security.yaml`'s `password_hashers` |

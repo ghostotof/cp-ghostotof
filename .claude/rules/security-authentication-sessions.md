@@ -114,7 +114,7 @@ paths:
   date** (S1 of the second review, decision of 2026-10-28). Three pieces, one source of truth each:
   - **`cpg_user.credentials_version`** (`INT NOT NULL DEFAULT 0`, `Version20261028180000`, fingerprint n° 39 of
     `verify.sql`) is advanced by `CpgUser::replacePassword($hash)` under the account lock, never by
-    `upgradePassword()` (`.claude/rules/security-user.md`).
+    `upgradePassword()` (`.claude/rules/security-user-cas-d-usage.md`).
   - **The `cv` claim** (`Shared/Domain/Security/CredentialsVersionClaim::NAME`, in `Shared` so the firewall and the
     consent cite one spelling without one context importing the other) is set by
     `Infrastructure/Jwt/CredentialsVersionClaimListener` (Lexik's `JWT_CREATED`) from the `CpgUser` of the event —
