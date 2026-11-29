@@ -276,8 +276,10 @@ paths:
     replaces a `UserNotFoundException` (and any `AccountStatusException` but `CustomUserMessageAccountStatusException`)
     by « Invalid credentials. » — that masking serves the **deleted account** only; `SessionOfAnotherAccountException`
     extends `AuthenticationException` directly, is not masked, and answers the same through its `getMessageKey()`. With
-    `all` or `account_status` the deleted account would answer « Username could not be found. » (the `all` mutation was
-    proved red by the indistinguishability test). **Never change this value, never make `SessionOfAnotherAccountException`
+    `all` the deleted account would answer « Username could not be found. » (the `all` mutation was proved red by the
+    indistinguishability test). `account_status` keeps the `UserNotFoundException` masked — the same test stays green
+    under it, measured — and only unmasks an `AccountStatusException`, which would then answer its own message. **Never
+    change this value, never make `SessionOfAnotherAccountException`
     a `CustomUserMessage*` exception nor change its message key, without rereading #732.**
   - **Every refusal is audited** (`session-refused-for-another-account`, `.claude/rules/security-authentication-audit.md`);
     `presentedAccountId` is logged only if it passes `Uuid::isValid()`, else `null` (bounds the size and content of a

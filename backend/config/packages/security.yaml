@@ -8,8 +8,12 @@ security:
     # refus d'un JWT d'un autre compte (SessionOfAnotherAccountRefusalListener)
     # n'est pas masqué : son exception étend AuthenticationException, et son
     # `Invalid credentials.` vient de getMessageKey(). Les deux répondent donc la
-    # même chose : aucun oracle « ce nom existe de nouveau ». Avec `all` (ou
-    # `account_status`), le compte supprimé répondrait `Username could not be found.`.
+    # même chose : aucun oracle « ce nom existe de nouveau ». Avec `all`, le
+    # compte supprimé répondrait `Username could not be found.`. `account_status`
+    # garde la `UserNotFoundException` masquée et ne démasque que les
+    # `AccountStatusException` : le compte supprimé y répondrait encore la même
+    # chose (mesuré : le test ci-dessous reste vert sous `account_status`, rouge
+    # sous `all`), mais un refus d'état du compte y rendrait son propre message.
     # Pour tous les environnements, jamais pour un seul : un environnement qui
     # répondrait autrement n'éprouverait pas celui de la production.
     # SessionBeforePasswordChangeTest::testTheRefusalAnswersExactlyWhatADeletedAccountAnswers

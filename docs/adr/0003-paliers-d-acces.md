@@ -393,7 +393,8 @@ avec les rôles du nouveau compte : les deux versions des identifiants valent 0,
   (amendement du 2026-10-29) ; une route publique sert l'anonyme. Aucun oracle « ce nom existe de nouveau ». Pour le
   compte supprimé, ce corps est celui que rend `AuthenticatorManager` tant que `expose_security_errors` vaut `none`
   (il masque la `UserNotFoundException`), valeur désormais épinglée en tête de `security.yaml` pour tous les
-  environnements : avec `all` ou `account_status`, le compte supprimé répondrait « Username could not be found. ». Le
+  environnements : avec `all`, le compte supprimé répondrait « Username could not be found. » ; `account_status` garde
+  la `UserNotFoundException` masquée et ne démasque que les `AccountStatusException`, qui rendraient leur message. Le
   refus d'un autre compte n'est pas masqué : son exception rend le même message par son `getMessageKey()`. Ni cette
   valeur ni ce message ne se changent sans relire #732. Un écart de temps subsiste : un compte supprimé échoue au
   chargement, un compte recréé poursuit par la comparaison et l'écriture synchrone de la ligne d'audit, de l'ordre
