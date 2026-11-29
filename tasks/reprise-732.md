@@ -49,7 +49,11 @@
   dans `TokenEndpointFailureListenerPriorityTest`, une position écrasée si deux écouteurs ont la même classe, et la
   valeur -64 non épinglée (seul l'ordre l'est) ; les longues lignes des deux règles retouchées.
   Pas de relecture de la micro-série 2 : elle ne touche que du texte, et la relecture avant la PR couvrira la branche.
-- **En cours** : tâche 4 (point 5, `aid`, sensible), découpée en deux agents (plus de 4 fichiers) :
+- **Tâche 4a close** : `18be9bbf` (`AccountIdClaim`, `claimsAnotherAccount()`, revendication posée ; rouge vu, puis
+  `App.Tests.Security` 1169 tests et `make back-quality` verts). Le consentement MCP (`/api/oauth/consent`) passe par
+  le pare-feu `api` : l'écouteur à 129 le couvre. **4b découpée** en 4b1 (code et tests) et 4b2 (règles, ADR, `{@see}`
+  de `AccountIdClaim`).
+- **En cours** : tâche 4b1. Plan d'origine :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
