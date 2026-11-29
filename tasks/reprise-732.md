@@ -78,7 +78,16 @@
   dans les journaux (pseudonyme) ; nom `CredentialsVersionClaimListener` ; tests qui suppriment en SQL brut. **Suivi créé**
   (accord de l'utilisateur) : **#784**, retirer la tolérance d'un `aid` absent une fois `token_ttl` écoulé après la mise
   en production.
-- **En cours** : M3a. Plan d'origine de la tâche 4 :
+- **M3a close** : `f2743297` (priorité 300, ordre lu sur `debug:event-dispatcher` : 2048, 1024, **300**, 256, 128, 0 ;
+  `expose_security_errors: none` dans `security.yaml` ; indiscernabilité étendue à `WWW-Authenticate` et aux
+  `Set-Cookie`, `expires=` retiré de la comparaison, mutation `all` rouge ; test « le JWT de la connexion porte `aid` »,
+  mutation rouge ; `presentedAccountId` à `null` s'il n'est pas un UUID, 5 rouges vus, attentes en `identicalTo` ;
+  docblocks : borne au dernier pod d'avant #732, `lexik:jwt:generate-token`). `make back-test` passe (6800 tests),
+  `make back-quality` passe. Écart accepté : le test « juste avant la version » remplacé par « priorité 300 » plus un
+  test d'ordre. Seule la mutation du corps est prouvée pour la garde d'indiscernabilité. Point fixe de la relecture de
+  la micro-série 3 : `ca1ac0b0`.
+- **En cours** : M3b (textes : règles sessions et audit, ADR 0003, registre RGPD ; 129 encore cité à
+  `security-authentication-sessions.md:241` et `docs/adr/0003-paliers-d-acces.md:375`). Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
