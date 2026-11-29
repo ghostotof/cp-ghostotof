@@ -53,7 +53,12 @@
   `App.Tests.Security` 1169 tests et `make back-quality` verts). Le consentement MCP (`/api/oauth/consent`) passe par
   le pare-feu `api` : l'écouteur à 129 le couvre. **4b découpée** en 4b1 (code et tests) et 4b2 (règles, ADR, `{@see}`
   de `AccountIdClaim`).
-- **En cours** : tâche 4b1. Plan d'origine :
+- **Tâche 4b1 close** : `05a676a0` (écouteur à 129, `SessionOfAnotherAccountException`, audit
+  `session-refused-for-another-account`, 7 tests fonctionnels ; rouge vu : 200 au lieu de 401 ; les deux 401 identiques,
+  `{"code":401,"message":"Invalid credentials."}`, cookies effacés). `make back-test` passe (6795 tests),
+  `make back-quality` passe. Écart accepté : `log_level: info` dans `framework.yaml` (exigé par
+  `ExceptionLogLevelCoverageTest`, comme pour `SessionPredatesPasswordChangeException`).
+- **En cours** : tâche 4b2 (règles, ADR 0003, `{@see}` de `AccountIdClaim`). Plan d'origine :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
