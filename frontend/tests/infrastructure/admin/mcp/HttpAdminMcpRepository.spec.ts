@@ -252,12 +252,45 @@ describe('HttpAdminMcpRepository', () => {
         'validation',
         'Premier message. Second message.',
       ])
+      // Les violations restent rattachées à leur champ : la page marque chacun (aria-invalid, message propre).
+      expect(error instanceof AdminMcpError ? error.violations : null).toEqual([
+        { propertyPath: 'clientId', message: 'Premier message.' },
+        { propertyPath: 'redirectUris[0]', message: 'Second message.' },
+      ])
+    })
+
+    it('écarte une violation malformée (chemin absent, message qui n’est pas une chaîne), garde les autres', async () => {
+      respondWith(422, {
+        violations: [
+          { message: 'Sans chemin.' },
+          { propertyPath: 'name', message: 42 },
+          'pas un objet',
+          { propertyPath: 'name', message: 'Le nom est requis.' },
+        ],
+      })
+
+      const error = await new HttpAdminMcpRepository(API_BASE_URL).registerClient(input).catch((caught: unknown) => caught)
+
+      expect(error instanceof AdminMcpError ? [error.reason, error.violations] : null).toEqual([
+        'validation',
+        [{ propertyPath: 'name', message: 'Le nom est requis.' }],
+      ])
+    })
+
+    it('lit un 422 sans liste de violations comme `validation` sans violation de champ', async () => {
+      respondWith(422, { detail: 'Saisie refusée.', violations: 'pas une liste' })
+
+      const error = await new HttpAdminMcpRepository(API_BASE_URL).registerClient(input).catch((caught: unknown) => caught)
+
+      expect(error instanceof AdminMcpError ? [error.reason, error.violations] : null).toEqual(['validation', []])
     })
 
     it('lit un 422 de type `client-id-of-verified-domain` comme `id-of-verified-domain`, quelle que soit la méthode (R5)', async () => {
       respondWith(422, { type: '/errors/client-id-of-verified-domain', detail: 'Localisé.' })
 
-      expect(await rejectionReason(new HttpAdminMcpRepository(API_BASE_URL).registerClient(input))).toBe('id-of-verified-domain')
+      const error = await new HttpAdminMcpRepository(API_BASE_URL).registerClient(input).catch((caught: unknown) => caught)
+
+      expect(error instanceof AdminMcpError ? [error.reason, error.violations] : null).toEqual(['id-of-verified-domain', []])
     })
 
     it('lit un 400 (corps refusé) comme `unknown`', async () => {

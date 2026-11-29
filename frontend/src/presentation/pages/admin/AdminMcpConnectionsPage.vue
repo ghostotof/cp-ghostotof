@@ -65,7 +65,10 @@ function causeLabel(cause: string): string {
 <template>
   <div class="d-flex flex-column gap-4">
     <div class="surface-panel p-3 p-sm-4">
-      <h2 class="h6 fw-bold text-white mb-3">
+      <h2
+        id="admin-mcp-connections-list-title"
+        class="h6 fw-bold text-white mb-3"
+      >
         {{ t('admin.mcpConnections.listTitle') }}
       </h2>
       <!-- Toujours affichée, liste lue ou non : la borne est une propriété de la page, pas du résultat (D-D). -->
@@ -101,9 +104,15 @@ function causeLabel(cause: string): string {
       </p>
       <!-- `position-relative` : les textes `visually-hidden` (position absolue) des cellules trouvent leur ancêtre
            positionné dans ce conteneur défilant, au lieu d'élargir la page à 320 px (#748, comme « Mes connexions MCP »). -->
+      <!-- À 320 px le tableau défile à l'horizontale : `tabindex="0"` rend le conteneur atteignable au clavier, qui le
+           fait défiler aux flèches (WCAG 2.1.1, règle axe `scrollable-region-focusable`), et `role="region"` nommé par le
+           titre de la liste dit ce que le focus vient d'atteindre. -->
       <div
         v-else
         class="table-responsive position-relative"
+        role="region"
+        aria-labelledby="admin-mcp-connections-list-title"
+        tabindex="0"
       >
         <table class="table table-dark align-middle mb-0">
           <caption class="visually-hidden">

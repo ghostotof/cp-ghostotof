@@ -491,6 +491,11 @@
         "removed": "Client MCP supprimé."
       },
       "backToCreation": "Le formulaire est revenu au pré-enregistrement d'un nouveau client MCP.",
+      "fieldErrors": {
+        "clientIdRequired": "Saisissez l'identifiant du client.",
+        "nameRequired": "Saisissez le nom du client.",
+        "redirectUrisRequired": "Saisissez au moins une adresse de redirection, une par ligne."
+      },
       "errors": {
         "not-found": "Ce client n'existe plus : il a été supprimé depuis la lecture de la liste.",
         "client-id-taken": "Cet identifiant est déjà celui d'un autre client.",

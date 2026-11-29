@@ -32,14 +32,34 @@ export type AdminMcpErrorReason =
   | 'unknown'
 
 /**
+ * Une violation de saisie telle que le serveur la nomme (D-F, `ValidMcpClientFields`) :
+ * `propertyPath` désigne le champ refusé (`clientId`, `name`, `redirectUris` ou
+ * `redirectUris[2]`, voire `''` pour une violation de l'objet entier), `message`
+ * est le texte du serveur, déjà localisé.
+ */
+export interface AdminMcpViolation {
+  readonly propertyPath: string
+  readonly message: string
+}
+
+/**
  * Levée par AdminMcpRepository en cas d'échec d'une opération.
  */
 export class AdminMcpError extends Error {
   readonly reason: AdminMcpErrorReason
 
-  constructor(reason: AdminMcpErrorReason, message: string) {
+  /**
+   * Les violations du serveur, champ par champ, pour la raison `validation` ;
+   * vide pour toute autre raison, ou quand le corps du 422 n'en porte aucune
+   * de lisible. La présentation s'en sert pour marquer chaque champ refusé
+   * (`aria-invalid`, message sous le champ) au lieu de tout dire dans l'alerte.
+   */
+  readonly violations: readonly AdminMcpViolation[]
+
+  constructor(reason: AdminMcpErrorReason, message: string, violations: readonly AdminMcpViolation[] = []) {
     super(message)
     this.name = 'AdminMcpError'
     this.reason = reason
+    this.violations = violations
   }
 }

@@ -8,14 +8,14 @@ import {
   type AdminMcpConnection,
   type AdminMcpConnectionState,
 } from '../../../domain/admin/mcp/entities/AdminMcpConnection'
-import { AdminMcpError } from '../../../domain/admin/mcp/errors/AdminMcpError'
+import { AdminMcpError, type AdminMcpViolation } from '../../../domain/admin/mcp/errors/AdminMcpError'
 import type {
   AdminMcpClientInput,
   AdminMcpClientRevision,
   AdminMcpRepository,
 } from '../../../domain/admin/mcp/repositories/AdminMcpRepository'
 import { hasProblemType } from '../../http/problemJson'
-import { BackofficeHttpClient, violationsMessage } from '../shared/BackofficeHttpClient'
+import { BackofficeHttpClient } from '../shared/BackofficeHttpClient'
 
 const CLIENTS_PATH = '/api/backoffice/mcp/clients'
 const CONNECTIONS_PATH = '/api/backoffice/mcp/connections'
@@ -104,7 +104,8 @@ export class HttpAdminMcpRepository implements AdminMcpRepository {
    * - 409 : `client-declared-by-document` (révision d'un client CIMD), sinon
    *   identifiant déjà pris (le seul autre 409, à l'enregistrement, sans type) ;
    * - 422 : `client-id-of-verified-domain` (sans `violations`), sinon saisie
-   *   refusée champ par champ ;
+   *   refusée champ par champ, chaque violation lisible gardée avec son chemin
+   *   pour que la page marque le champ qu'elle désigne ;
    * - tout le reste (400 d'un corps refusé, 5xx…) : `unknown`.
    */
   private async toError(response: Response): Promise<AdminMcpError> {
@@ -121,10 +122,23 @@ export class HttpAdminMcpRepository implements AdminMcpRepository {
       case 422:
         return hasProblemType(problem, CLIENT_ID_OF_VERIFIED_DOMAIN)
           ? new AdminMcpError('id-of-verified-domain', detail || 'MCP client id of a verified domain')
-          : new AdminMcpError('validation', violationsMessage(problem))
+          : this.validationError(problem, detail)
       default:
         return new AdminMcpError('unknown', `Request failed with status ${response.status}`)
     }
+  }
+
+  /**
+   * Le 422 de saisie : les violations lisibles, et un message composé d'elles
+   * seules. `violationsMessage()` du client partagé n'est pas repris : il fait
+   * confiance à la forme de `violations` (`parseProblem()` ne fait qu'un cast)
+   * et planterait sur une liste qui n'en est pas une.
+   */
+  private validationError(problem: unknown, detail: string): AdminMcpError {
+    const violations = extractViolations(problem)
+    const message = violations.map((violation) => violation.message).join(' ') || detail || 'Validation failed'
+
+    return new AdminMcpError('validation', message, violations)
   }
 
   /** Un corps illisible (un proxy qui répond du HTML sous un 200) est une réponse incomprise. */
@@ -234,6 +248,21 @@ function isRegistration(value: unknown): value is AdminMcpClientRegistration {
 /** Garde de l'état d'une connexion, sur la liste fermée du domaine. */
 function isConnectionState(value: unknown): value is AdminMcpConnectionState {
   return ADMIN_MCP_CONNECTION_STATES.some((state) => state === value)
+}
+
+/**
+ * Les violations d'un corps de problème, lues sans lui faire confiance : un
+ * `violations` qui n'est pas une liste n'en donne aucune, et une entrée sans
+ * `propertyPath` ou sans `message` de type chaîne est écartée, les autres gardées.
+ */
+function extractViolations(problem: unknown): AdminMcpViolation[] {
+  if (!isRecord(problem) || !Array.isArray(problem.violations)) return []
+
+  return problem.violations.filter(isViolation).map(({ propertyPath, message }) => ({ propertyPath, message }))
+}
+
+function isViolation(value: unknown): value is AdminMcpViolation {
+  return isRecord(value) && 'string' === typeof value.propertyPath && 'string' === typeof value.message
 }
 
 /** Un objet JSON (ni `null`, ni une liste), dont les champs restent à vérifier un par un. */
