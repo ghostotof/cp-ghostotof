@@ -226,9 +226,16 @@ paths:
   account or token re-read, the hash not recomputed, the audit written once after the COMMIT that succeeded); it then ends
   after the exchange that won (C1 `superseded`, C2 `password-changed`, one credentials-version increment). A second
   deadlock surfaces (a 500, as before). **The exchange side is not retried** (league, out of scope): the OAuth client gets
-  a 500 `server_error` in the OAuth format from the token endpoint, its code is left unexchanged and it presents it again. No `NOWAIT`, no pair lock before
+  a 500 `server_error` in the OAuth format from the token endpoint, its code is left unexchanged and it presents it again. **That holds for the deadlock only** (its transaction is rolled back
+  before the COMMIT): the answer promises nothing else, and its `error_description` never says the request may be sent again
+  (#732). No `NOWAIT`, no pair lock before
   league. Pinned by `AccountWideRevocationDeadlockTest` (one case per victim), the retry by `DoctrineDeadlockRetryTest` and
   `DeadlockRetryIntegrationTest`; the full statement in `.claude/rules/mcp-oauth-revocation-personne.md`, accepted limit 4.
+  **Accepted limit, new** (#732): a refresh whose rotation was committed but whose connection dropped before the COMMIT's
+  acknowledgement answers the same 500 `server_error`; a client library that retries any 5xx then presents the old refresh
+  token, the reuse detection revokes the MCP connection and the person reconnects. The server cannot tell a lost COMMIT from a
+  rolled-back one without re-reading, and no grace window is added (it would weaken the replay detection, the defence against
+  a stolen token); the failure is logged `critical`. The case predates #732 (it was a 500 too).
   **Accepted limit, new** (#726): two simultaneous exchanges of
   **two** codes of one pair (two grants of one account to one client, same millisecond) each hold
   their connection first and wait for the other's (the id order of the `UPDATE` cannot close it) — PostgreSQL aborts one (`40P01`, a 500), the other passes and revokes the

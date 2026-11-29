@@ -20,7 +20,7 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * `application/problem+json`, que le client OAuth ne sait pas lire. La panne peut survenir
  * avant le COMMIT ou à son accusé : le serveur ne promet donc rien sur l'état du code ou du
  * jeton, et le texte ne propose aucune nouvelle tentative. Un interblocage annule avant le
- * COMMIT et laisse le code échangeable (mesuré par `TokenControllerTest`) ; une connexion
+ * COMMIT et laisse le code échangeable (mesuré par {@see \App\Tests\Mcp\Connection\Presentation\Controller\TokenControllerTest}) ; une connexion
  * perdue pendant l'accusé du COMMIT peut en revanche avoir validé la rotation, et renvoyer
  * l'ancien jeton de rafraîchissement déclencherait la détection de réutilisation, qui révoque
  * toute la connexion MCP. Aucun rejeu côté serveur.
@@ -31,14 +31,15 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * Priorité -64, pour trois raisons :
  * - après le journal du noyau (priorité 0) : la panne reste journalisée en `critical`, ce qui
  *   est voulu, c'est une panne du serveur ;
- * - avant l'écouteur d'API Platform (`ExceptionListener`, -96) et `ApiProblemResponseListener` (-98), qui rendraient du
+ * - avant l'écouteur d'API Platform ({@see \ApiPlatform\Symfony\EventListener\ExceptionListener}, -96) et
+ *   {@see \App\Shared\Infrastructure\Http\ApiProblemResponseListener} (-98), qui rendraient du
  *   `application/problem+json` ;
  * - poser une réponse arrête la propagation, les écouteurs suivants ne la réécrivent pas.
  *
  * Rien de la cause ne sort dans le corps : ni état SQL, ni message, ni nom de table. Une
  * exception HTTP garde son rendu habituel : le cas réel est une requête malformée
- * (`RequestExceptionInterface`, en-têtes contradictoires), que le noyau convertit en
- * `BadRequestHttpException` avant `kernel.exception`. Un 405 sur un GET n'arrive pas
+ * ({@see \Symfony\Component\HttpFoundation\Exception\RequestExceptionInterface}, en-têtes contradictoires), que le noyau convertit en
+ * {@see \Symfony\Component\HttpKernel\Exception\BadRequestHttpException} avant `kernel.exception`. Un 405 sur un GET n'arrive pas
  * jusqu'ici : le routeur le lève avant que `_route` existe.
  */
 #[AsEventListener(event: KernelEvents::EXCEPTION, priority: -64)]
@@ -49,7 +50,8 @@ final readonly class TokenEndpointFailureListener
 
     public function __invoke(ExceptionEvent $event): void
     {
-        // Pendant `kernel.terminate`, la réponse est déjà partie : il n'y a rien à rendre.
+        // Pendant `kernel.terminate`, la réponse du point de jeton est déjà envoyée et la panne ne la
+        // concerne pas : on laisse le rendu par défaut du noyau.
         if ($event->isKernelTerminating()) {
             return;
         }

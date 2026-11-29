@@ -368,7 +368,8 @@ The first delivery listed three; review R1, R1b and R2 **lifted two of them** an
    silently. **The exchange side is not retried** (league, out of scope): the OAuth client gets a 500 `server_error` in the OAuth
    format from the token endpoint (`Infrastructure/Http/TokenEndpointFailureListener`, #732: any failure that is not an HTTP
    exception, nothing of its cause in the body, still logged `critical` by the kernel), its code is left unexchanged
-   (not revoked, `code_exchanged_at` null) and it presents it again; the revocation then ends with C1 and C2 both
+   (not revoked, `code_exchanged_at` null) and it presents it again (**for the deadlock only**: its transaction is rolled back before the COMMIT; the answer promises
+   nothing else and its `error_description` never says the request may be sent again, #732); the revocation then ends with C1 and C2 both
    `password-changed`, two audit lines, no retry. No `NOWAIT`, no pair lock before league. **Where the retry lives**: a
    port `Shared/Application/DeadlockRetryInterface::retryOnce(Closure(bool $isRetry): T)` and its adapter
    `Shared/Infrastructure/Doctrine/DoctrineDeadlockRetry`, asked for by each service

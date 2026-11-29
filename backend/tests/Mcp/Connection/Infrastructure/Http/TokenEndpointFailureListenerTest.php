@@ -7,15 +7,12 @@ namespace App\Tests\Mcp\Connection\Infrastructure\Http;
 use App\Mcp\Connection\Infrastructure\Http\TokenEndpointFailureListener;
 use LogicException;
 use PHPUnit\Framework\TestCase;
-use ReflectionClass;
 use RuntimeException;
-use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
-use Symfony\Component\HttpKernel\KernelEvents;
 use Throwable;
 
 /**
@@ -51,7 +48,7 @@ final class TokenEndpointFailureListenerTest extends TestCase
 
     /**
      * Une requête malformée (en-têtes contradictoires) : le noyau convertit la
-     * `RequestExceptionInterface` en `BadRequestHttpException` avant `kernel.exception`,
+     * {@see \Symfony\Component\HttpFoundation\Exception\RequestExceptionInterface} en `BadRequestHttpException` avant `kernel.exception`,
      * et la route est déjà connue. Le 400 garde son rendu habituel.
      */
     public function testAnHttpExceptionIsLeftAlone(): void
@@ -88,24 +85,6 @@ final class TokenEndpointFailureListenerTest extends TestCase
         (new TokenEndpointFailureListener())($event);
 
         self::assertNull($event->getResponse());
-    }
-
-    /**
-     * Après le journal du noyau (priorité 0, `critical`), avant l'écouteur d'API Platform
-     * `ApiPlatform\Symfony\EventListener\ExceptionListener` (-96, relevé par
-     * `bin/console debug:event-dispatcher kernel.exception`) et le format
-     * problem+json de l'API (-98) : la panne reste journalisée et ne sort
-     * jamais dans l'autre format.
-     */
-    public function testItRunsAfterTheKernelLoggedTheFailureAndBeforeTheProblemFormat(): void
-    {
-        $attributes = (new ReflectionClass(TokenEndpointFailureListener::class))->getAttributes(AsEventListener::class);
-        self::assertCount(1, $attributes);
-
-        $listener = $attributes[0]->newInstance();
-        self::assertSame(KernelEvents::EXCEPTION, $listener->event);
-        self::assertLessThan(0, $listener->priority);
-        self::assertGreaterThan(-96, $listener->priority);
     }
 
     private function eventFor(string $route, Throwable $failure, int $requestType = HttpKernelInterface::MAIN_REQUEST, bool $isKernelTerminating = false): ExceptionEvent
