@@ -12,6 +12,8 @@
   `CpgUserRepositoryInterface`, `AccountLockInterface`, `PostgresAccountRowLock*`, `RereadUnderLock.php`,
   `PostgresLockedTransaction.php`, `DeadlockRetryInterface`, `McpClientAdministrator.php`). Le précédent de
   `security-authentication-*.md` (#650) liste les fichiers exacts, ceux de `Shared/` et de `Mcp/` compris.
+  **Tranché** : lister les fichiers exacts (micro-série en cours, agent `sonnet`/`high`, lancé sur `621ee7e5`).
+  Les renvois #560 vers `security-user-invitation.md` sont gardés.
   Ensuite : tâche 2 (`mcp-oauth-cycle-de-vie.md`), agent `sonnet`/`high`.
   Avant les tâches 3 et 4 (sensibles), relire leur plan.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
