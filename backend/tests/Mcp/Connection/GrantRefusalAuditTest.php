@@ -215,7 +215,7 @@ final class GrantRefusalAuditTest extends WebTestCase
 
     /**
      * Chaque mort que le juge sous verrou prononce sur un rafraîchissement,
-     * sans compromission (`.claude/rules/mcp-oauth-cycle-de-vie.md`, « The
+     * sans compromission (`.claude/rules/mcp-oauth-rotation-rejeu.md`, « The
      * refresh is judged under the lock of its connection ») : refusé « has
      * been revoked » par league, rien n'est écrit en base.
      *

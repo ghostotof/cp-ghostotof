@@ -163,7 +163,7 @@ interface McpConnectionRepositoryInterface
      * la transaction en cours (#649) : le premier pas de qui juge ou touche
      * ses jetons — l'échange d'un code, un rafraîchissement, la révocation
      * d'un rafraîchissement au point de révocation —, l'ordre C → A → R de
-     * `.claude/rules/mcp-oauth-cycle-de-vie.md`. Deux rafraîchissements
+     * `.claude/rules/mcp-oauth-rotation-rejeu.md`. Deux rafraîchissements
      * simultanés d'un même jeton se suivent au lieu de se croiser — le second
      * relit ce que le premier a validé, la rotation faite, et reconnaît la
      * réutilisation. Une instance déjà chargée est rafraîchie sur place ;
