@@ -86,8 +86,12 @@
   `make back-quality` passe. Écart accepté : le test « juste avant la version » remplacé par « priorité 300 » plus un
   test d'ordre. Seule la mutation du corps est prouvée pour la garde d'indiscernabilité. Point fixe de la relecture de
   la micro-série 3 : `ca1ac0b0`.
-- **En cours** : M3b (textes : règles sessions et audit, ADR 0003, registre RGPD ; 129 encore cité à
-  `security-authentication-sessions.md:241` et `docs/adr/0003-paliers-d-acces.md:375`). Plan d'origine de la tâche 4 :
+- **M3b close** : `fa834921` (règle sessions 29 Ko : priorité 300, ordre, borne au dernier pod, `expose_security_errors`,
+  oracle temporel ~0,1 ms en limite acceptée, puce de `SessionBeforePasswordChangeRefusalListener` corrigée, `security.yaml`
+  dans `paths:` ; règle audit : `presentedAccountId` à `null` hors UUID, sentinelle 37 vérifiée ; ADR 0003 ; registre RGPD
+  §3.3 et §6, en-tête de révision). `check-claude-rules.sh` passe, plus aucun « 129 ». **Écrit pour la PR** : la durée de
+  conservation du §6 du registre n'est pas chiffrée (« à confirmer auprès de l'hébergeur »), déjà le cas avant #732.
+- **En cours** : relecture de la micro-série 3 (`/code-review medium diff ca1ac0b0...HEAD`). Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
   relue avec l'auditeur sécurité, car elle touche l'authentification.
