@@ -121,6 +121,38 @@
   `diff 69373799...HEAD` (`/code-review medium`, `mattpocock-skills:code-review`, l'auditeur sécurité ; arrêt sans
   constat critique, haut ni moyen), puis 08 (PR vers `feature/379-mcp-paliers`, avec accord ; #732 fermée à la main
   après fusion), puis la mise à jour de l'artefact de suivi (`suivi/instantane`, version 41 lue en dernier).
+- **Étape 07 close (2026-11-29), reprise après la pause.** Les quatre relectures d'avant la PR, sur
+  `diff 69373799...HEAD`, tête relue `51c5fdc1` : `/code-review medium`, `mattpocock-skills:code-review` (Standards
+  et Spec, comptées pour deux), `agent-skills:security-auditor`. **Aucun constat critique, haut ni moyen.**
+  Deux faibles « à risque réel » corrigés en micro-série : `77df22d4` (constat F1 de l'auditeur : `account_status`
+  ne démasque pas le compte supprimé, il garde la `UserNotFoundException` masquée ; mesuré par mutation, le test
+  d'indiscernabilité reste vert sous `account_status` et rougit sous `all` ; trois textes corrigés :
+  `security.yaml`, ADR 0003, `security-authentication-sessions.md`) et `e3205512` (le garde-fou `aria-controls`
+  de `AppHeader.spec.ts` couvre le palier de base ; rouge vu en remettant `v-if` sur le menu du compte).
+  Micro-série relue par `/code-review medium diff 51c5fdc1...HEAD` : quatre « nit », dont un rejeté
+  (`tests/support/setup.ts` remet l'état d'authentification à zéro avant chaque test). Boucle close.
+- **Constats écrits pour la PR à l'étape 07** (tous faibles ou informatifs, aucun corrigé) : Échap ferme un menu
+  de l'en-tête sans rendre le focus à son bouton et ne ferme pas `#mobile-nav` (préexistant) ; `groupMenuId()`
+  dérive l'id du libellé, une collision devient permanente avec `v-show` ; `TokenEndpointFailureListener`
+  répondrait `server_error` à une future exception métier (`ProblemExceptionInterface`, 429, 503) de
+  `oauth_token`, alors qu'une `HttpExceptionInterface` 5xx et une panne du verrou d'un limiteur y restent en
+  `problem+json` ; un jeton sans `aid` d'un compte recréé dont la version de mot de passe a bougé reçoit le refus
+  « mot de passe changé » et non « Invalid credentials. » (borné par la tolérance, fermé par #784) ; registre
+  RGPD §3.3, « conservée comme lui 1 heure » inexact pour un jeton `--ttl 0` ; le commentaire de `security.yaml`
+  dit que le test « pince » `none`, alors qu'aucun test ne rougit sous `account_status` ; les trois textes ne
+  disent pas que `all` démasque aussi les `AccountStatusException` ; le garde-fou `aria-controls` ne juge que
+  l'état fermé ; `claimedAccountId(): string|false|null` ; extraction du `payload` dupliquée entre les deux
+  écouteurs de refus ; `listenersInOrderOf()` et `prioritiesOf()` dupliquées dans le test d'enregistrement ;
+  commentaire « (constat 1 de la relecture) » dans `TokenEndpointFailureListenerTest.php` ; `isVisible()` de
+  jsdom ne lit pas les classes responsives.
+- **Vérification complète sur `e3205512`** : `make back-test` (6800 tests, 128726 assertions), `make back-quality`
+  (PHPStan, Rector, Psalm, `lsp:check` : 0 bloquant), `make front-test` (2951 tests), `make front-lint`,
+  `make front-build`, `tools/check-claude-rules.sh`, tous verts.
+- **Prochaine étape : 08, en attente de l'accord de l'auteur.** Rien n'est poussé. PR vers
+  `feature/379-mcp-paliers`, #732 fermée à la main après la fusion, puis la mise à jour de l'artefact de suivi.
+  Questions rendues à l'auteur : la « quatrième relecture » (Standards et Spec comptées pour deux) ; un test qui
+  rougirait sous `account_status` ou une reformulation de « le pince » ; le registre RGPD §3.3 ; Échap et
+  `groupMenuId()` en tickets de suivi ; les exceptions métier au point de jeton.
 - Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
@@ -139,7 +171,8 @@
 - **Arbre de travail** : l'arbre principal `/home/ghostotof/dev/cp-ghostotof`, sur la branche (voie V1, le
   worktree `cp-ghostotof-732` a été retiré le 2026-11-29). Les cibles `make` testent donc la branche.
   Lancer `docker compose restart backend frontend` avant les premiers tests (bind-mount après un `switch`).
-- Point fixe de relecture : aucun pour l'instant. Base de diff de la branche : `69373799`.
+- Point fixe de relecture : `e3205512` (relecture complète sur `51c5fdc1`, micro-série jusqu'à `e3205512`).
+  Base de diff de la branche : `69373799`.
 
 ## Décisions de l'utilisateur (2026-11-29)
 
