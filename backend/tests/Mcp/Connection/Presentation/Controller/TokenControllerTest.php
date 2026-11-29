@@ -552,6 +552,8 @@ final class TokenControllerTest extends WebTestCase
         $failed = $this->exchange($code);
 
         $this->assertOAuthError($failed, Response::HTTP_INTERNAL_SERVER_ERROR, 'server_error');
+        // Aucune promesse de nouvelle tentative : le texte reste le même pour toute panne (#732).
+        self::assertSame('The authorization server encountered an unexpected condition.', $this->json($failed)['error_description'] ?? null);
         foreach (['40P01', 'SQLSTATE', 'deadlock', 'mcp_'] as $leak) {
             self::assertStringNotContainsStringIgnoringCase($leak, (string) $failed->getContent());
         }

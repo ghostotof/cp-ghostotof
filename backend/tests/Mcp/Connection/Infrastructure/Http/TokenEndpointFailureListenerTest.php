@@ -8,11 +8,12 @@ use App\Mcp\Connection\Infrastructure\Http\TokenEndpointFailureListener;
 use LogicException;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
+use RuntimeException;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
-use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Throwable;
@@ -40,13 +41,22 @@ final class TokenEndpointFailureListenerTest extends TestCase
         self::assertIsArray($body);
         self::assertSame(['error', 'error_description'], array_keys($body));
         self::assertSame('server_error', $body['error']);
+        // Le serveur ne promet rien sur l'état du code ou du jeton : une connexion perdue à
+        // l'accusé du COMMIT peut avoir validé la rotation (constat 1 de la relecture).
+        self::assertSame('The authorization server encountered an unexpected condition.', $body['error_description']);
+        self::assertStringNotContainsString('again', $body['error_description']);
         self::assertStringNotContainsStringIgnoringCase('SQLSTATE', (string) $response->getContent());
         self::assertStringNotContainsString('mcp_', (string) $response->getContent());
     }
 
+    /**
+     * Une requête malformée (en-têtes contradictoires) : le noyau convertit la
+     * `RequestExceptionInterface` en `BadRequestHttpException` avant `kernel.exception`,
+     * et la route est déjà connue. Le 400 garde son rendu habituel.
+     */
     public function testAnHttpExceptionIsLeftAlone(): void
     {
-        $event = $this->eventFor(TokenEndpointFailureListener::ROUTE, new MethodNotAllowedHttpException(['POST']));
+        $event = $this->eventFor(TokenEndpointFailureListener::ROUTE, new BadRequestHttpException('requête malformée'));
 
         (new TokenEndpointFailureListener())($event);
 
@@ -71,8 +81,19 @@ final class TokenEndpointFailureListenerTest extends TestCase
         self::assertNull($event->getResponse());
     }
 
+    public function testAFailureDuringKernelTerminateIsLeftAlone(): void
+    {
+        $event = $this->eventFor(TokenEndpointFailureListener::ROUTE, new RuntimeException('panne'), isKernelTerminating: true);
+
+        (new TokenEndpointFailureListener())($event);
+
+        self::assertNull($event->getResponse());
+    }
+
     /**
-     * Après le journal du noyau (priorité 0, `critical`), avant le format
+     * Après le journal du noyau (priorité 0, `critical`), avant l'écouteur d'API Platform
+     * `ApiPlatform\Symfony\EventListener\ExceptionListener` (-96, relevé par
+     * `bin/console debug:event-dispatcher kernel.exception`) et le format
      * problem+json de l'API (-98) : la panne reste journalisée et ne sort
      * jamais dans l'autre format.
      */
@@ -84,10 +105,10 @@ final class TokenEndpointFailureListenerTest extends TestCase
         $listener = $attributes[0]->newInstance();
         self::assertSame(KernelEvents::EXCEPTION, $listener->event);
         self::assertLessThan(0, $listener->priority);
-        self::assertGreaterThan(-98, $listener->priority);
+        self::assertGreaterThan(-96, $listener->priority);
     }
 
-    private function eventFor(string $route, Throwable $failure, int $requestType = HttpKernelInterface::MAIN_REQUEST): ExceptionEvent
+    private function eventFor(string $route, Throwable $failure, int $requestType = HttpKernelInterface::MAIN_REQUEST, bool $isKernelTerminating = false): ExceptionEvent
     {
         $request = Request::create('/api/oauth/token', 'POST');
         $request->attributes->set('_route', $route);
@@ -97,6 +118,6 @@ final class TokenEndpointFailureListenerTest extends TestCase
             {
                 return new Response();
             }
-        }, $request, $requestType, $failure);
+        }, $request, $requestType, $failure, $isKernelTerminating);
     }
 }
