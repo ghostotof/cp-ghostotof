@@ -226,12 +226,15 @@ function menuItems(wrapper: Awaited<ReturnType<typeof mountHeader>>['wrapper']):
 describe('AppHeader', () => {
   // WCAG 4.1.2 (#732) : un panneau fermé est masqué (`v-show`), jamais retiré du DOM, sinon son bouton
   // porte un `aria-controls` qui désigne un élément absent.
-  it.each([
-    ['anonyme', null],
-    ['palier de confiance', { username: 'jane', roles: ['ROLE_TRUSTED', 'ROLE_USER'] }],
-    ['administrateur', { username: 'jane', roles: ['ROLE_SUPER', 'ROLE_TRUSTED', 'ROLE_USER'] }],
-  ])('%s : chaque aria-controls désigne un élément du DOM, menus fermés', async (_tier, user) => {
-    await primeAuthState(user)
+  // Les trois paliers de l'ADR 0003 (anonyme, base, confiance), puis l'administrateur : le palier de
+  // base a sa propre branche dans le menu du compte, et s'amorce sans utilisateur.
+  it.each<[string, () => Promise<void>]>([
+    ['anonyme', () => primeAuthState(null)],
+    ['palier de base', () => primeBaseAccessState()],
+    ['palier de confiance', () => primeAuthState({ username: 'jane', roles: ['ROLE_TRUSTED', 'ROLE_USER'] })],
+    ['administrateur', () => primeAuthState({ username: 'jane', roles: ['ROLE_SUPER', 'ROLE_TRUSTED', 'ROLE_USER'] })],
+  ])('%s : chaque aria-controls désigne un élément du DOM, menus fermés', async (_tier, prime) => {
+    await prime()
     const { wrapper } = await mountHeader()
 
     const targets = wrapper.findAll('[aria-controls]').map((toggle) => toggle.attributes('aria-controls'))
