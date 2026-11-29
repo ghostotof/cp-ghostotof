@@ -104,7 +104,16 @@ fixed:
 - **A disclosure's `aria-controls` must name an element that exists** (#650, R5a): `AccountMenu.vue` hides its list
   with `v-show`, not `v-if`, so the button's `aria-controls` is valid while the menu is closed; the hidden list is
   `display: none`, neither read nor reachable by keyboard. Its tests therefore read « nothing outside the menu »
-  (`outsideDesktopMenu` in `AppHeader.spec.ts`), never « nothing in the DOM ».
+  (`outsideDesktopMenu` in `AppHeader.spec.ts`), never « nothing in the DOM ». **The three other panels of
+  `AppHeader.vue` follow it** (#732): the navigation groups' menus (`nav-group-*`), the account menu under 768 px
+  (`account-menu`) and the mobile menu (`mobile-nav`) are hidden by `v-show`, no longer removed by `v-if`, for the same
+  reason (WCAG 4.1.2). `AppHeader.spec.ts` pins it for the three tiers (« chaque aria-controls désigne un élément du
+  DOM, menus fermés »: each `aria-controls` names an element that exists and is not visible) and reads a closed panel as
+  `isVisible()` false; a search with no scope that meets a hidden double goes through `visible(wrapper, selector)`
+  (the elements found that are visible), which `outsideDesktopMenu` uses too. **The header is mounted attached to the
+  document** (`attachTo`): jsdom answers `isVisible()` false for a detached element, so on a detached mount the guard
+  would pass whatever the panel's state — a spec that mounts two headers in one test unmounts the first (axe would see
+  two `banner` landmarks).
 - **A live region is announced when it is *inserted*, or when its content changes** (#650, S2): the backoffice's
   `SessionEndedBanner` is a `role="alert"` **inserted by `v-if`** at the moment a 401, or a 403 to a
   write sent without a CSRF token, ends the session, so it is

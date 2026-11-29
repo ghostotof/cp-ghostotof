@@ -156,7 +156,10 @@ async function mountHeader(
     setUnsupportedLocale(i18n, i18nLocale)
   }
 
+  // Rattaché au document : `isVisible()` d'un élément détaché répond toujours faux (jsdom), et les panneaux
+  // fermés sont masqués par `v-show`, non retirés du DOM (#732) ; démonté à la fin du test (`setup.ts`).
   const wrapper = mount(AppHeader, {
+    attachTo: document.body,
     props: { siteIdentity, navigationLinks },
     global: {
       plugins: [router, i18n],
@@ -192,14 +195,23 @@ async function openDesktopAccountMenu(wrapper: Awaited<ReturnType<typeof mountHe
 }
 
 /**
- * Ce qui répond au sélecteur dans l'en-tête, hors du menu du compte desktop. Ce
- * menu est **masqué** fermé (`v-show`), non retiré du DOM (#650, R5a) : « rien
- * dans la barre » ne se lit donc plus « rien dans le DOM », mais « rien hors de
- * lui ».
+ * Ce qui répond au sélecteur dans l'en-tête, **visible** et hors du menu du compte desktop. Ce
+ * menu est **masqué** fermé (`v-show`), non retiré du DOM (#650, R5a), comme le menu du compte
+ * mobile, le menu mobile et les menus de groupe (#732) : « rien dans la barre » ne se lit donc
+ * plus « rien dans le DOM », mais « rien de visible hors de lui ».
  */
 function outsideDesktopMenu(wrapper: Awaited<ReturnType<typeof mountHeader>>['wrapper'], selector: string) {
   const menu = wrapper.find('#account-menu-desktop').element
-  return wrapper.findAll(selector).filter((found) => !menu?.contains(found.element))
+  return visible(wrapper, selector).filter((found) => !menu?.contains(found.element))
+}
+
+/**
+ * Les éléments trouvés qui sont **visibles**. Les panneaux de l'en-tête (menu mobile, menus de groupe,
+ * menu du compte sous 768 px) sont masqués fermés (`v-show`, #732) : une recherche sans portée y
+ * rencontre leurs doubles masqués, que `visible()` écarte.
+ */
+function visible(wrapper: Awaited<ReturnType<typeof mountHeader>>['wrapper'], selector: string) {
+  return wrapper.findAll(selector).filter((found) => found.isVisible())
 }
 
 function desktopMenuItems(wrapper: Awaited<ReturnType<typeof mountHeader>>['wrapper']): string[] {
@@ -212,6 +224,24 @@ function menuItems(wrapper: Awaited<ReturnType<typeof mountHeader>>['wrapper']):
 }
 
 describe('AppHeader', () => {
+  // WCAG 4.1.2 (#732) : un panneau fermé est masqué (`v-show`), jamais retiré du DOM, sinon son bouton
+  // porte un `aria-controls` qui désigne un élément absent.
+  it.each([
+    ['anonyme', null],
+    ['palier de confiance', { username: 'jane', roles: ['ROLE_TRUSTED', 'ROLE_USER'] }],
+    ['administrateur', { username: 'jane', roles: ['ROLE_SUPER', 'ROLE_TRUSTED', 'ROLE_USER'] }],
+  ])('%s : chaque aria-controls désigne un élément du DOM, menus fermés', async (_tier, user) => {
+    await primeAuthState(user)
+    const { wrapper } = await mountHeader()
+
+    const targets = wrapper.findAll('[aria-controls]').map((toggle) => toggle.attributes('aria-controls'))
+    expect(targets.length).toBeGreaterThan(0)
+    for (const id of targets) {
+      expect(wrapper.find(`[id="${id}"]`).exists(), id).toBe(true)
+      expect(wrapper.get(`[id="${id}"]`).isVisible(), id).toBe(false)
+    }
+  })
+
   it('affiche le nom de marque', async () => {
     await primeAuthState(null)
     const { wrapper } = await mountHeader()
@@ -342,11 +372,11 @@ describe('AppHeader', () => {
     await primeAuthState(null)
     const { wrapper } = await mountHeader()
 
-    expect(wrapper.find('#mobile-nav').exists()).toBe(false)
+    expect(wrapper.get('#mobile-nav').isVisible()).toBe(false)
 
     await wrapper.get('button[aria-controls="mobile-nav"]').trigger('click')
 
-    expect(wrapper.find('#mobile-nav').exists()).toBe(true)
+    expect(wrapper.get('#mobile-nav').isVisible()).toBe(true)
   })
 
   it('le menu mobile se referme après un clic sur un lien', async () => {
@@ -354,11 +384,11 @@ describe('AppHeader', () => {
     const { wrapper } = await mountHeader()
 
     await wrapper.get('button[aria-controls="mobile-nav"]').trigger('click')
-    expect(wrapper.find('#mobile-nav').exists()).toBe(true)
+    expect(wrapper.get('#mobile-nav').isVisible()).toBe(true)
 
     await wrapper.get('#mobile-nav a[href="/fr/about"]').trigger('click')
 
-    expect(wrapper.find('#mobile-nav').exists()).toBe(false)
+    expect(wrapper.get('#mobile-nav').isVisible()).toBe(false)
   })
 
   /**
@@ -418,8 +448,12 @@ describe('AppHeader', () => {
       }
       const menuIds = groupToggles(wrapper).map((button) => button.attributes('aria-controls'))
       expect(new Set(menuIds).size).toBe(2)
-      expect(wrapper.find('nav.d-md-flex a[href="/fr/experience"]').exists()).toBe(false)
-      expect(wrapper.find('nav.d-md-flex a[href="/fr/incidents"]').exists()).toBe(false)
+      // Les menus fermés sont masqués, non retirés du DOM (#732) : on les lit non visibles.
+      for (const menuId of menuIds) {
+        expect(wrapper.get(`#${menuId}`).isVisible(), String(menuId)).toBe(false)
+      }
+      expect(visible(wrapper, 'nav.d-md-flex a[href="/fr/experience"]')).toHaveLength(0)
+      expect(visible(wrapper, 'nav.d-md-flex a[href="/fr/incidents"]')).toHaveLength(0)
     })
 
     it("s'ouvre au clic et liste ses liens dans l'ordre, sans changer les URL", async () => {
@@ -443,13 +477,13 @@ describe('AppHeader', () => {
 
       await groupToggle(wrapper, 'Parcours').trigger('click')
       expect(groupToggle(wrapper, 'Parcours').attributes('aria-expanded')).toBe('true')
-      expect(wrapper.find('nav.d-md-flex a[href="/fr/anonymous-cv"]').exists()).toBe(true)
+      expect(visible(wrapper, 'nav.d-md-flex a[href="/fr/anonymous-cv"]')).toHaveLength(1)
 
       await groupToggle(wrapper, "Retours d'expérience").trigger('click')
       expect(groupToggle(wrapper, 'Parcours').attributes('aria-expanded')).toBe('false')
       expect(groupToggle(wrapper, "Retours d'expérience").attributes('aria-expanded')).toBe('true')
-      expect(wrapper.find('nav.d-md-flex a[href="/fr/anonymous-cv"]').exists()).toBe(false)
-      expect(wrapper.find('nav.d-md-flex a[href="/fr/incidents"]').exists()).toBe(true)
+      expect(visible(wrapper, 'nav.d-md-flex a[href="/fr/anonymous-cv"]')).toHaveLength(0)
+      expect(visible(wrapper, 'nav.d-md-flex a[href="/fr/incidents"]')).toHaveLength(1)
     })
 
     it('se referme au clic sur un lien, à la touche Échap et au clic en dehors', async () => {
@@ -514,7 +548,7 @@ describe('AppHeader', () => {
       ])
 
       await mobileNav.get('a[href="/fr/case-studies"]').trigger('click')
-      expect(wrapper.find('#mobile-nav').exists()).toBe(false)
+      expect(wrapper.get('#mobile-nav').isVisible()).toBe(false)
     })
 
     it("menu ouvert : aucune violation d'accessibilité détectable, avec deux disclosures", async () => {
@@ -671,7 +705,11 @@ describe('AppHeader', () => {
 
     it('anonyme comme au palier de base : aucune violation d\'accessibilité détectable (CTA icône seule nommé)', async () => {
       await primeAuthState(null)
-      await expectNoAccessibilityViolation((await mountHeader()).wrapper)
+      const anonymous = (await mountHeader()).wrapper
+      await expectNoAccessibilityViolation(anonymous)
+      // Les en-têtes sont rattachés au document (#732) : le premier est démonté avant le second, sans quoi
+      // axe verrait deux repères `banner`.
+      anonymous.unmount()
 
       await primeBaseAccessState()
       await expectNoAccessibilityViolation((await mountHeader()).wrapper)
@@ -897,16 +935,19 @@ describe('AppHeader', () => {
 
       expect(outsideDesktopMenu(wrapper, TARGET)).toHaveLength(0)
       await openDesktopAccountMenu(wrapper)
-      expect(wrapper.findAll(TARGET)).toHaveLength(1)
+      expect(visible(wrapper, TARGET)).toHaveLength(1)
       await openAccountMenu(wrapper)
+      // Un seul menu ouvert à la fois : les deux liens sont dans le DOM, celui du menu mobile est le visible.
       expect(wrapper.findAll(TARGET)).toHaveLength(2)
+      expect(visible(wrapper, TARGET)).toHaveLength(1)
+      expect(wrapper.get('#account-menu').get(TARGET).isVisible()).toBe(true)
     })
 
     it('la session expire : les liens disparaissent', async () => {
       await primeAuthState({ username: 'jane', roles: ['ROLE_TRUSTED', 'ROLE_USER'] })
       const { wrapper } = await mountHeader()
       await openDesktopAccountMenu(wrapper)
-      expect(wrapper.findAll(TARGET)).toHaveLength(1)
+      expect(visible(wrapper, TARGET)).toHaveLength(1)
 
       markSessionExpired()
       await flushPromises()
@@ -941,7 +982,8 @@ describe('AppHeader', () => {
       expect(toggle.attributes('aria-expanded')).toBe('false')
       expect(toggle.get('svg').attributes('aria-hidden')).toBe('true')
       expect(toggle.element.closest('.d-md-none')).not.toBeNull()
-      expect(wrapper.find('#account-menu').exists()).toBe(false)
+      // Le menu que le bouton désigne est dans le DOM (aria-controls valide, #732), masqué.
+      expect(wrapper.get('#account-menu').isVisible()).toBe(false)
     })
 
     it('palier de confiance : Assistant, CV, Mes connexions MCP et Déconnexion ; la barre n\'a plus de bouton à plat', async () => {
@@ -1011,10 +1053,11 @@ describe('AppHeader', () => {
       const { wrapper } = await mountHeader()
 
       await openAccountMenu(wrapper)
+      expect(wrapper.get('#account-menu').isVisible()).toBe(true)
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
       await flushPromises()
 
-      expect(wrapper.find('#account-menu').exists()).toBe(false)
+      expect(wrapper.get('#account-menu').isVisible()).toBe(false)
     })
   })
 
