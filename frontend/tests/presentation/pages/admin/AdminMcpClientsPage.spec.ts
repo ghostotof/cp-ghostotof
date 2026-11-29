@@ -1100,17 +1100,17 @@ describe('AdminMcpClientsPage', () => {
       expect(repository.reviseClient).not.toHaveBeenCalled()
     })
 
-    it('une 422 affiche les violations du serveur dans le formulaire, désignées par les champs, la saisie gardée', async () => {
+    it('une 422 sans violation rattachée à un champ ne désigne que l’alerte, la saisie gardée', async () => {
       // Le message est celui que l'adaptateur compose des violations du serveur : une valeur de fixture, pas du catalogue.
-      const violations = 'Au moins une redirection est requise.'
+      const violations = 'Le client est refusé.'
       const repository = createStubRepository({
         registerClient: vi.fn(async () => {
-          throw new AdminMcpError('validation', violations)
+          throw new AdminMcpError('validation', violations, [{ propertyPath: '', message: violations }])
         }),
       })
       const wrapper = await mountPage(repository)
 
-      await fillForm(wrapper, { clientId: 'client-neuf', name: 'Client neuf', redirects: '' })
+      await fillForm(wrapper, { clientId: 'client-neuf', name: 'Client neuf', redirects: 'https://neuf.example/callback' })
       await submitForm(wrapper)
 
       const alert = wrapper.get('form').get('[role="alert"]')
@@ -1120,6 +1120,7 @@ describe('AdminMcpClientsPage', () => {
       expect(alertId).toBeTruthy()
       for (const field of ['#admin-mcp-client-id', '#admin-mcp-client-name', '#admin-mcp-client-redirects']) {
         expect(wrapper.get(field).attributes('aria-describedby')).toBe(alertId)
+        expect(wrapper.get(field).attributes('aria-invalid')).toBeUndefined()
       }
       expect((wrapper.get('#admin-mcp-client-name').element as HTMLInputElement).value).toBe('Client neuf')
     })
@@ -1129,6 +1130,173 @@ describe('AdminMcpClientsPage', () => {
 
       for (const field of ['#admin-mcp-client-id', '#admin-mcp-client-name', '#admin-mcp-client-redirects']) {
         expect(wrapper.get(field).attributes('aria-describedby')).toBeUndefined()
+        expect(wrapper.get(field).attributes('aria-invalid')).toBeUndefined()
+      }
+    })
+
+    it('une 422 marque les champs que ses violations désignent, chaque message sous son champ, le focus au premier', async () => {
+      // Les messages sont ceux du serveur (D-F) : des valeurs de fixture, pas du catalogue.
+      const repository = createStubRepository({
+        registerClient: vi.fn(async () => {
+          throw new AdminMcpError('validation', 'Identifiant refusé. Redirection refusée.', [
+            { propertyPath: 'clientId', message: 'Identifiant refusé.' },
+            { propertyPath: 'redirectUris[0]', message: 'Redirection refusée.' },
+          ])
+        }),
+      })
+      const wrapper = await mountPage(repository, document.body)
+
+      await fillForm(wrapper, { clientId: 'client-neuf', name: 'Client neuf', redirects: 'https://neuf.example/callback' })
+      await submitForm(wrapper)
+
+      const clientId = wrapper.get('#admin-mcp-client-id')
+      const name = wrapper.get('#admin-mcp-client-name')
+      const redirects = wrapper.get('#admin-mcp-client-redirects')
+      expect(clientId.attributes('aria-invalid')).toBe('true')
+      expect(describedByText(wrapper, clientId)).toContain(TEXTS.errors.validation)
+      expect(describedByText(wrapper, clientId)).toContain('Identifiant refusé.')
+      expect(redirects.attributes('aria-invalid')).toBe('true')
+      expect(describedByText(wrapper, redirects)).toContain('Redirection refusée.')
+      expect(describedByText(wrapper, redirects)).not.toContain('Identifiant refusé.')
+      expect(name.attributes('aria-invalid')).toBeUndefined()
+      expect(describedByText(wrapper, name)).not.toContain('Identifiant refusé.')
+      // Un message rattaché à son champ n'est pas répété dans l'alerte.
+      const alert = wrapper.get('form').get('[role="alert"]')
+      expect(alert.text()).not.toContain('Identifiant refusé.')
+      expect(alert.text()).not.toContain('Redirection refusée.')
+      expect(document.activeElement).toBe(clientId.element)
+    })
+
+    it('une violation de `redirectUris` sans indice marque aussi le champ des redirections', async () => {
+      const repository = createStubRepository({
+        registerClient: vi.fn(async () => {
+          throw new AdminMcpError('validation', 'Dix redirections au plus.', [
+            { propertyPath: 'redirectUris', message: 'Dix redirections au plus.' },
+          ])
+        }),
+      })
+      const wrapper = await mountPage(repository, document.body)
+
+      await fillForm(wrapper, { clientId: 'client-neuf', name: 'Client neuf', redirects: 'https://neuf.example/callback' })
+      await submitForm(wrapper)
+
+      const redirects = wrapper.get('#admin-mcp-client-redirects')
+      expect(redirects.attributes('aria-invalid')).toBe('true')
+      expect(describedByText(wrapper, redirects)).toContain('Dix redirections au plus.')
+      expect(document.activeElement).toBe(redirects.element)
+    })
+
+    it('en modification, une violation de `clientId`, champ non rendu, reste dans l’alerte', async () => {
+      const repository = createStubRepository({
+        reviseClient: vi.fn(async () => {
+          throw new AdminMcpError('validation', 'Identifiant refusé.', [
+            { propertyPath: 'clientId', message: 'Identifiant refusé.' },
+          ])
+        }),
+      })
+      const wrapper = await mountPage(repository)
+
+      await buttonLabelled(rowFor(wrapper, PREREGISTERED.clientId), TEXTS.editAction).trigger('click')
+      await submitForm(wrapper)
+
+      expect(wrapper.find('#admin-mcp-client-id').exists()).toBe(false)
+      expect(wrapper.get('form').get('[role="alert"]').text()).toContain('Identifiant refusé.')
+      for (const field of ['#admin-mcp-client-name', '#admin-mcp-client-redirects']) {
+        expect(wrapper.get(field).attributes('aria-invalid')).toBeUndefined()
+      }
+    })
+
+    it('efface les marques du serveur à la soumission suivante et à « Modifier »', async () => {
+      const registerClient = vi.fn(async (): Promise<AdminMcpClient> => {
+        throw new AdminMcpError('validation', 'Nom refusé.', [{ propertyPath: 'name', message: 'Nom refusé.' }])
+      })
+      const wrapper = await mountPage(createStubRepository({ registerClient }))
+
+      await fillForm(wrapper, { clientId: 'client-neuf', name: 'Client neuf', redirects: 'https://neuf.example/callback' })
+      await submitForm(wrapper)
+      expect(wrapper.get('#admin-mcp-client-name').attributes('aria-invalid')).toBe('true')
+
+      registerClient.mockImplementationOnce(async () => {
+        throw new AdminMcpError('validation', 'Redirection refusée.', [
+          { propertyPath: 'redirectUris[0]', message: 'Redirection refusée.' },
+        ])
+      })
+      await submitForm(wrapper)
+      const name = wrapper.get('#admin-mcp-client-name')
+      expect(name.attributes('aria-invalid')).toBeUndefined()
+      expect(describedByText(wrapper, name)).not.toContain('Nom refusé.')
+      expect(wrapper.get('#admin-mcp-client-redirects').attributes('aria-invalid')).toBe('true')
+
+      await buttonLabelled(rowFor(wrapper, PREREGISTERED.clientId), TEXTS.editAction).trigger('click')
+      expect(wrapper.get('#admin-mcp-client-redirects').attributes('aria-invalid')).toBeUndefined()
+      expect(wrapper.text()).not.toContain('Redirection refusée.')
+    })
+
+    it('refuse un formulaire vide sans appeler le serveur, chaque champ requis marqué et décrit, le focus au premier', async () => {
+      const repository = createStubRepository()
+      const wrapper = await mountPage(repository, document.body)
+
+      await submitForm(wrapper)
+
+      expect(repository.registerClient).not.toHaveBeenCalled()
+      const expected: readonly [string, string][] = [
+        ['#admin-mcp-client-id', TEXTS.fieldErrors.clientIdRequired],
+        ['#admin-mcp-client-name', TEXTS.fieldErrors.nameRequired],
+        ['#admin-mcp-client-redirects', TEXTS.fieldErrors.redirectUrisRequired],
+      ]
+      for (const [selector, text] of expected) {
+        const field = wrapper.get(selector)
+        expect(field.attributes('aria-invalid')).toBe('true')
+        expect(describedByText(wrapper, field)).toContain(text)
+      }
+      expect(document.activeElement).toBe(wrapper.get('#admin-mcp-client-id').element)
+    })
+
+    it('refuse un nom fait de blancs et des redirections sans ligne utile, l’identifiant rempli laissé intact', async () => {
+      const repository = createStubRepository()
+      const wrapper = await mountPage(repository, document.body)
+
+      await fillForm(wrapper, { clientId: 'client-neuf', name: '   ', redirects: ' \n  \n' })
+      await submitForm(wrapper)
+
+      expect(repository.registerClient).not.toHaveBeenCalled()
+      const clientId = wrapper.get('#admin-mcp-client-id')
+      expect(clientId.attributes('aria-invalid')).toBeUndefined()
+      expect(describedByText(wrapper, clientId)).not.toContain(TEXTS.fieldErrors.clientIdRequired)
+      const name = wrapper.get('#admin-mcp-client-name')
+      expect(name.attributes('aria-invalid')).toBe('true')
+      expect(describedByText(wrapper, name)).toContain(TEXTS.fieldErrors.nameRequired)
+      expect(wrapper.get('#admin-mcp-client-redirects').attributes('aria-invalid')).toBe('true')
+      expect(document.activeElement).toBe(name.element)
+    })
+
+    it('en modification, juge le nom et les redirections sans appeler le serveur', async () => {
+      const repository = createStubRepository()
+      const wrapper = await mountPage(repository, document.body)
+
+      await buttonLabelled(rowFor(wrapper, PREREGISTERED.clientId), TEXTS.editAction).trigger('click')
+      await wrapper.get('#admin-mcp-client-name').setValue('')
+      await submitForm(wrapper)
+
+      expect(repository.reviseClient).not.toHaveBeenCalled()
+      const name = wrapper.get('#admin-mcp-client-name')
+      expect(name.attributes('aria-invalid')).toBe('true')
+      expect(describedByText(wrapper, name)).toContain(TEXTS.fieldErrors.nameRequired)
+      expect(wrapper.get('#admin-mcp-client-redirects').attributes('aria-invalid')).toBeUndefined()
+      expect(document.activeElement).toBe(name.element)
+    })
+
+    it('lève la marque d’un champ corrigé à la soumission suivante, qui part au serveur', async () => {
+      const repository = createStubRepository()
+      const wrapper = await mountPage(repository)
+
+      await submitForm(wrapper)
+      await fillForm(wrapper, { clientId: 'client-neuf', name: 'Client neuf', redirects: 'https://neuf.example/callback' })
+      await submitForm(wrapper)
+
+      expect(repository.registerClient).toHaveBeenCalledTimes(1)
+      for (const field of ['#admin-mcp-client-id', '#admin-mcp-client-name', '#admin-mcp-client-redirects']) {
+        expect(wrapper.get(field).attributes('aria-invalid')).toBeUndefined()
       }
     })
 
@@ -1233,6 +1401,26 @@ describe('AdminMcpClientsPage', () => {
       await submitForm(wrapper)
 
       await expectNoAccessibilityViolation(wrapper)
+    })
+
+    it('ne présente aucune violation, champs refusés par la validation du formulaire', async () => {
+      const wrapper = await mountPage()
+
+      await submitForm(wrapper)
+
+      expect(wrapper.get('#admin-mcp-client-name').attributes('aria-invalid')).toBe('true')
+      await expectNoAccessibilityViolation(wrapper)
+    })
+
+    it('rend le tableau qui défile atteignable au clavier, région nommée par le titre de la liste (WCAG 2.1.1)', async () => {
+      const wrapper = await mountPage()
+
+      const region = wrapper.get('.table-responsive')
+      expect(region.attributes('role')).toBe('region')
+      expect(region.attributes('tabindex')).toBe('0')
+      const labelledBy = region.attributes('aria-labelledby') ?? ''
+      expect(labelledBy).not.toBe('')
+      expect(wrapper.get(`#${labelledBy}`).text()).toBe(TEXTS.listTitle)
     })
 
     it('ne présente aucune violation, champs en lecture seule pendant un envoi en vol', async () => {

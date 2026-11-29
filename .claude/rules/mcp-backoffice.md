@@ -127,6 +127,16 @@ connexions MCP » nor the backoffice ever display it — the connections it name
 14. **« Connexions actives » on the clients page counts the non-revoked connections** (D-A's « active »), an expired
     one the purge has not marked yet included, while the connections page already shows it « Échue »
     (`McpConnectionStatus`): the two pages can disagree until the next purge.
+15. **The clients form checks only the required fields itself; the server stays the judge of the rest** (D-F). An
+    identifier (creation only) or a name that is blank once trimmed, or redirections with no non-blank line, are refused
+    before any call: each field is marked (`aria-invalid`, a `fieldErrors.*Required` message under it, named by its
+    `aria-describedby`), the focus goes to the first, and no global alert is shown. The identifier's form, a URI's form
+    and the count of redirections are never copied to the frontend. A 422's violations (`AdminMcpError.violations`) mark
+    `clientId` (in creation only: in revision it is shown as text), `name`, and the redirections field for `redirectUris`
+    and any `redirectUris[n]` (one `<textarea>`, no field per line); a violation with no rendered field (`''`, or
+    `clientId` in revision) stays in the alert, and a message under its field is not repeated there. After such a 422
+    the focus goes to the first marked field, if it was lost or still in the form (limit 9). The marks are cleared at
+    every submission, at « Modifier » and on the return to creation (`resetForm()`); typing does not clear them.
 
 Three more limits of #652 concern the token endpoint, not this backoffice, and are written where that code lives:
 `.claude/rules/mcp-oauth-cycle-de-vie.md`, « Accepted limits of #649 … tracked by issue #726 », points 2 to 4 (the

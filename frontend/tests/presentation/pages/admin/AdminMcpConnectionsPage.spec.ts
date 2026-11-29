@@ -369,5 +369,16 @@ describe('AdminMcpConnectionsPage', () => {
 
       await expectNoAccessibilityViolation(wrapper)
     })
+
+    it('rend le tableau qui défile atteignable au clavier, région nommée par le titre de la liste (WCAG 2.1.1)', async () => {
+      const wrapper = await mountPage()
+
+      const region = wrapper.get('.table-responsive')
+      expect(region.attributes('role')).toBe('region')
+      expect(region.attributes('tabindex')).toBe('0')
+      const labelledBy = region.attributes('aria-labelledby') ?? ''
+      expect(labelledBy).not.toBe('')
+      expect(wrapper.get(`#${labelledBy}`).text()).toBe(TEXTS.listTitle)
+    })
   })
 })

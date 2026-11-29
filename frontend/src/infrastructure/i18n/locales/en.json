@@ -491,6 +491,11 @@
         "removed": "MCP client deleted."
       },
       "backToCreation": "The form is back to pre-registering a new MCP client.",
+      "fieldErrors": {
+        "clientIdRequired": "Enter the client identifier.",
+        "nameRequired": "Enter the client name.",
+        "redirectUrisRequired": "Enter at least one redirect URI, one per line."
+      },
       "errors": {
         "not-found": "This client no longer exists: it was deleted since the list was read.",
         "client-id-taken": "This identifier already belongs to another client.",

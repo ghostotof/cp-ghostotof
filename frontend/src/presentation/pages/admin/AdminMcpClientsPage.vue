@@ -9,7 +9,7 @@ import type {
   AdminMcpClient,
   AdminMcpClientRegistration,
 } from '../../../domain/admin/mcp/entities/AdminMcpClient'
-import type { AdminMcpErrorReason } from '../../../domain/admin/mcp/errors/AdminMcpError'
+import type { AdminMcpErrorReason, AdminMcpViolation } from '../../../domain/admin/mcp/errors/AdminMcpError'
 
 /**
  * Les clients MCP du backoffice (#652, spec 0007 T13) : pré-enregistrer un client, réviser le nom et les
@@ -28,6 +28,42 @@ const { clients, isLoading, hasError, isLoaded, errorMessage, register, revise, 
 const FORM_ERROR_ID = 'admin-mcp-client-error'
 /** L'id de l'indice d'attente, que désignent les champs pendant qu'ils sont en lecture seule. */
 const PENDING_HINT_ID = 'admin-mcp-client-pending'
+
+/** Les trois champs saisis, dans l'ordre du formulaire : c'est aussi l'ordre où le focus cherche le premier refusé. */
+type ClientField = 'clientId' | 'name' | 'redirectUris'
+const CLIENT_FIELDS: readonly ClientField[] = ['clientId', 'name', 'redirectUris']
+
+/** L'id de chaque champ, et celui du message d'erreur rendu sous lui (`<id>-error`), que son `aria-describedby` désigne. */
+const FIELD_IDS: Record<ClientField, string> = {
+  clientId: 'admin-mcp-client-id',
+  name: 'admin-mcp-client-name',
+  redirectUris: 'admin-mcp-client-redirects',
+}
+const FIELD_ERROR_IDS: Record<ClientField, string> = {
+  clientId: 'admin-mcp-client-id-error',
+  name: 'admin-mcp-client-name-error',
+  redirectUris: 'admin-mcp-client-redirects-error',
+}
+
+/** Le message d'un champ requis laissé vide, refusé avant tout envoi (par des clés littérales, pour `no-missing-keys`). */
+const REQUIRED_FIELD_KEYS: Record<ClientField, string> = {
+  clientId: 'admin.mcpClients.fieldErrors.clientIdRequired',
+  name: 'admin.mcpClients.fieldErrors.nameRequired',
+  redirectUris: 'admin.mcpClients.fieldErrors.redirectUrisRequired',
+}
+
+/**
+ * Le champ que désigne le chemin d'une violation du serveur (D-F, `ValidMcpClientFields`) : `redirectUris` comme
+ * `redirectUris[2]` désignent le seul `<textarea>` des redirections, qui n'a pas un champ par ligne. `null` pour un
+ * chemin que le formulaire ne saisit pas (`''`, une violation de l'objet entier), qui reste dans l'alerte.
+ */
+function fieldOfViolation(violation: AdminMcpViolation): ClientField | null {
+  const path = violation.propertyPath
+  if ('clientId' === path || 'name' === path) return path
+  if ('redirectUris' === path || path.startsWith('redirectUris[')) return 'redirectUris'
+
+  return null
+}
 
 /**
  * Les libellés des deux modes, par des clés littérales : la règle `no-missing-keys` du lint les vérifie, et
@@ -145,27 +181,117 @@ const formErrorShown = computed(() => null !== errorText.value && 'form' === err
 const removeErrorShown = computed(() => null !== errorText.value && 'remove' === errorPlace.value)
 
 /**
- * Les violations du serveur, montrées sous la raison traduite pour une 422 de saisie : l'adaptateur les a
- * composées des messages du serveur (`violationsMessage`), qui ne recopient jamais la valeur saisie. Rendues
- * par interpolation, jamais par `v-html`.
+ * Les champs requis laissés vides à la dernière soumission, refusée avant tout envoi (`missingFields`). Vidé à chaque
+ * soumission, par `resetForm()` et par `startEdit()` ; la saisie ne l'efface pas : la marque dit ce que la dernière
+ * soumission a refusé, la suivante la juge de nouveau.
  */
-const violationsText = computed<string | null>(() => {
+const missingFields = ref<readonly ClientField[]>([])
+
+/** Le champ est rendu : l'identifiant ne l'est qu'en création (en révision, il est montré en texte). */
+function isRendered(field: ClientField): boolean {
+  return 'clientId' !== field || !isEditing.value
+}
+
+/** Les violations de la 422 de saisie affichée dans le formulaire, vide pour tout autre échec ou quand l'alerte n'y est pas. */
+const shownViolations = computed<readonly AdminMcpViolation[]>(() => {
   const error = errorMessage.value
 
-  return null !== error && 'validation' === error.reason ? error.message : null
+  return formErrorShown.value && null !== error && 'validation' === error.reason ? error.violations : []
 })
 
 /**
- * `aria-describedby` des champs : l'alerte du formulaire et l'indice d'attente, chacun seulement quand il est rendu (un
- * IDREF vers rien est une faute) ; `undefined` quand aucun ne l'est, pour ne pas rendre un attribut vide.
+ * Le message rendu sous chaque champ, `''` s'il n'est pas marqué : le texte du catalogue pour un champ requis laissé
+ * vide, sinon les messages du serveur qui désignent ce champ (D-F), qui ne recopient jamais la valeur saisie. Un champ
+ * non rendu (l'identifiant en révision) n'a pas de message : sa violation reste dans l'alerte (`violationsText`).
  */
-const fieldDescribedBy = computed<string | undefined>(() => {
-  const ids = [formErrorShown.value ? FORM_ERROR_ID : null, isFormFrozen.value ? PENDING_HINT_ID : null].filter(
-    (id): id is string => null !== id,
-  )
+const fieldErrors = computed<Record<ClientField, string>>(() => {
+  const messages: Record<ClientField, string[]> = { clientId: [], name: [], redirectUris: [] }
+  for (const field of missingFields.value) messages[field].push(t(REQUIRED_FIELD_KEYS[field]))
+  for (const violation of shownViolations.value) {
+    const field = fieldOfViolation(violation)
+    if (null !== field && isRendered(field)) messages[field].push(violation.message)
+  }
+
+  return {
+    clientId: messages.clientId.join(' '),
+    name: messages.name.join(' '),
+    redirectUris: messages.redirectUris.join(' '),
+  }
+})
+
+/** Le premier champ marqué, dans l'ordre du formulaire, `null` si aucun ne l'est. */
+const firstInvalidField = computed<ClientField | null>(
+  () => CLIENT_FIELDS.find((field) => '' !== fieldErrors.value[field]) ?? null,
+)
+
+/**
+ * Ce que l'alerte ajoute sous la raison traduite d'une 422 de saisie, rendu par interpolation, jamais par `v-html` :
+ * - sans violation lisible, le message composé par l'adaptateur (le `detail` du serveur, à défaut un texte générique) ;
+ * - sinon, les seules violations qu'aucun champ rendu ne porte : un message déjà sous son champ n'est pas répété ;
+ * - `null` s'il ne reste rien à dire.
+ */
+const violationsText = computed<string | null>(() => {
+  const error = errorMessage.value
+  if (null === error || 'validation' !== error.reason) return null
+  if (0 === error.violations.length) return error.message
+
+  const unattached = error.violations
+    .filter((violation) => {
+      const field = fieldOfViolation(violation)
+
+      return null === field || !isRendered(field)
+    })
+    .map((violation) => violation.message)
+
+  return 0 === unattached.length ? null : unattached.join(' ')
+})
+
+/**
+ * `aria-describedby` d'un champ : l'alerte du formulaire, le message propre au champ, puis l'indice d'attente, chacun
+ * seulement quand il est rendu (un IDREF vers rien est une faute) ; `undefined` quand aucun ne l'est, pour ne pas
+ * rendre un attribut vide.
+ */
+function fieldDescribedBy(field: ClientField): string | undefined {
+  const ids = [
+    formErrorShown.value ? FORM_ERROR_ID : null,
+    '' !== fieldErrors.value[field] ? FIELD_ERROR_IDS[field] : null,
+    isFormFrozen.value ? PENDING_HINT_ID : null,
+  ].filter((id): id is string => null !== id)
 
   return 0 === ids.length ? undefined : ids.join(' ')
-})
+}
+
+/** `aria-invalid` d'un champ : `'true'` s'il est marqué, absent sinon (jamais `'false'`, qui n'apprend rien). */
+function fieldInvalid(field: ClientField): 'true' | undefined {
+  return '' !== fieldErrors.value[field] ? 'true' : undefined
+}
+
+/** Donne le focus au premier champ marqué, après le rendu qui l'a marqué ; `false` si aucun ne l'est. */
+async function focusFirstInvalidField(): Promise<boolean> {
+  await nextTick()
+  const field = firstInvalidField.value
+  if (null === field) return false
+
+  const element = formElement.value?.querySelector<HTMLElement>(`#${FIELD_IDS[field]}`) ?? null
+  element?.focus()
+
+  return null !== element
+}
+
+/**
+ * Les champs requis laissés vides, jugés comme le serveur les lirait : un identifiant ou un nom fait de blancs est vide,
+ * et des redirections sans ligne utile (`parseRedirectUris`) n'en donnent aucune. Seuls les champs requis sont jugés
+ * ici : la forme d'un identifiant, d'une URI ou leur nombre restent au serveur, seul juge (D-F), pour ne jamais tenir
+ * deux copies d'une règle.
+ */
+function findMissingFields(): ClientField[] {
+  const missing: ClientField[] = []
+  if (!isEditing.value && '' === form.clientId.trim()) missing.push('clientId')
+  if ('' === form.name.trim()) missing.push('name')
+  if (0 === parseRedirectUris(form.redirectUris).length) missing.push('redirectUris')
+
+  return missing
+}
 
 /**
  * « Chargement » tant que rien n'a été lu. La relecture qui suit une mutation garde ce qui est affiché (le
@@ -257,6 +383,7 @@ function resetForm(): void {
   form.redirectUris = ''
   // L'échec d'un autre formulaire ne se lit pas au-dessus d'un formulaire vide.
   errorPlace.value = null
+  missingFields.value = []
 }
 
 function startEdit(client: AdminMcpClient): void {
@@ -270,6 +397,7 @@ function startEdit(client: AdminMcpClient): void {
   form.name = client.name
   form.redirectUris = client.redirectUris.join('\n')
   errorPlace.value = null
+  missingFields.value = []
   // Le formulaire, plus haut, passe en révision : le focus y va, sans quoi le clavier resterait dans le tableau,
   // loin des champs à réviser. Son titre plutôt que le premier champ : il dit le mode, et le premier champ n'est
   // pas le même en création (l'identifiant) et en révision (le nom).
@@ -287,6 +415,19 @@ function cancelEdit(): void {
 
 async function handleSubmit(): Promise<void> {
   if (isMutating.value) return
+
+  // Un champ requis vide est refusé ici, sans appel : le formulaire est `novalidate` (la bulle du navigateur ne se lit
+  // pas comme le reste de la page). Chaque champ refusé est marqué et décrit, le focus va au premier ; pas d'alerte
+  // globale, ni celle d'un échec précédent : elle parlerait d'une soumission qui n'est plus celle-ci.
+  const missing = findMissingFields()
+  missingFields.value = missing
+  if (0 !== missing.length) {
+    cancelAnnouncement()
+    errorPlace.value = null
+    await focusFirstInvalidField()
+
+    return
+  }
 
   // Lus avant l'appel : le focus, que le navigateur retire d'« Enregistrer » désactivé, et le client révisé (`null` en
   // création), que le succès efface du formulaire.
@@ -338,6 +479,9 @@ async function handleSubmit(): Promise<void> {
       outcome: 'registered',
       backToCreation: false,
     })
+  } else if (focusIsLost(formElement.value) && (await focusFirstInvalidField())) {
+    // Une 422 qui désigne des champs : le focus, resté dans le formulaire (« Enregistrer ») ou perdu, va au premier
+    // champ refusé, qui lit l'alerte et son propre message ; un focus parti ailleurs pendant l'attente y reste (limite 9).
   } else {
     // Échec : l'alerte du formulaire le dit ; le focus revient là où la personne était.
     restoreFocusIfLost(focused)
@@ -436,32 +580,59 @@ async function handleRemove(client: AdminMcpClient, event: MouseEvent): Promise<
         </div>
         <BaseTextInput
           v-else
-          id="admin-mcp-client-id"
+          :id="FIELD_IDS.clientId"
           v-model="form.clientId"
           :label="t('admin.mcpClients.clientIdLabel')"
-          :aria-describedby="fieldDescribedBy"
+          :aria-describedby="fieldDescribedBy('clientId')"
+          :aria-invalid="fieldInvalid('clientId')"
           :readonly="isFormFrozen"
           required
-        />
+        >
+          <p
+            v-if="fieldErrors.clientId"
+            :id="FIELD_ERROR_IDS.clientId"
+            class="text-danger-emphasis small mt-1 mb-0"
+          >
+            {{ fieldErrors.clientId }}
+          </p>
+        </BaseTextInput>
 
         <BaseTextInput
-          id="admin-mcp-client-name"
+          :id="FIELD_IDS.name"
           v-model="form.name"
           :label="t('admin.mcpClients.nameLabel')"
-          :aria-describedby="fieldDescribedBy"
+          :aria-describedby="fieldDescribedBy('name')"
+          :aria-invalid="fieldInvalid('name')"
           :readonly="isFormFrozen"
           required
-        />
+        >
+          <p
+            v-if="fieldErrors.name"
+            :id="FIELD_ERROR_IDS.name"
+            class="text-danger-emphasis small mt-1 mb-0"
+          >
+            {{ fieldErrors.name }}
+          </p>
+        </BaseTextInput>
 
         <BaseTextarea
-          id="admin-mcp-client-redirects"
+          :id="FIELD_IDS.redirectUris"
           v-model="form.redirectUris"
           :label="t('admin.mcpClients.redirectUrisLabel')"
-          :aria-describedby="fieldDescribedBy"
+          :aria-describedby="fieldDescribedBy('redirectUris')"
+          :aria-invalid="fieldInvalid('redirectUris')"
           :readonly="isFormFrozen"
           :rows="3"
           required
-        />
+        >
+          <p
+            v-if="fieldErrors.redirectUris"
+            :id="FIELD_ERROR_IDS.redirectUris"
+            class="text-danger-emphasis small mt-1 mb-0"
+          >
+            {{ fieldErrors.redirectUris }}
+          </p>
+        </BaseTextarea>
 
         <!-- Rendu seulement pendant que les champs sont en lecture seule, qui le désignent alors (`isFormFrozen`). Placé
              sous eux : il ne décale pas les champs où la personne tape, mais son `v-if` décale les boutons du
@@ -518,6 +689,7 @@ async function handleRemove(client: AdminMcpClient, event: MouseEvent): Promise<
     <div class="surface-panel p-3 p-sm-4">
       <!-- Reçoit le focus quand la ligne supprimée emporte le bouton qui l'avait. -->
       <h2
+        id="admin-mcp-clients-list-title"
         ref="listHeading"
         class="h6 fw-bold text-white mb-3"
         tabindex="-1"
@@ -577,10 +749,16 @@ async function handleRemove(client: AdminMcpClient, event: MouseEvent): Promise<
         {{ t('admin.mcpClients.empty') }}
       </p>
       <!-- `position-relative` : l'en-tête « Actions » `visually-hidden` (position absolue) trouve son ancêtre
-           positionné dans ce conteneur défilant, au lieu d'élargir la page à 320 px (#748, comme « Mes connexions MCP »). -->
+           positionné dans ce conteneur défilant, au lieu d'élargir la page à 320 px (#748, comme « Mes connexions MCP »).
+           À 320 px le tableau y défile à l'horizontale : `tabindex="0"` le rend atteignable au clavier, qui le fait défiler
+           aux flèches (WCAG 2.1.1, règle axe `scrollable-region-focusable`), et `role="region"` nommé par le titre de la
+           liste dit ce que le focus vient d'atteindre. -->
       <div
         v-else
         class="table-responsive position-relative"
+        role="region"
+        aria-labelledby="admin-mcp-clients-list-title"
+        tabindex="0"
         :aria-busy="isLoading"
       >
         <table class="table table-dark align-middle mb-0">

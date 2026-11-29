@@ -57,6 +57,17 @@ fixed:
   12 px at 320 px (`scrollWidth` 317 for `clientWidth` 305). `HeroSection.vue` uses `g-4 g-lg-5` (the same 3 rem from 992 px).
   `rowGutterSourceGuard.spec.ts` refuses `g-5` and `gx-5` without a breakpoint prefix on a `.row` in any `src/` template or
   string; it does not see a gutter set by `--bs-gutter-x`, nor a `.row` outside a container: the width stays measured in a real browser.
+- **A container that scrolls is reachable and named** (WCAG 2.1.1, axe rule `scrollable-region-focusable`, #652): a
+  `.table-responsive` whose table scrolls horizontally at 320 px gets `tabindex="0"` (the keyboard scrolls it with the
+  arrows; a table with no focusable cell is otherwise unreachable), `role="region"` and `aria-labelledby` to the id of
+  the list's heading, so the focus says what it reached. Applied to `AdminMcpClientsPage` and `AdminMcpConnectionsPage`;
+  the twelve other `.table-responsive` of `src/` (`grep -rl table-responsive frontend/src`: `StackPage`,
+  `McpConnectionsPage` and ten backoffice pages or sections) do not have it yet. jsdom does no layout: axe cannot tell a container that scrolls, so the specs
+  pin the three attributes, and the scroll itself is checked in a real browser.
+- **A field refused by the server or by the form is marked on the field** (#652, `AdminMcpClientsPage`, after
+  `ContactPage`): `aria-invalid="true"` (never `"false"`) and a message rendered under it (`text-danger-emphasis`, in
+  the `BaseTextInput`/`BaseTextarea` default slot, inside its `mb-3` block), named by the field's `aria-describedby`
+  only while it is rendered; the focus goes to the first refused field.
 - **Static a11y linting is wired in** (`eslint-plugin-vuejs-accessibility`, `flat/recommended`, in
   `npm run lint` — blocking in CI). One rule is loosened: `label-has-for` defaults to requiring a label
   both wrapped around its field *and* carrying a `for`, stricter than WCAG, which accepts either; the
