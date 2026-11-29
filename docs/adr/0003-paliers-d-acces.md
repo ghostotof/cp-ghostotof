@@ -372,17 +372,26 @@ avec les rôles du nouveau compte : les deux versions des identifiants valent 0,
   reste le nom d'utilisateur. L'accès de base émet un jeton sans compte, donc sans revendication ;
 - **chaque requête compare** cette revendication à l'identifiant du compte rechargé
   (`CpgUser::claimsAnotherAccount()`), sur le firewall `api` seul (`SessionOfAnotherAccountRefusalListener`, priorité
-  129 : sous le chargement du compte, au-dessus du jugement de `cv`, qui n'a pas de sens sur un autre compte). Le
+  300 : sous le chargement du compte (`UserProviderListener`, 1024), au-dessus de `UserCheckerListener` (256) et du
+  jugement de `cv` (128), qui n'a pas de sens sur un autre compte). Aucun `user_checker` n'est configuré aujourd'hui,
+  mais un futur `UserChecker` qui refuserait un compte désactivé ou verrouillé ne doit jamais répondre avant le
+  contrôle d'identité : sa réponse dirait quelque chose du compte recréé. Le
   consentement MCP, qui passe par ce firewall, est couvert. Rien n'est ajouté à lire : le passeport porte déjà le
   payload et le compte, comme pour `cv` ;
 - **une revendication absente est servie** : un jeton émis avant le déploiement n'en porte pas, et le refuser ferait
-  sauter chaque session ouverte à ce moment. La tolérance a une borne, `token_ttl` + `clock_skew` après le
-  déploiement ; un jeton émis après porte toujours la revendication. Une revendication présente qui n'est pas une
-  chaîne est refusée ;
+  sauter chaque session ouverte à ce moment. La tolérance a une borne : l'arrêt du dernier pod d'avant
+  #732 (un déploiement progressif, ou un `rollout undo`, peut encore signer des jetons sans `aid`), puis `token_ttl`
+  (3600) + `clock_skew` (5) ; seuls les jetons de `lexik:jwt:generate-token --ttl` y échappent, cette commande passant
+  par `JWT_CREATED`, donc portant `cv` et `aid`. Le suivi #784 retirera cette tolérance. Une revendication présente
+  qui n'est pas une chaîne est refusée ;
 - **le refus est indiscernable d'un compte supprimé** : même statut, même corps
   (`{"code":401,"message":"Invalid credentials."}`), et le 401 d'une route protégée efface les deux cookies
-  (amendement du 2026-10-29) ; une route publique sert l'anonyme. Aucun oracle « ce nom existe de nouveau ». Chaque refus
-  est audité (`session-refused-for-another-account` : les deux identifiants, jamais le jeton ni le nom d'utilisateur).
+  (amendement du 2026-10-29) ; une route publique sert l'anonyme. Aucun oracle « ce nom existe de nouveau ». Ce corps est celui que rend `AuthenticatorManager` tant que
+  `expose_security_errors` vaut `none`, valeur désormais épinglée en tête de `security.yaml` pour tous les
+  environnements : `all` ou `account_status` diraient lequel des cas s'est produit, et cette valeur ne se change pas
+  sans relire #732. Un écart de temps d'environ 0,1 ms subsiste (le refus n'arrive pas au même instant que
+  l'échec d'un compte supprimé, dès `UserProviderListener`) : non exploitable à distance au regard de la gigue réseau,
+  accepté. Chaque refus est audité (`session-refused-for-another-account` : les deux identifiants, jamais le jeton ni le nom d'utilisateur).
 
 Ce que cela ne change pas : `POST /api/logout` n'écrit toujours aucun état, et **le risque accepté ci-dessus reste** — un
 jeton copié avant la déconnexion reste valable jusqu'à son `exp`, la clé de signature reste le coupe-circuit global, et

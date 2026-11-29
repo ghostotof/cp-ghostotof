@@ -82,8 +82,9 @@ paths:
   `session-refused-for-another-account` (#732, `SessionOfAnotherAccountRefusalListener` **before it throws**,
   `.claude/rules/security-authentication-sessions.md`: a JWT issued to another account than the one its username
   reloads — the account was deleted and recreated under the same name: `userId` (the **current** account, as in the
-  event above), `presentedAccountId` — the UUID the token's `aid` claim carries, `null` when the claim is present but
-  not a string —, actor `anonymous` (the refusal precedes the authentication); never the token, its payload nor the
+  event above), `presentedAccountId` — the UUID the token's `aid` claim carries, `null` when the value is
+  absent, not a string or **not a valid UUID** (`Uuid::isValid()`: a value that came from the token is never logged
+  as is, which bounds its size and content) —, actor `anonymous` (the refusal precedes the authentication); never the token, its payload nor the
   username. Not de-duplicated, for the reasons of the event above).
   `mcp-client-metadata-refused` (#651, `CimdClientAdmission`, `SecurityAuditLogger::mcpClientMetadataRefused()`:
   `clientHost`, `cause`; **only a host of the allowed list** (the contract of the caller, the method checks
