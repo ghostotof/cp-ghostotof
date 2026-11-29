@@ -27,8 +27,14 @@
   `check-claude-rules.sh` passe. Priorité contrôlée par `debug:event-dispatcher` : rien entre 0 et -96 sauf
   `RouterListener` (-64, une `NotFoundHttpException` seulement). Écarts acceptés : `Pragma: no-cache`, un test
   `40P01` en plus, une ligne de plus dans `mcp-oauth.md` et dans `mcp-oauth-cycle-de-vie.md`.
-- **En cours** : relecture de la **série 1** (tâches 1 à 3), `/code-review medium diff 69373799...HEAD`, dans le fil
-  principal. La question de l'auditeur sécurité est posée à l'utilisateur avec le résultat.
+- **Série 1 relue** (`/code-review medium diff 69373799...HEAD`, point fixe `0eccc624`). Un constat moyen (le texte
+  « can be sent again » est faux si la connexion tombe pendant le COMMIT), trois faibles : tous corrigés en `0691c977`.
+  Écarté : « une `RequestExceptionInterface` sort en 500 », faux, car `HttpKernel.php:86` la convertit en 400 avant
+  `kernel.exception`. **Écrits pour la PR**, pas corrigés : l'interpolation `{$sqlState}` de
+  `refuseRefreshTokenInserts()` (gardée par une regex, test seulement) et les en-têtes de cache du point de jeton
+  dupliqués entre `TokenController` et l'écouteur.
+  **Auditeur sécurité de la série 1 : non** (décision de l'utilisateur), l'audit se fait avant la PR.
+- **En cours** : relecture de la série de correction, `/code-review medium diff 0eccc624...HEAD`. Ensuite, la tâche 4.
 - Plan de la tâche 4 relu : seul le pare-feu `api` a `jwt: ~` (`oauth` n'a pas d'authentificateur), donc
   l'écouteur sur le seul dispatcher `api`, à la priorité 129, couvre tous les endroits où un JWT est accepté.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
