@@ -180,7 +180,7 @@ ADRs (status, dates and amendments live in each ADR):
   more sensitive than the CV: **`POST /api/logout` does not revoke the JWT** (accepted risk, amended
   2026-09-21; reduced on 2026-10-28, #650: a JWT opened before the account's last password
   change — its credentials version is no longer the account's — is refused by every route of the `api` firewall that requires a role; amended
-  2026-10-29, #748: `BEARER` and `XSRF-TOKEN` are session cookies, and any refused cookie is cleared by the first 401 of a protected route — a public route serves the request as anonymous).
+  2026-10-29, #748: `BEARER` and `XSRF-TOKEN` are session cookies, and any refused cookie is cleared by the first 401 of a protected route — a public route serves the request as anonymous; amended 2026-11-29, #732: the session JWT carries the id of its account (`aid`) and serves only that account — a JWT of a deleted account no longer serves one recreated under the same username; `POST /api/logout` still does not revoke it).
 - `docs/adr/0004-assistance-ia.md` — anything that calls a language model: one importing class behind an
   interface, bundle pinned exact, no call from a public render path, only publishable backoffice content
   leaves (the nominative CV only to the site's host or self-hosted), never a call on behalf of the base
