@@ -12,9 +12,14 @@
   `CpgUserRepositoryInterface`, `AccountLockInterface`, `PostgresAccountRowLock*`, `RereadUnderLock.php`,
   `PostgresLockedTransaction.php`, `DeadlockRetryInterface`, `McpClientAdministrator.php`). Le précédent de
   `security-authentication-*.md` (#650) liste les fichiers exacts, ceux de `Shared/` et de `Mcp/` compris.
-  **Tranché** : lister les fichiers exacts (micro-série en cours, agent `sonnet`/`high`, lancé sur `621ee7e5`).
+  **Tranché** : lister les fichiers exacts. Fait en `691fee29` (+16/+25 chemins, frontmatters seuls). Ne sont
+  pas ajoutés, car cités en passant : les migrations livrées, `verify.sql`, `tools/check-claude-rules.sh`,
+  `k8s/README.md`, `ContributionOrderConcurrencyTest.php`, `Fixtures/invite-account.php`.
   Les renvois #560 vers `security-user-invitation.md` sont gardés.
-  Ensuite : tâche 2 (`mcp-oauth-cycle-de-vie.md`), agent `sonnet`/`high`.
+- **L'utilisateur demande d'enchaîner les tâches au fil des retours** (2026-11-29), sans attendre son accord
+  entre deux tâches. Il est consulté seulement quand une question est rendue ou qu'une preuve ne tient pas.
+- **En cours** : tâche 2 (`mcp-oauth-cycle-de-vie.md`), agent `sonnet`/`high`, lancé sur la tête qui suit ce commit.
+  Les `paths:` de la nouvelle règle suivent la même décision (fichiers exacts).
   Avant les tâches 3 et 4 (sensibles), relire leur plan.
 - Constats annexes du plan, non corrigés : même défaut de format sur `/api/oauth/revoke` ;
   `RateLimiterLockFailureListener` (priorité 16) passe avant l'écouteur de la tâche 3 ; trois classes de la
