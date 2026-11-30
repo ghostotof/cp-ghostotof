@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Mcp\Connection\Infrastructure\Kubernetes;
 
 use App\Tests\Support\KubernetesManifests;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -135,8 +136,8 @@ final class McpClientRegisterJobManifestTest extends TestCase
         // La commande se termine par l'appel de la console, options du client comprises.
         self::assertMatchesRegularExpression(
             '~exec php bin/console app:mcp:client:register --no-interaction \\\\\n'
-            .'\s+--client-id="\$\(cat '.preg_quote(self::MOUNT, '~').'/client-id\)" \\\\\n'
-            .'\s+--name="\$\(cat '.preg_quote(self::MOUNT, '~').'/name\)" "\$@"\s*$~',
+            .'\s+--client-id="\$client_id" \\\\\n'
+            .'\s+--name="\$client_name" "\$@"\s*$~',
             $command,
         );
 
@@ -146,19 +147,80 @@ final class McpClientRegisterJobManifestTest extends TestCase
     }
 
     /**
-     * Un fichier `redirect-uris` écrit sous Windows (CRLF) ou avec des lignes
-     * vides ne doit produire ni `\r` collé à l'URI ni `--redirect-uri=` vide.
-     * La commande est exécutée telle quelle par `sh`, la console remplacée par
-     * un `printf` qui rend chaque argument entre crochets.
+     * Un fichier `redirect-uris` écrit sous Windows (CRLF), précédé d'un BOM
+     * UTF-8, avec des lignes vides ou de blancs et des blancs autour des URI,
+     * ne doit produire ni `\r`, ni BOM, ni blanc collé à l'URI, ni
+     * `--redirect-uri=` vide. `client-id` et `name` en CRLF perdent leur `\r`.
      */
-    public function testBlankAndCarriageReturnLinesOfTheRedirectUrisAreNeutralised(): void
+    public function testBomBlanksAndCarriageReturnsOfTheConfigFilesAreNeutralised(): void
+    {
+        [$status, $output] = $this->runRegisterCommand([
+            'client-id' => "client.example\r\n",
+            'name' => "Client Example\r\n",
+            'redirect-uris' => "\xEF\xBB\xBFhttps://a.example/cb\r\n\r\n   \t \n  https://b.example/cb \t\r\n\thttps://c.example/cb",
+        ]);
+
+        self::assertSame(0, $status, implode("\n", $output));
+        self::assertSame([
+            '[app:mcp:client:register]',
+            '[--no-interaction]',
+            '[--client-id=client.example]',
+            '[--name=Client Example]',
+            '[--redirect-uri=https://a.example/cb]',
+            '[--redirect-uri=https://b.example/cb]',
+            '[--redirect-uri=https://c.example/cb]',
+        ], $output);
+    }
+
+    /**
+     * Un fichier de la ConfigMap absent arrête le Job avec un message : la
+     * console n'est jamais lancée, donc jamais sans `--redirect-uri`.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function missingFiles(): iterable
+    {
+        yield 'client-id' => ['client-id'];
+        yield 'name' => ['name'];
+        yield 'redirect-uris' => ['redirect-uris'];
+    }
+
+    #[DataProvider('missingFiles')]
+    public function testAMissingConfigFileStopsTheJobWithoutLaunchingTheConsole(string $missing): void
+    {
+        $files = [
+            'client-id' => 'client.example',
+            'name' => 'Client Example',
+            'redirect-uris' => 'https://a.example/cb',
+        ];
+        unset($files[$missing]);
+
+        [$status, $output] = $this->runRegisterCommand($files);
+
+        self::assertNotSame(0, $status, implode("\n", $output));
+        self::assertNotSame([], $output, 'Un message doit expliquer l\'arrêt.');
+        self::assertStringContainsString($missing, implode("\n", $output));
+        foreach ($output as $line) {
+            self::assertStringNotContainsString('[app:mcp:client:register]', $line, 'La console ne doit pas être lancée.');
+        }
+    }
+
+    /**
+     * Exécute la commande du Job telle quelle sous `sh`, la console remplacée
+     * par un `printf` qui rend chaque argument entre crochets.
+     *
+     * @param array<string, string> $files contenu des fichiers de la ConfigMap, par nom
+     *
+     * @return array{int, list<string>} code de sortie et lignes de sortie
+     */
+    private function runRegisterCommand(array $files): array
     {
         $dir = sys_get_temp_dir().'/mcp-register-'.bin2hex(random_bytes(6));
         self::assertTrue(mkdir($dir, 0700));
         try {
-            file_put_contents($dir.'/client-id', 'client.example');
-            file_put_contents($dir.'/name', 'Client Example');
-            file_put_contents($dir.'/redirect-uris', "https://a.example/cb\r\n\r\n\nhttps://b.example/cb\r\nhttps://c.example/cb");
+            foreach ($files as $name => $content) {
+                file_put_contents($dir.'/'.$name, $content);
+            }
 
             // `command` est ['sh', '-c', <script>] : le script est le troisième élément.
             $command = $this->container()['command'] ?? null;
@@ -177,19 +239,10 @@ final class McpClientRegisterJobManifestTest extends TestCase
             $status = 0;
             exec('sh -c '.escapeshellarg($script).' 2>&1', $output, $status);
 
-            self::assertSame(0, $status, implode("\n", $output));
-            self::assertSame([
-                '[app:mcp:client:register]',
-                '[--no-interaction]',
-                '[--client-id=client.example]',
-                '[--name=Client Example]',
-                '[--redirect-uri=https://a.example/cb]',
-                '[--redirect-uri=https://b.example/cb]',
-                '[--redirect-uri=https://c.example/cb]',
-            ], $output);
+            return [$status, $output];
         } finally {
-            $files = glob($dir.'/*');
-            foreach (false === $files ? [] : $files as $file) {
+            $left = glob($dir.'/*');
+            foreach (false === $left ? [] : $left as $file) {
                 unlink($file);
             }
             rmdir($dir);

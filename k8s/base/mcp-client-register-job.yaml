@@ -58,22 +58,37 @@ spec:
           image: ${BACKEND_IMAGE}
           imagePullPolicy: Always
           # Une redirection par ligne dans `redirect-uris` : chacune devient un
-          # `--redirect-uri=…` distinct ; un CR final (fichier CRLF) est retiré et
-          # une ligne vide sautée. Aucun `eval` : les valeurs restent des
-          # arguments, jamais du code shell.
+          # `--redirect-uri=…` distinct. Un fichier écrit sous Windows ou collé
+          # d'un éditeur est assaini : tous les CR retirés, un BOM UTF-8 en tête
+          # et les blancs de début et de fin de ligne ôtés, une ligne vide ou
+          # faite de blancs sautée. `client-id` et `name` perdent aussi leurs CR.
+          # `set -eu` : un fichier de la ConfigMap absent arrête le Job avec un
+          # message, la console n'est jamais lancée sans `--redirect-uri`
+          # (`client-id` et `name` sont lus par affectation : un `$(…)` en
+          # argument de `exec` ne ferait pas échouer le script ; `redirect-uris`
+          # est testé avant la boucle, une redirection ratée n'arrête pas un
+          # `while` sous dash). Aucun `eval` : les
+          # valeurs restent des arguments, jamais du code shell. Aucune
+          # expansion à accolades : tools/run-job.sh la prendrait pour un placeholder.
           command:
             - sh
             - -c
             - |
+              set -eu
+              client_id=$(tr -d '\r' < /run/config/mcp-client-register/client-id)
+              client_name=$(tr -d '\r' < /run/config/mcp-client-register/name)
+              bom=$(printf '\357\273\277')
+              uris_file=/run/config/mcp-client-register/redirect-uris
+              [ -r "$uris_file" ] || { echo "redirect-uris illisible : $uris_file" >&2; exit 1; }
               set --
               while IFS= read -r uri || [ -n "$uri" ]; do
-                uri=$(printf '%s' "$uri" | tr -d '\r')
+                uri=$(printf '%s' "$uri" | tr -d '\r' | sed -e "s/^$bom//" -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
                 case "$uri" in '') continue;; esac
                 set -- "$@" --redirect-uri="$uri"
-              done < /run/config/mcp-client-register/redirect-uris
+              done < "$uris_file"
               exec php bin/console app:mcp:client:register --no-interaction \
-                --client-id="$(cat /run/config/mcp-client-register/client-id)" \
-                --name="$(cat /run/config/mcp-client-register/name)" "$@"
+                --client-id="$client_id" \
+                --name="$client_name" "$@"
           env:
             - name: PGOPTIONS
               value: '-c lock_timeout=5s'

@@ -596,9 +596,27 @@ et 6quinquies).
 
 **Règle C1 : la préprod ne contient que du contenu publiable.** `/api/mcp`,
 hors Basic Auth, y sert sans jeton le contenu anonyme et celui du palier de base.
-Jamais de donnée nominative réelle en préprod, ni de contenu non publiable au
-palier de base ; le nominatif n'y est servi qu'avec un compte de préprod (palier
-de confiance, connexion OAuth). Choisi plutôt qu'un allowlist par IP
+Ses outils lisent le même contenu que les routes publiques du même palier
+(`#[BackedByRoute]`), et le domaine `Portfolio/*` ne porte aucun état de brouillon :
+tout contenu enregistré en préprod est servi tel quel. Conséquence exacte : un contenu
+saisi en préprod avant une release devient lisible sans Basic Auth par `/api/mcp`
+avant d'être en prod, dès sa saisie. Jamais de donnée nominative réelle en préprod,
+ni de contenu non publiable au palier de base ; le nominatif n'y est servi qu'avec
+un compte de préprod (palier de confiance, connexion OAuth).
+
+*Vérification à la release, par l'opérateur* (lecture seule, kubeconfig
+d'administrateur, terminal séparé, jamais par un agent) : aucun Ingress d'un autre
+namespace ne doit ajouter un chemin hors Basic Auth sur l'hôte de la préprod. Les
+Ingress sans hôte (règle valable pour tous les hôtes) sont listés aussi. Attendu :
+les chemins de `PreprodBasicAuthScopeTest` et rien d'autre.
+
+```bash
+kubectl get ingress -A -o json | jq -r '
+  .items[] | . as $i | (.spec.rules // [])[]
+  | select((.host // "") == "" or .host == "preprod.cp-ghostotof.com")
+  | (.http.paths // [])[]
+  | [$i.metadata.namespace, $i.metadata.name, (.pathType // "-"), .path] | @tsv'
+``` Choisi plutôt qu'un allowlist par IP
 source (`whitelist-source-range`) : une IP mobile (4G/5G) vient du CGNAT de
 l'opérateur, partagée et changeante — impossible à allowlister sans soit
 laisser passer une partie du réseau de l'opérateur, soit devoir la mettre à
@@ -1843,9 +1861,22 @@ Points qui portent la sécurité de l'ensemble, à ne pas défaire :
   `kubectl kustomize k8s/overlays/prod | grep -ic xdebug` doit répondre `0`.
 
 - **Hors Basic Auth sur trois chemins** (#653). `/api/mcp`, `/api/oauth/token` et
-  `/api/oauth/revoke` sortent de la Basic Auth (§2bis) : sur eux, le déclencheur
-  secret est la seule barrière devant Xdebug. Le volume du profiler reste borné
-  (`sizeLimit: 256Mi`, `backend-xdebug.yaml`) ; le manifeste n'est pas modifié.
+  `/api/oauth/revoke` sortent de la Basic Auth (§2bis) : la Basic Auth ne protège
+  plus Xdebug sur ces chemins, et deux portes seulement restent fermées devant lui.
+  La première : `XDEBUG_MODE` vient du Secret `backend-xdebug-trigger`, monté
+  `optional` (`k8s/overlays/preprod/backend-xdebug.yaml`) ; sans ce Secret, ou avec
+  une valeur de moins de 32 caractères, le mode reste `off` et rien n'est profilé.
+  La seconde : le déclencheur, valeur exacte du secret (`xdebug.trigger_value`).
+  Quiconque détient le déclencheur peut donc profiler ces trois chemins sans
+  passer par la Basic Auth. `sizeLimit: 256Mi` (volume `xdebug-profiler`) **n'est
+  pas une protection** : c'est le plafond au-delà duquel le kubelet évince le pod.
+  Remplir le volume de profils (une requête déclenchée en boucle) évince donc le pod
+  `backend` : un déni de service de la préprod pour qui détient le déclencheur. Le
+  manifeste n'est pas modifié. Xdebug 3.5 lit le déclencheur dans un **cookie**, un
+  paramètre GET/POST ou une variable d'environnement, **jamais dans un en-tête HTTP**
+  (`docker/php/xdebug.preprod.ini`). Un déclencheur passé en query string est
+  journalisé par ingress-nginx dans ses journaux d'accès, désormais aussi sur ces
+  chemins publics : utiliser le cookie, jamais la query string.
 
 ### Créer le secret de déclenchement
 
@@ -2178,12 +2209,32 @@ dir="$(mktemp -d)"
 printf '%s' 'client.example' > "$dir/client-id"
 printf '%s' 'Client Example' > "$dir/name"
 printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"   # une URI par ligne
-# Une ConfigMap restée d'un essai précédent ferait échouer le `create` (AlreadyExists) : le Job
-# enregistrerait alors l'ancien client. On la supprime d'abord, et le Job ne part que si le
-# `create` a réussi (pas d'`exit` : la procédure se colle dans un terminal interactif).
-kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found \
-  && kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir"
-created=$?
+# Un Job `backend-mcp-client-register` encore actif (un autre opérateur, un essai qui tourne)
+# lit la ConfigMap : la supprimer ou la remplacer sous lui lui ferait enregistrer le mauvais
+# client, et `tools/run-job.sh`, qui supprime tout Job du même nom avant d'appliquer le sien,
+# emporterait celui de l'autre en plein vol. On s'arrête avant de toucher à quoi que ce soit
+# (pas d'`exit` : la procédure se colle dans un terminal interactif). Un Job `Complete` ou
+# `Failed` (gardé un jour par `ttlSecondsAfterFinished`) ne lit plus rien : il ne bloque pas.
+busy=0
+if kubectl -n "$NS" get job backend-mcp-client-register >/dev/null 2>&1; then
+  conditions="$(kubectl -n "$NS" get job backend-mcp-client-register \
+    -o 'jsonpath={.status.conditions[?(@.status=="True")].type}' 2>/dev/null)"
+  case " $conditions " in
+    *" Complete "*|*" Failed "*) ;;
+    *) busy=1 ;;
+  esac
+fi
+if [ "$busy" -eq 1 ]; then
+  created=1
+  echo "Un Job backend-mcp-client-register est encore actif dans $NS : attendre sa fin avant de recommencer." >&2
+else
+  # Une ConfigMap restée d'un essai précédent ferait échouer le `create` (AlreadyExists) : le Job
+  # enregistrerait alors l'ancien client. On la supprime d'abord, et le Job ne part que si le
+  # `create` a réussi.
+  kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found \
+    && kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir"
+  created=$?
+fi
 rm -rf "$dir"   # dans tous les cas : les fichiers n'ont plus d'usage une fois la ConfigMap créée
 
 if [ "$created" -eq 0 ]; then
@@ -2194,10 +2245,10 @@ if [ "$created" -eq 0 ]; then
   # Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire) :
   kubectl -n "$NS" logs job/backend-mcp-client-register
 else
-  echo "ConfigMap non créée : le Job n'est pas lancé." >&2
+  echo "ConfigMap non créée ou Job actif : le Job n'est pas lancé." >&2
 fi
-# Dans tous les cas, succès ou échec :
-kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found
+# Succès ou échec, mais jamais quand la garde a vu le Job d'un autre : sa ConfigMap n'est pas la nôtre.
+[ "$busy" -eq 1 ] || kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found
 ```
 
 Le Job ne se rejoue pas (`backoffLimit: 0`) : un refus de la commande (identifiant pris, URI
