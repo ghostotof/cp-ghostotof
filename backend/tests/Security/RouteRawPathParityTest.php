@@ -777,7 +777,9 @@ final class RouteRawPathParityTest extends KernelTestCase
     {
         $pieces = [];
         foreach ($segments as $segment) {
-            foreach (preg_split('/\{!?\w+\}/', $segment) ?: [] as $piece) {
+            $split = preg_split('/\{!?\w+\}/', $segment);
+            self::assertIsArray($split, 'Segment « '.$segment.' » illisible : ses morceaux statiques ne se découpent pas.');
+            foreach ($split as $piece) {
                 if ('' !== $piece) {
                     $pieces[] = $piece;
                 }
