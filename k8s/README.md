@@ -961,7 +961,7 @@ kubectl -n "${NS:?preprod ou prod}" exec deploy/backend -c php-fpm -- \
   avant de retirer le garde-fou.
 - **Le `userId` d'une invitation n'apparaît qu'en `-vv`** (dans le corps brut, pour une invitation
   sans génération qui ne se décode pas) : c'est la seule raison de passer `-vv` dans la procédure
-  de `.claude/rules/security-user.md`.
+  de `.claude/rules/security-user-invitation.md`.
 - `deploy/backend -c php-fpm` : le conteneur a l'image, les Secrets et le cache système de la
   release qui sert ; la commande y tourne à côté de php-fpm, sans rien écrire en base.
 

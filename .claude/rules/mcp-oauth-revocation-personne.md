@@ -7,6 +7,7 @@ paths:
   - "backend/src/Mcp/Connection/Domain/Exception/ConsentAccountChangedException.php"
   - "backend/src/Mcp/Connection/Presentation/Controller/OwnMcpConnectionsController.php"
   - "backend/src/Mcp/Connection/Domain/Exception/McpConnectionNotFoundException.php"
+  - "backend/src/Mcp/Connection/Domain/Exception/ReauthenticationRequiredException.php"
   - "backend/src/Mcp/Connection/Infrastructure/Doctrine/RevocationOutsideTransactionException.php"
   - "backend/src/Shared/Application/Security/AccountMcpConnectionsRevokerInterface.php"
   - "backend/src/Shared/Application/Security/AccountAccessWithdrawal.php"
@@ -365,9 +366,11 @@ The first delivery listed three; review R1, R1b and R2 **lifted two of them** an
    credentials-version increment, one `mcp-connection-revoked` line — C2's — and one `password-changed`, one
    `deadlock-retried` log line). A second deadlock surfaces (a 500, as before). Without the retry the administrator
    remedying a compromised password got a 500, the password unchanged and the connections alive: the remedy failed
-   silently. **The exchange side is not retried** (league, out of scope): the OAuth client gets a 500 from the token
-   endpoint, outside the OAuth format (no OAuth layer catches a `DriverException`), its code is left unexchanged
-   (not revoked, `code_exchanged_at` null) and it presents it again; the revocation then ends with C1 and C2 both
+   silently. **The exchange side is not retried** (league, out of scope): the OAuth client gets a 500 `server_error` in the OAuth
+   format from the token endpoint (`Infrastructure/Http/TokenEndpointFailureListener`, #732: any failure that is not an HTTP
+   exception, nothing of its cause in the body, still logged `critical` by the kernel), its code is left unexchanged
+   (not revoked, `code_exchanged_at` null) and it presents it again (**for the deadlock only**: its transaction is rolled back before the COMMIT; the answer promises
+   nothing else and its `error_description` never says the request may be sent again, #732); the revocation then ends with C1 and C2 both
    `password-changed`, two audit lines, no retry. No `NOWAIT`, no pair lock before league. **Where the retry lives**: a
    port `Shared/Application/DeadlockRetryInterface::retryOnce(Closure(bool $isRetry): T)` and its adapter
    `Shared/Infrastructure/Doctrine/DoctrineDeadlockRetry`, asked for by each service
@@ -396,6 +399,15 @@ The first delivery listed three; review R1, R1b and R2 **lifted two of them** an
    would stay correct: `isExpiredAt()` decides, never the SQL; `ConnectionLifetimesTest` pins the value.
 8. **`CpgUserRepository::upgradePassword()` revokes nothing**, by design: same secret.
 9. **Roles edited by hand in SQL are not covered.** Judged at use.
+10. **`ReauthenticationRequiredException::afterAPasswordChange()` shares the `type` `reauthentication-required`
+    with the ten-minute refusal** (#732, CR7; accepted by the author's arbitration on the plan of #732). The
+    consent page would tell a person whose session a password change closed that its authentication is more
+    than ten minutes old. Unreachable over HTTP since R1b: `/api/oauth/consent` sits behind the `api` firewall,
+    whose `SessionBeforePasswordChangeRefusalListener` refuses that session first (the common 401 of an ended
+    session); only `ConsentService` called directly reaches it, which `ConsentServiceTest` and
+    `AccountWideRevocationTest` pin. A `type` of its own would cost an exception, a frontend error, a message
+    in both locales and their tests, for a text nobody can be shown. Revisit if the consent ever leaves the
+    `api` firewall or re-reads the account.
 
 ## Tests
 

@@ -373,6 +373,25 @@ interface SecurityAuditLoggerInterface
     public function sessionRefusedAfterCredentialsChange(CpgUser $account, ?int $presentedVersion): void;
 
     /**
+     * Session (JWT du cookie `BEARER`) refusée parce qu'elle a été obtenue par
+     * **un autre compte** que celui que le nom d'utilisateur recharge (#732) : le
+     * compte d'origine a été supprimé, puis recréé sous le même nom
+     * (`app:user:create`, ou une réinvitation de la même adresse, dont le nom est
+     * dérivé), et son jeton, encore valable, désigne le nouveau. Désigne le compte
+     * **courant** (`userId`, l'UUID du compte rechargé, comme
+     * {@see self::sessionRefusedAfterCredentialsChange()}) et l'identifiant que le
+     * jeton présentait (`presentedAccountId`, la revendication `aid`, transmise
+     * seulement si c'est un UUID valide ; `null` si elle est présente sans être une
+     * chaîne ou sans être un UUID, une absente étant servie et jamais auditée). Les
+     * deux UUID, jamais le nom d'utilisateur, qui est le même des deux côtés et que
+     * le journal ne porte pour aucun compte (#363). L'auteur est
+     * `anonymous` (le refus précède l'authentification). Jamais le jeton ni son payload.
+     *
+     * @param string|null $presentedAccountId l'identifiant de compte de la revendication du jeton ; `null` si illisible ou si ce n'est pas un UUID
+     */
+    public function sessionRefusedForAnotherAccount(CpgUser $account, ?string $presentedAccountId): void;
+
+    /**
      * Client MCP enregistré à la main (#652), depuis le backoffice ou en ligne
      * de commande : le client par son identifiant public (`clientId`, aucun
      * secret) et son mode d'enregistrement (`registration`, le mot de

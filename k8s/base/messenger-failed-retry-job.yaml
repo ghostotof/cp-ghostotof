@@ -5,7 +5,7 @@
 # ceux du conteneur. S'il échoue encore, il revient dans `failed` sous un
 # nouvel Id. Jamais pour une invitation sans génération (#448) ni une
 # enveloppe au MAC refusé : elles échouent au décodage à chaque fois
-# (`.claude/rules/security-user.md`, `.claude/rules/backend-architecture.md`).
+# (`.claude/rules/security-user-invitation.md`, `.claude/rules/backend-architecture.md`).
 #
 # Règle de #520 (`.claude/rules/deploiement-pipeline.md`, « What never kubectl
 # exec covers ») : une commande à effet de bord passe par un Job, jamais par

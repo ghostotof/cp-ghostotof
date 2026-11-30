@@ -90,7 +90,11 @@ function isActiveGroup(group: NavigationGroup): boolean {
   return group.links.some((link) => link.isEnabled && isActiveLink(link))
 }
 
-/** Id stable et sûr pour aria-controls, dérivé du libellé (les libellés sont uniques par construction). */
+/**
+ * Id stable et sûr pour aria-controls, dérivé du libellé (les libellés sont uniques par construction).
+ * Le menu qu'il désigne est masqué (`v-show`), jamais retiré du DOM fermé : un `aria-controls` doit
+ * nommer un élément qui existe (WCAG 4.1.2, `.claude/rules/frontend-a11y.md`, #732).
+ */
 function groupMenuId(group: NavigationGroup): string {
   return `nav-group-${group.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
 }
@@ -101,7 +105,9 @@ function groupMenuId(group: NavigationGroup): string {
  * replient (avec le lien Assistant, #265, l'en-tête d'un super-admin
  * débordait de 74 px à 360 px). Il partage la mécanique des groupes de
  * navigation — clic extérieur, Échap, un seul menu ouvert à la fois — sous
- * une clé qu'aucun libellé de groupe ne peut porter.
+ * une clé qu'aucun libellé de groupe ne peut porter. Son panneau est masqué (`v-show`), non retiré du
+ * DOM fermé, pour que l'`aria-controls` de son bouton désigne un élément existant (WCAG 4.1.2, #732 ;
+ * `.claude/rules/frontend-a11y.md`).
  */
 const ACCOUNT_MENU = '\u0000account'
 
@@ -271,7 +277,7 @@ function navLinkClass(link: NavigationLink) {
               />
             </button>
             <ul
-              v-if="openGroupLabel === entry.label"
+              v-show="openGroupLabel === entry.label"
               :id="groupMenuId(entry)"
               class="dropdown-menu show mt-1"
               data-bs-theme="dark"
@@ -446,7 +452,7 @@ function navLinkClass(link: NavigationLink) {
               />
             </button>
             <ul
-              v-if="ACCOUNT_MENU === openGroupLabel"
+              v-show="ACCOUNT_MENU === openGroupLabel"
               id="account-menu"
               class="dropdown-menu show mt-1 account-menu"
               data-bs-theme="dark"
@@ -572,7 +578,7 @@ function navLinkClass(link: NavigationLink) {
     </p>
 
     <nav
-      v-if="isMobileMenuOpen"
+      v-show="isMobileMenuOpen"
       id="mobile-nav"
       class="d-md-none border-top"
       style="background: rgba(11, 10, 20, 0.95)"

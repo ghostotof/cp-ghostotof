@@ -19,7 +19,8 @@
   « Conséquences » — **réduit le 2026-10-28** (#650) : un jeton antérieur au dernier changement de
   mot de passe du compte est refusé par toute route de l'API qui exige un rôle ; **amendée le 2026-10-29**
 (#748, F1, puis R35) : `BEARER` et `XSRF-TOKEN` sont des cookies de session, tout cookie refusé est effacé par le premier
-401 d'une route protégée, et une route publique sert l'anonyme sans y toucher. **D1 amendée le 2026-10-19** (ADR 0006, issue #379) : le serveur MCP sert le
+401 d'une route protégée, et une route publique sert l'anonyme sans y toucher ; **amendée le 2026-11-29** (#732) :
+un JWT ne sert que le compte qui l'a obtenu. **D1 amendée le 2026-10-19** (ADR 0006, issue #379) : le serveur MCP sert le
   palier de base sans authentification, voir l'encadré sous D1.
 - Date : 2026-09-10
 - Portée : `config/packages/security.yaml`, `src/Security/User`, `src/Security/Authentication`,
@@ -356,6 +357,56 @@ que cela ne change pas : un jeton copié reste valable jusqu'à son `exp`
 (`POST /api/logout` n'écrit toujours aucun état), la clé de signature reste le coupe-circuit global, et les
 conditions qui rouvrent la décision (ci-dessus) sont inchangées. Une session ouverte avant le déploiement garde ses
 cookies persistants, une heure au plus.
+
+**Amendement du 2026-11-29 (#732) — un JWT de session ne sert que le compte qui l'a obtenu.** Le fait : le
+fournisseur d'utilisateurs du firewall `api` recharge le compte **par nom d'utilisateur** (`user_id_claim` n'est pas
+réglé dans `lexik_jwt_authentication.yaml`, le JWT porte `username`). Le JWT d'un compte supprimé — par un `ROLE_SUPER`,
+ou par la purge d'une invitation en attente — servait donc, pendant le reste de son `token_ttl` (3600 secondes), le
+compte recréé sous le même nom (`app:user:create`, ou la réinvitation de la même adresse, dont le nom est dérivé),
+avec les rôles du nouveau compte : les deux versions des identifiants valent 0, la revendication `cv` (amendement du
+2026-10-28) ne les distingue pas. Désormais :
+
+- **le JWT porte l'identifiant de son compte**, sous la revendication `aid` (l'UUID, forme RFC 4122), posée à sa
+  création par `CredentialsVersionClaimListener` depuis le `CpgUser` dont le mot de passe vient d'être vérifié, jamais
+  relue en base. Pas `sub` : un lecteur la prendrait pour l'identifiant par lequel le fournisseur charge le compte, qui
+  reste le nom d'utilisateur. L'accès de base émet un jeton sans compte, donc sans revendication ;
+- **chaque requête compare** cette revendication à l'identifiant du compte rechargé
+  (`CpgUser::claimsAnotherAccount()`), sur le firewall `api` seul (`SessionOfAnotherAccountRefusalListener`, priorité
+  300 : au-dessus de `UserCheckerListener` (256) et du jugement de `cv` (128), qui n'a pas de sens sur un autre
+  compte). Le compte n'est pas chargé par `UserProviderListener` (2048 et 1024), qui ne fait rien pour un JWT : le
+  `UserBadge` de Lexik porte son propre chargeur, appelé au premier `getUser()` du passeport, celui de cet écouteur ;
+  un compte supprimé échoue donc au même point qu'un compte recréé. Aucun `user_checker` n'est configuré aujourd'hui,
+  mais un futur `UserChecker` qui refuserait un compte désactivé ou verrouillé ne doit jamais répondre avant le
+  contrôle d'identité : sa réponse dirait quelque chose du compte recréé. Le
+  consentement MCP, qui passe par ce firewall, est couvert. Rien n'est ajouté à lire : le passeport porte déjà le
+  payload et le compte, comme pour `cv` ;
+- **une revendication absente est servie** : un jeton émis avant le déploiement n'en porte pas, et le refuser ferait
+  sauter chaque session ouverte à ce moment. La tolérance a une borne : l'arrêt du dernier pod d'avant
+  #732 (un déploiement progressif, ou un `rollout undo`, peut encore signer des jetons sans `aid`), puis `token_ttl`
+  (3600) + `clock_skew` (5). Les jetons de `lexik:jwt:generate-token` générés après le déploiement passent par
+  `JWT_CREATED` et portent `cv` et `aid` ; un jeton généré par cette commande sur un pod d'avant #732 n'a pas `aid`, et
+  avec `--ttl 0` pas d'`exp` non plus : la borne ne l'atteint pas, il reste servi jusqu'à ce que le suivi #784 retire
+  cette tolérance. Une revendication présente
+  qui n'est pas une chaîne est refusée ;
+- **le refus est indiscernable d'un compte supprimé** : même statut, même corps
+  (`{"code":401,"message":"Invalid credentials."}`), et le 401 d'une route protégée efface les deux cookies
+  (amendement du 2026-10-29) ; une route publique sert l'anonyme. Aucun oracle « ce nom existe de nouveau ». Pour le
+  compte supprimé, ce corps est celui que rend `AuthenticatorManager` tant que `expose_security_errors` vaut `none`
+  (il masque la `UserNotFoundException`), valeur désormais épinglée en tête de `security.yaml` pour tous les
+  environnements : avec `all`, le compte supprimé répondrait « Username could not be found. » ; `account_status` garde
+  la `UserNotFoundException` masquée et ne démasque que les `AccountStatusException`, qui rendraient leur message. Le
+  refus d'un autre compte n'est pas masqué : son exception rend le même message par son `getMessageKey()`. Ni cette
+  valeur ni ce message ne se changent sans relire #732. Un écart de temps subsiste : un compte supprimé échoue au
+  chargement, un compte recréé poursuit par la comparaison et l'écriture synchrone de la ligne d'audit, de l'ordre
+  d'une ligne de journal, non mesuré. Accepté : il faut déjà détenir un JWT signé de l'ancien compte, et la gigue
+  réseau le noie. Chaque refus est audité (`session-refused-for-another-account` : les deux identifiants, jamais le jeton ni le nom d'utilisateur).
+
+Ce que cela ne change pas : `POST /api/logout` n'écrit toujours aucun état, et **le risque accepté ci-dessus reste** — un
+jeton copié avant la déconnexion reste valable jusqu'à son `exp`, la clé de signature reste le coupe-circuit global, et
+les conditions qui rouvrent la décision sont inchangées. Ce qui disparaît est un cas précis : un compte supprimé (par
+exemple parce que compromis) puis recréé dans l'heure ne revit plus sous les anciens jetons. Un rafraîchissement de JWT
+ajouté un jour devra reporter l'`aid` d'origine, comme le `cv` d'origine. Écarté : régler `user_id_claim` sur l'UUID, ce
+qui oblige `getUserIdentifier()` à rendre l'UUID et touche `json_login`, le fournisseur en chaîne et l'accès de base.
 
 ## Alternatives écartées
 

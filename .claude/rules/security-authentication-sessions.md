@@ -6,9 +6,13 @@ paths:
   - "backend/src/Security/Authentication/Infrastructure/Security/PublicRouteIgnoresRefusedSessionListener.php"
   - "backend/src/Security/Authentication/Infrastructure/Security/SessionBeforePasswordChangeRefusalListener.php"
   - "backend/src/Security/Authentication/Infrastructure/Security/SessionPredatesPasswordChangeException.php"
+  - "backend/src/Security/Authentication/Infrastructure/Security/SessionOfAnotherAccountRefusalListener.php"
+  - "backend/src/Security/Authentication/Infrastructure/Security/SessionOfAnotherAccountException.php"
+  - "backend/src/Shared/Domain/Security/AccountIdClaim.php"
   - "backend/src/Shared/Domain/Security/CredentialsVersionClaim.php"
   - "backend/src/Mcp/Connection/Infrastructure/Security/JwtAuthenticationInstant.php"
   - "backend/config/packages/lexik_jwt_authentication.yaml"
+  - "backend/config/packages/security.yaml"
   - "backend/tests/Security/Authentication/AuthCookie*Test.php"
   - "backend/tests/Security/Authentication/BearerCookieSecurePerEnvironmentTest.php"
   - "backend/tests/Security/Authentication/SessionBeforePasswordChangeTest.php"
@@ -16,6 +20,8 @@ paths:
   - "backend/tests/Security/Authentication/Infrastructure/Jwt/**"
   - "backend/tests/Security/Authentication/Infrastructure/Security/PublicRouteIgnoresRefusedSession*Test.php"
   - "backend/tests/Security/Authentication/Infrastructure/Security/SessionBeforePasswordChange*Test.php"
+  - "backend/tests/Security/Authentication/Infrastructure/Security/SessionOfAnotherAccountRefusalListenerTest.php"
+  - "backend/tests/Security/Authentication/Infrastructure/Security/SessionOfAnotherAccountRefusalListenerRegistrationTest.php"
   - "backend/tests/Support/CookieConstructions.php"
   - "backend/tests/Support/ReadsResponseCookies.php"
   - "backend/tests/Support/PutsTheBearerCookie.php"
@@ -114,7 +120,7 @@ paths:
   date** (S1 of the second review, decision of 2026-10-28). Three pieces, one source of truth each:
   - **`cpg_user.credentials_version`** (`INT NOT NULL DEFAULT 0`, `Version20261028180000`, fingerprint n° 39 of
     `verify.sql`) is advanced by `CpgUser::replacePassword($hash)` under the account lock, never by
-    `upgradePassword()` (`.claude/rules/security-user.md`).
+    `upgradePassword()` (`.claude/rules/security-user-cas-d-usage.md`).
   - **The `cv` claim** (`Shared/Domain/Security/CredentialsVersionClaim::NAME`, in `Shared` so the firewall and the
     consent cite one spelling without one context importing the other) is set by
     `Infrastructure/Jwt/CredentialsVersionClaimListener` (Lexik's `JWT_CREATED`) from the `CpgUser` of the event —
@@ -128,7 +134,9 @@ paths:
     at the deployment) and refused once it has. A present claim that is not an integer is refused (fails closed).
   - **`Infrastructure/Security/SessionBeforePasswordChangeRefusalListener`** applies it: a `CheckPassportEvent`
     listener **registered on `security.event_dispatcher.api` only**, priority **128** (below `UserCheckerListener` at
-    256, which loads the account and refuses a disabled one first; above `CheckCredentialsListener` at 0). It throws
+    256, which loads nothing and refuses nothing today, no `user_checker` being configured — the account is loaded
+    by the loader Lexik's `JWTAuthenticator` puts in its `UserBadge`, at the passport's first `getUser()`; above `CheckCredentialsListener` at 0; the identity verdict of the
+    next section runs before both). It throws
     `SessionPredatesPasswordChangeException`, an `AuthenticationException` (Lexik's common 401, `log_level: info` in
     `framework.yaml`). No query, no second signature check (the passport carries the payload and the reloaded
     account). **Absent from `login`** (a password, no session), **`mcp`** (opaque DB-checked token, already revoked by
@@ -221,3 +229,79 @@ paths:
   the change, a token created after it: refused, red under the old rule —, the base tier, a closed
   session served as anonymous on a public route and cleared by
   the first protected one), `…RefusalListenerTest`, `…RegistrationTest`, `CredentialsVersionClaimListenerTest`.
+- **A session JWT serves only the account it was issued to** (#732, ADR 0003 amended 2026-11-29). The `api`
+  firewall's user provider reloads the account **by `username`** (`user_id_claim` is not set in
+  `lexik_jwt_authentication.yaml`), so the JWT of an account deleted then recreated under the same name (a `ROLE_SUPER`
+  deletion followed by `app:user:create` or a re-invitation of the same address, whose name is derived) served the
+  new account, with its roles, for the rest of `token_ttl`: both credentials versions are 0, `cv` cannot tell them
+  apart. Three pieces:
+  - **The `aid` claim** (`Shared/Domain/Security/AccountIdClaim::NAME`; not `sub`, which a reader would take for the
+    identifier the provider loads by) holds the account's RFC 4122 UUID, set by `CredentialsVersionClaimListener` from
+    the `CpgUser` of the event, **never re-read**, like `cv`. The base access's `BaseAccessUser` does not get one.
+  - **The predicate** is `CpgUser::claimsAnotherAccount(?string)`: `false` for `null`, `true` for any string that is not
+    the account's own UUID (an unreadable value such as `''` or `'42'` included).
+  - **`Infrastructure/Security/SessionOfAnotherAccountRefusalListener`** applies it: a `CheckPassportEvent` listener on
+    `security.event_dispatcher.api` only, priority **300**. Real order on that dispatcher (`CheckPassportEvent`):
+    `UserProviderListener` 2048 and 1024, **this one 300**, `UserCheckerListener` 256,
+    `SessionBeforePasswordChangeRefusalListener` 128, `CheckCredentialsListener` 0. Why above `UserCheckerListener`:
+    no `user_checker` is configured (`security.user_checker` is `InMemoryUserChecker`, which refuses nothing for a
+    `CpgUser`), but a future `UserChecker` refusing a disabled or locked account must **never answer before the
+    identity check**, or its answer would say something about the account recreated under the token's name. Below
+    both registrations of `UserProviderListener` (2048, the firewall's own, and 1024, the global one over
+    `security.user_providers`), which **load nothing for a JWT**: Lexik's `JWTAuthenticator` builds its `UserBadge`
+    with its own loader, and `UserProviderListener` returns at once when a badge has one. The account is loaded
+    lazily, by that loader, at the passport's **first** `getUser()`, which is this listener's: a deleted account
+    throws `UserNotFoundException` here, at the same point as a recreated one. No query more (`UserBadge::getUser()`
+    memoizes the user; `UserCheckerListener` and the `cv` verdict reuse the instance). The `cv` verdict (128) means nothing on an
+    account that is not the token's own, so the identity refusal comes first, under its own cause in the log. The
+    reasons for the event and the dispatcher are those of `SessionBeforePasswordChangeRefusalListener` above, and the
+    MCP consent (`/api/oauth/consent`, `api` firewall) is covered. It tests the user's class, never the claim: a
+    `BaseAccessUser` is ignored.
+  - **An absent claim is served**: a JWT issued before the deployment has none, and refusing it would drop every open
+    session. Bound: **the stop of the last pod from before #732** (a rolling deployment, a `rollout undo`
+    included, can still sign tokens without `aid`), then `token_ttl` (3600) + `clock_skew` (5). Tokens of
+    `lexik:jwt:generate-token` made **after** the deployment go through `JWT_CREATED` and carry `cv` and `aid`; one made
+    by that command on a pod **from before** #732 has no `aid`, and with `--ttl 0` no `exp` either
+    (`GenerateTokenCommand`): the bound does not reach it, it stays served until follow-up #784 removes the
+    tolerance. **A present claim
+    that is not a string is refused** (fails closed). A **second authenticator** on this firewall must put the account
+    id in the passport's `payload` attribute, or not serve an account. A JWT refresh added some day must carry the
+    **original** `aid`, never the current account's (the rule on `cv` above).
+  - **The refusal is indistinguishable from a deleted account's**: `SessionOfAnotherAccountException` returns
+    `Invalid credentials.` as `getMessageKey()` (the body `AuthenticatorManager` gives a `UserNotFoundException`:
+    `{"code":401,"message":"Invalid credentials."}`), so no oracle « this name exists again »; the 401 of a protected
+    route clears both cookies (#748) and a public route serves the anonymous, as for any refused session. Its own
+    key would say what this answer must not. `log_level: info` in `framework.yaml`. **`expose_security_errors: none`
+    is pinned at the top of `security.yaml`, for every environment**: with it `AuthenticatorManager::isSensitiveException()`
+    replaces a `UserNotFoundException` (and any `AccountStatusException` but `CustomUserMessageAccountStatusException`)
+    by « Invalid credentials. » — that masking serves the **deleted account** only; `SessionOfAnotherAccountException`
+    extends `AuthenticationException` directly, is not masked, and answers the same through its `getMessageKey()`. With
+    `all` the deleted account would answer « Username could not be found. » (the `all` mutation was proved red by the
+    indistinguishability test). `account_status` keeps the `UserNotFoundException` masked — the same test stays green
+    under it, measured — and only unmasks an `AccountStatusException`, which would then answer its own message. The value
+    itself is pinned by `ExposeSecurityErrorsIsPinnedTest`, read by reflection on the `AuthenticatorManager` of every
+    firewall of the `security.firewalls` parameter (never a list written in the test: SecurityBundle builds one manager
+    per firewall, those without an authenticator included — `oauth`, the two metadata documents —, and a `security:
+    false` firewall, none today, turns it red instead of being skipped), where Symfony consults it — red under
+    `account_status`, measured. A `ReflectionException` after a Symfony upgrade means « find where the value moved »,
+    never « delete the test ». **Never
+    change this value, never make `SessionOfAnotherAccountException`
+    a `CustomUserMessage*` exception nor change its message key, without rereading #732.**
+  - **Every refusal is audited** (`session-refused-for-another-account`, `.claude/rules/security-authentication-audit.md`);
+    `presentedAccountId` is logged only if it passes `Uuid::isValid()`, else `null` (bounds the size and content of a
+    value that came from the token).
+  - **Accepted limit: a timing gap remains.** Both paths load the account at the same point (above); a deleted account
+    throws `UserNotFoundException` at that load, a recreated one goes on to the UUID comparison **and the synchronous
+    write of the `session-refused-for-another-account` audit line** (Monolog): that write is the real source of the gap,
+    of the order of one log line, not measured. Accepted: it needs a JWT already signed for the deleted account, and
+    network jitter drowns it.
+  Pinned by `SessionBeforePasswordChangeTest`: `testASessionOfADeletedAccountIsRefusedOnTheAccountRecreatedUnderTheSameUsername`;
+  `testTheRefusalAnswersExactlyWhatADeletedAccountAnswers` (status, body, `WWW-Authenticate`, sorted `Set-Cookie` with
+  `expires=` removed and `Max-Age=0` kept: red under `expose_security_errors: all`); `testTheJwtOfARealLoginCarriesTheAccountId`
+  (a real `POST /api/login_check`); `testATokenWithoutAccountClaimIsServed`; `testATokenWithAnUnreadableAccountClaimIsRefused`;
+  `testASessionCarryingItsOwnAccountIsServedAndNotAudited`; `testTheRefusalIsAuditedWithBothAccountsButNeitherTheTokenNorTheUsername`;
+  `testTheBaseAccessTokenCarriesNoAccountClaim`. `SessionOfAnotherAccountRefusalListenerTest`
+  (`testAClaimThatIsNotAnUuidIsRefusedAndAuditedAsUnreadable`, `testAClaimOfAnotherAccountIsRefusedAndAuditedWithThePresentedId`, …).
+  `SessionOfAnotherAccountRefusalListenerRegistrationTest`: `testItIsRegisteredOnTheApiFirewallAtPriority300` (dispatcher
+  and priority, read in the container), `testItRunsBeforeTheAccountStateCheckAndBeforeTheCredentialsVersionJudgement`
+  (order on the real dispatcher), `testItIsNotRegisteredOnAnyOtherFirewall`; and `CredentialsVersionClaimListenerTest`.

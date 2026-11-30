@@ -33,8 +33,8 @@ paths:
   alias, `test.oauth.authorization_server`, reads the very definition). **Order matters**: the default
   scope and `revokeRefreshTokens(true)` are **copied** into each grant by `enableGrantType()`, so they are
   set first. Its durations (code, access token, refresh token) are read from `ConnectionLifetimes`, in
-  configuration since #649: where they live, why without `%env()%`, the connection's expiry, rotation and
-  reuse are in `.claude/rules/mcp-oauth-cycle-de-vie.md`. Layers: `Domain/` (entities `McpClient`,
+  configuration since #649: where they live, why without `%env()%` and the connection's expiry are in
+  `.claude/rules/mcp-oauth-cycle-de-vie.md`; rotation and reuse, in `.claude/rules/mcp-oauth-rotation-rejeu.md`. Layers: `Domain/` (entities `McpClient`,
   `McpConnection`, `McpAuthorizationCode`, `McpAccessToken`, `McpRefreshToken`, the value objects
   `RedirectUri`, `McpClientId`, `McpClientName`, `TokenHashShape`), `Application/` (validator, consent, token
   endpoint, URLs, the port `AuthenticationInstantInterface`, the pure helpers `QueryParameterPollution`,
@@ -153,7 +153,7 @@ paths:
   access token** too, in one transaction (§2.1's SHOULD); **revoking an access token leaves its refresh token
   alive** (§2.1 only says MAY): a client handing back its access token alone can still refresh
   (`RevocationControllerTest::testRevokingAnAccessTokenRevokesItsRowOnly`). **Revoking a refresh
-  token revokes its connection** too, cause `client` (#649): `.claude/rules/mcp-oauth-cycle-de-vie.md`, « Revoking a
+  token revokes its connection** too, cause `client` (#649): `.claude/rules/mcp-oauth-rotation-rejeu.md`, « Revoking a
   refresh token at the revocation endpoint revokes its connection »; revoking a connection from the site is #650, done
   (`GET|DELETE /api/me/mcp-connections`, `.claude/rules/mcp-oauth-revocation-personne.md`).
   `token_type_hint` is ignored. **Accepted**: the response time differs with the token's fate (one query,
@@ -163,7 +163,9 @@ paths:
   issued), so a failure midway rolls everything back: no orphan access token beside a code still
   exchangeable, no client deprived of its old refresh token without a new one
   (`TokenControllerTest::testAFailedExchange…`, `testAFailedRefresh…`, a database failure forced by a trigger
-  refusing `mcp_refresh_token` inserts, red without the transaction, measured). `DoctrineTransaction`'s
+  refusing `mcp_refresh_token` inserts, red without the transaction, measured). Such a failure answers a 500 `server_error` in the
+  OAuth format, never `problem+json` (`Infrastructure/Http/TokenEndpointFailureListener`, `kernel.exception` -64, #732; also pinned for
+  a `40P01` deadlock, with nothing of the cause in the body). **Accepted limits** (#732): an `HttpExceptionInterface` thrown on `oauth_token`, a 5xx included, keeps its usual `problem+json` rendering (the listener stands down for every HTTP exception; the real case is a malformed request's 400); a rate-limiter lock failure is rendered as `problem+json` by `RateLimiterLockFailureListener` (priority 16, before -64); a future domain exception of the token route would leave as a 500 `server_error`, so it must then be rendered in the OAuth format by the controller itself. `DoctrineTransaction`'s
   `wrapInTransaction()` closes the EntityManager on any exception, an ordinary `invalid_grant` included:
   harmless, the controller only renders afterwards. **A code presented as `refresh_token` is an
   `invalid_grant`** (`PayloadCheckedRefreshTokenGrant`): codes and refresh tokens share league's key, and a
@@ -173,7 +175,7 @@ paths:
   (`auth_code_id` absent). **League's races are closed under the connection's row lock** (#649): a refresh is
   judged `FOR UPDATE` on its connection, inside the token endpoint's transaction, and a rotated refresh token
   presented again revokes the connection — the lock, the order of judgement and the two clocks are in
-  `.claude/rules/mcp-oauth-cycle-de-vie.md`, « The refresh is judged under the lock of its connection ». A code
+  `.claude/rules/mcp-oauth-rotation-rejeu.md`, « The refresh is judged under the lock of its connection ». A code
   exchanged twice is judged the same way, and its replay revokes the connection too **when the body proves the
   code's PKCE verifier** (#726; otherwise the same refusal, no revocation, `replay-unproven`) — « A replayed code
   is judged under the same lock », in the same rule.

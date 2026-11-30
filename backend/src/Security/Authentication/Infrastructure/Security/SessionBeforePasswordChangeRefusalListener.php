@@ -37,10 +37,12 @@ use Symfony\Component\Security\Http\Event\CheckPassportEvent;
  *
  * **Pourquoi `CheckPassportEvent` sur le firewall `api`**, et pas
  * `JWTAuthenticatedEvent`, un `UserChecker` ou un authentificateur décoré :
- *  - le passeport porte déjà le payload décodé (revendication `cv` comprise) et le compte
- *    rechargé en base à cette requête (UserCheckerListener, priorité 256, l'a
- *    chargé) — **aucune lecture de plus**, ni requête SQL ni seconde
- *    vérification de signature : un compte dont le mot de passe n'a jamais
+ *  - le passeport porte déjà le payload décodé (revendication `cv` comprise) et le
+ *    compte rechargé en base à cette requête (le chargeur que Lexik a posé sur le
+ *    passeport le charge au premier `getUser()`, une seule fois : le résultat est
+ *    mémorisé)
+ *    — **aucune lecture de plus**, ni requête SQL ni seconde vérification de
+ *    signature : un compte dont le mot de passe n'a jamais
  *    changé ne paie que cette comparaison ;
  *  - `CheckPassportEvent` est la phase de Symfony où l'on valide des
  *    identifiants, avant que le jeton d'authentification n'existe : un refus y
@@ -58,9 +60,13 @@ use Symfony\Component\Security\Http\Event\CheckPassportEvent;
  * `oauth` n'ont de passeport JWT. Inscrit globalement, il serait recopié sur
  * chacun. SessionBeforePasswordChangeRefusalListenerRegistrationTest le pince.
  *
- * **Priorité 128** : sous UserCheckerListener (256), qui charge le compte et
- * refuse un compte désactivé avant tout, au-dessus de CheckCredentialsListener
- * (0), qui n'a rien à vérifier sur un passeport auto-validé.
+ * **Priorité 128** : sous SessionOfAnotherAccountRefusalListener (300, le contrôle
+ * d'identité du jeton, qui doit précéder tout jugement de l'état du compte) et sous
+ * UserCheckerListener (256, le contrôle d'état du compte, qui ne refuse rien
+ * aujourd'hui pour un `CpgUser`), au-dessus de CheckCredentialsListener (0), qui n'a
+ * rien à vérifier sur un passeport auto-validé. C'est le chargeur de
+ * Lexik, appelé au premier `getUser()`, qui charge le compte, ni UserProviderListener
+ * (qui ne charge rien pour un JWT) ni UserCheckerListener.
  *
  * **L'accès de base n'est pas concerné** : son utilisateur est un
  * `BaseAccessUser` reconstruit du seul payload (ADR 0003 D6), sans compte — donc
