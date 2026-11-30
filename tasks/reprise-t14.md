@@ -124,7 +124,11 @@
   vert, vérifié par le fil principal). Questions ouvertes de H1 (comportement gardé) : SIGTERM au seul PID pendant
   `run-job.sh` supprime un Job réussi et dit « incertaine » (`on_signal` doit-il relire le Job ?) ; la piste (a) peut
   supprimer un Job terminé et ajouter ~100 s au signal ; fonctions exportées sous un nom de commande non corrigées
-  (`declare -Fx` conseillé). H2 lancé ensuite. Détail d'origine : H1 (opus, cran gardé de G1) `tools/mcp-client-register.sh`, son test,
+  (`declare -Fx` conseillé). H2 **fait** (`408d79e4` `local -x` réduit à `LC_ALL` + faux awk témoin, `65b9804e` protocole
+  de `probe_headers_body` dans `outillage-smoke.md`, `376366b5` S7-7 : garde « tient une liste » en add et replace ;
+  `make back-test` et `back-quality` verts selon H2, tests shell revérifiés par le fil principal). Laissé : SC2034
+  préexistant sur `CURL_OPTS_ANONYMOUS` dans `pb_run`. **Relecture de la série 8 lancée** (`/code-review medium
+  diff ce6da77c...HEAD` + auditeur opus). Détail d'origine : H1 (opus, cran gardé de G1) `tools/mcp-client-register.sh`, son test,
   `k8s/README.md` : l'important (`started`/`cm` après échec de `run-job.sh`), S7-1, S7-2, S7-3, S7-4 (message si
   interrompu), S7-5 + `env -u BASH_ENV` et promesse réduite à kubectl, S7-6 (README : SIGTERM au groupe), contexte cité
   dans `manual_delete`. H2 (sonnet) `tools/audit-prod.sh` (`local -x` réduit à `LC_ALL`), son test,
