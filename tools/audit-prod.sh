@@ -33,7 +33,7 @@ BASE="https://${DOMAIN}"
 CURL_OPTS=(--connect-timeout 5 --max-time 15)
 
 # Les mêmes options, sans jamais la Basic Auth ci-dessous : pour les seuls appels
-# qui doivent partir SANS elle, même en préprod. Deux lecteurs : les sondes de
+# qui doivent partir SANS elle, même en préprod. Les lecteurs : les sondes de
 # redirection (section 3, qui en dit la raison), les métadonnées OAuth (section 6ter,
 # qu'un client MCP lit sans savoir répondre à une Basic Auth) et les sondes de la portée de la Basic Auth et des chemins
 # machine (sections 6quater et 6quinquies : elles prouvent justement ce que la Basic Auth ne couvre pas ; un identifiant
@@ -410,7 +410,7 @@ fi
 # ---------------------------------------------------------------------------
 # 6quater. Portée de la Basic Auth de préprod (#653, Ingress `cp-ghostotof-mcp-oauth`).
 #    Seulement quand l'audit porte la Basic Auth (préprod) : la SPA, la page de consentement,
-#    l'autorisation et le compte DOIVENT rester derrière elle (401 + défi Basic) ; seuls les
+#    l'autorisation, le compte, la connexion, le backoffice et les voisins des chemins `Exact` DOIVENT rester derrière elle (401 + défi Basic) ; seuls les
 #    trois chemins machine en sont exemptés (section suivante). Sondes ANONYMES : on prouve ce
 #    qu'un visiteur sans identifiant reçoit.
 # ---------------------------------------------------------------------------
@@ -420,14 +420,20 @@ probe_headers() {
   dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -D - -o /dev/null "$1")" || return 0
   printf '%s\n' "$dump" | tr -d '\r' | awk 'NR == 1 { print $2; next } { print }'
 }
-# has_basic_challenge : lit probe_headers sur l'entrée standard ; vrai si une ligne WWW-Authenticate annonce Basic (casse ignorée).
-has_basic_challenge() { grep -qiE '^www-authenticate:[[:space:]]*basic([[:space:]]|$)'; }
+# has_basic_challenge : lit probe_headers sur l'entrée standard ; vrai si une ligne WWW-Authenticate annonce Basic (casse ignorée)
+# comme schéma À N'IMPORTE QUELLE POSITION de la liste (`Bearer …, Basic realm="…"` compris). Les valeurs entre guillemets sont
+# vidées d'abord : « Basic » dans un `realm="a, Basic b"` n'est pas un schéma. Un paramètre `basic=…` n'est pas un schéma non plus.
+has_basic_challenge() {
+  sed -E 's/"[^"]*"/""/g' | grep -qiE '^www-authenticate:([^,]*,)*[[:space:]]*basic([[:space:]]|,|$)'
+}
 
 check_preprod_basic_scope() {
   [ "$audit_carries_basic_auth" = 1 ] || return 0
   section "Portée de la Basic Auth de préprod (attendu : 401 + défi Basic, sans identifiant)"
   local path headers code
-  for path in / /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections; do
+  # Les quatre derniers sont les voisins immédiats des chemins `Exact` de l'Ingress : ils restent derrière la Basic Auth.
+  for path in / /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections \
+    /api/login_check /api/backoffice /api/mcp/ /api/oauth/token/ /api/oauth/tokenx; do
     headers="$(probe_headers "${BASE}${path}")"
     code="$(head -n 1 <<< "$headers")"
     if [ "$code" = "401" ] && has_basic_challenge <<< "$headers"; then
@@ -443,7 +449,8 @@ check_preprod_basic_scope
 
 # ---------------------------------------------------------------------------
 # 6quinquies. Chemins machine de la connexion MCP (#653), dans les deux environnements :
-#   (a) aucun défi Basic : un client MCP ne sait pas y répondre ;
+#   (a) aucun défi Basic ET le statut que rend le BACKEND (un 404 du frontend ou un 502 ne prouve pas que l'Ingress
+#       envoie encore au backend) ;
 #   (b) en http:// clair, 308 vers https:// au MÊME chemin (l'Ingress n'a pas de `tls`) : sondes anonymes,
 #       jamais de `-K` ici, l'identifiant partirait en clair ;
 #   (c) /api/mcp sans jeton valide rend le défi Bearer EXACT (décision D-B : la forme, pas la
@@ -452,17 +459,29 @@ check_preprod_basic_scope
 check_mcp_oauth_transport() {
   section "Chemins machine de la connexion MCP (attendu : sans Basic, 308 vers https, défi Bearer exact)"
   local path headers code probe target expected
-  # (a) aucun défi Basic sur les trois chemins machine.
+  # (a) aucun défi Basic, et le statut du backend. Valeurs MESURÉES en dev le 2026-11-30 (GET anonyme sans en-tête, nginx du dev sur
+  #     le port 8080 : le conteneur backend n'écoute pas en HTTP) : /api/mcp 406 (il demande un Accept), /api/oauth/token et
+  #     /api/oauth/revoke 405 avec `Allow: POST` (routes POST seulement). Même code et mêmes routes en préprod/prod, derrière le
+  #     nginx sidecar ; l'Ingress n'existe pas en dev, il ne change pas la réponse de l'application. `Allow` n'existe pas sur une
+  #     page du frontend ni sur une 502 : il distingue le backend d'un 405 de passage.
+  local want_status want_allow
   for path in /api/mcp /api/oauth/token /api/oauth/revoke; do
+    want_status=405 want_allow=POST
+    [ "$path" = /api/mcp ] && { want_status=406; want_allow=; }
     headers="$(probe_headers "${BASE}${path}")"
+    code="$(head -n 1 <<< "$headers")"
     if [ -z "$headers" ]; then
       printf '  \033[31mECHEC\033[0m   %s : aucune réponse\n' "$path"
       FAILURES=$((FAILURES + 1))
     elif has_basic_challenge <<< "$headers"; then
       printf '  \033[31mECHEC\033[0m   %s : défi WWW-Authenticate Basic reçu   <-- un client MCP ne sait pas y répondre !\n' "$path"
       FAILURES=$((FAILURES + 1))
+    elif [ "$code" != "$want_status" ] || { [ -n "$want_allow" ] && ! grep -qiE "^allow:[[:space:]]*${want_allow}\$" <<< "$headers"; }; then
+      printf '  \033[31mECHEC\033[0m   %s : HTTP %s%s   <-- attendu %s%s (réponse du backend) !\n' "$path" "${code:-?}" \
+        "${want_allow:+ sans « Allow: $want_allow »}" "$want_status" "${want_allow:+ + Allow: $want_allow}"
+      FAILURES=$((FAILURES + 1))
     else
-      printf '  \033[32mOK\033[0m      %s : aucun défi Basic (HTTP %s)\n' "$path" "$(head -n 1 <<< "$headers")"
+      printf '  \033[32mOK\033[0m      %s : aucun défi Basic, HTTP %s (réponse du backend)\n' "$path" "$code"
     fi
   done
   # (b) http:// -> 308 https://<même hôte><même chemin>.
@@ -482,11 +501,14 @@ check_mcp_oauth_transport() {
   expected="Bearer resource_metadata=\"${BASE}/.well-known/oauth-protected-resource/api/mcp\", scope=\"nominative:read\", error=\"invalid_token\""
   headers="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -D - -o /dev/null -H 'Authorization: Bearer invalid' "${BASE}/api/mcp" | tr -d '\r')"
   local challenge
+  # Une SEULE ligne WWW-Authenticate : un second défi (Basic compris) la ferait refuser par un client.
+  local challenge_lines
+  challenge_lines="$(grep -ciE '^www-authenticate:' <<< "$headers" || true)"
   challenge="$(grep -iE '^www-authenticate:' <<< "$headers" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*//')"
-  if [ "$challenge" = "$expected" ]; then
+  if [ "$challenge_lines" = "1" ] && [ "$challenge" = "$expected" ]; then
     printf '  \033[32mOK\033[0m      /api/mcp avec un jeton invalide : défi Bearer exact\n'
   else
-    printf '  \033[31mECHEC\033[0m   /api/mcp avec un jeton invalide : défi %s   <-- attendu : %s\n' "${challenge:-(aucun)}" "$expected"
+    printf '  \033[31mECHEC\033[0m   /api/mcp avec un jeton invalide : %s ligne(s) WWW-Authenticate, défi %s   <-- attendu : une ligne, %s\n' "$challenge_lines" "${challenge:-(aucun)}" "$expected"
     FAILURES=$((FAILURES + 1))
   fi
 }
