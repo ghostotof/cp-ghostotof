@@ -34,21 +34,22 @@ use Throwable;
  *  1. liste fermée d'exigences (ADMITTED_REQUIREMENTS) : toute exigence de
  *     paramètre absente de la liste fait rougir, et chaque exigence admise doit
  *     refuser « / » ;
- *  2. simulation dirigée par le but : pour chaque route et chaque chemin hors
- *     Basic Auth, les chemins bruts bâtis du répertoire statique de la route,
- *     d'une tête (`x` répété ou le gabarit rempli), de segments point
- *     (`..`, `%2e%2e`, `%2E%2E`, `.%2e`, `%2e.`, séparés par `/`, `%2F` ou `%2f`)
- *     et d'une queue du chemin visé ; seuls ceux que nginx lit ce chemin sont
- *     soumis au vrai `UrlMatcher`, la route seule. Aucun gabarit de valeurs :
- *     une variable à défaut omise, une route qui capte le chemin brut, deux `..`
- *     d'affilée sont couverts. Les bornes sont dérivées de la route (voir
- *     `rawPathsReadAs`) ; une route plus profonde que MAX_TEMPLATE_SEGMENTS fait
- *     échouer le test au lieu d'être essayée en partie.
+ *  2. recherche exhaustive bornée : pour chaque route et chaque chemin hors
+ *     Basic Auth, une recherche en profondeur énumère TOUS les chemins (décodés)
+ *     sous le répertoire statique de la route, de longueur bornée, sur un
+ *     alphabet de segments : vide, `.`, `..`, une valeur que chaque exigence
+ *     accepte, le gabarit rempli, les morceaux statiques de la route, les
+ *     segments du chemin visé. Ceux que nginx lit ce chemin sont déclinés dans
+ *     toutes les graphies uniformes (`.`, `%2e`, `%2E` ; `..`, `%2e%2e`,
+ *     `%2E%2E`, `.%2e`, `%2e.` ; séparateurs `/`, `%2F`, `%2f`) et soumis au
+ *     vrai `UrlMatcher`, la route seule. La borne, l'alphabet et l'élagage sont
+ *     justifiés sur `rawPathsReadAs` ; une route plus profonde que
+ *     MAX_TEMPLATE_SEGMENTS fait échouer le test au lieu d'être essayée en partie.
  *
  * Limites. Le routeur lu est celui de l'environnement `test` : une route
  * chargée seulement dans un autre environnement (`when@prod`) ou filtrée par
  * `condition:` échapperait (à ce jour, aucune : seul `when@dev` existe, dans
- * `config/routes/framework.yaml`). Les essais sont bornés par la profondeur de la route et des chemins visés ;
+ * `config/routes/framework.yaml`). La recherche est bornée par la profondeur de la route (voir `rawPathsReadAs`) ;
  * la simulation joue l'hôte et le schéma de la préprod, et toute
  * route qui demande autre chose (hôte, schéma, condition) fait échouer le test.
  * La liste des chemins sortis vient de {@see PreprodBasicAuthEscapes}, lue aussi
@@ -76,6 +77,15 @@ final class RouteRawPathParityTest extends KernelTestCase
 
     /** Graphies d'un segment point : nginx comme `UrlMatcher` décodent tout `%XX`, elles sont équivalentes pour eux. */
     private const array DOT_FORMS = ['..', '%2e%2e', '%2E%2E', '.%2e', '%2e.'];
+
+    /** Graphies d'un segment `.` : équivalentes de même pour nginx et `UrlMatcher`. */
+    private const array SINGLE_DOT_FORMS = ['.', '%2e', '%2E'];
+
+    /**
+     * Valeurs candidates d'une variable : la première que son exigence accepte la
+     * représente (défaut, `\d+`, UUID). Aucune : le test échoue (relecture).
+     */
+    private const array VALUE_CANDIDATES = ['x', '1', '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'];
 
     /** Séparateurs entre segments : `/` et ses deux graphies encodées, décodées aussi avant la comparaison. */
     private const array SEPARATORS = ['/', '%2F', '%2f'];
@@ -118,9 +128,13 @@ final class RouteRawPathParityTest extends KernelTestCase
         foreach (PreprodBasicAuthEscapes::SYMFONY_ROUTE_NAMES as $path => $expected) {
             $route = $collection->get($expected);
             self::assertInstanceOf(Route::class, $route, $path.' : la route « '.$expected.' » n\'existe pas.');
-            $context = new RequestContext('', $route->getMethods()[0] ?? 'GET', self::PREPROD_HOST, 'https');
-            $match = new UrlMatcher($collection, $context)->match($path);
-            self::assertSame($expected, $match['_route'], $path.' : servi par une autre route que celle prévue.');
+            // Chaque méthode déclarée, ou les cinq usuelles si la route n'en déclare
+            // aucune : une autre route ne doit servir ce chemin pour aucune d'elles.
+            foreach ([] !== $route->getMethods() ? $route->getMethods() : ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+                $context = new RequestContext('', $method, self::PREPROD_HOST, 'https');
+                $match = new UrlMatcher($collection, $context)->match($path);
+                self::assertSame($expected, $match['_route'], $path.' ('.$method.') : servi par une autre route que celle prévue.');
+            }
         }
     }
 
@@ -266,6 +280,82 @@ final class RouteRawPathParityTest extends KernelTestCase
         self::assertContains('/api/mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['capture'] ?? []);
     }
 
+    public function testTheSimulationFlagsASingleDotSegmentInEveryGraphy(): void
+    {
+        $collection = new RouteCollection();
+        // S4-1 : `/api/./mcp` est routé ici (`lang` vaut `.`) et nginx le lit `/api/mcp`.
+        $collection->add('lang', new Route('/api/{lang}/mcp'));
+
+        $offences = $this->normalizationOffences($collection)['lang'] ?? [];
+
+        self::assertContains('/api/./mcp est routé ici mais nginx le lit /api/mcp', $offences);
+        self::assertContains('/api/%2e/mcp est routé ici mais nginx le lit /api/mcp', $offences);
+        self::assertContains('/api/%2E/mcp est routé ici mais nginx le lit /api/mcp', $offences);
+    }
+
+    public function testTheSimulationFlagsASingleDotSegmentBeforeAStaticSegment(): void
+    {
+        $collection = new RouteCollection();
+        // S4-1 : `/api/./oauth/token`, la variable `a` vaut `.`.
+        $collection->add('dotThenStatic', new Route('/api/{a}/oauth/{b}'));
+
+        self::assertContains('/api/./oauth/token est routé ici mais nginx le lit /api/oauth/token', $this->normalizationOffences($collection)['dotThenStatic'] ?? []);
+    }
+
+    public function testTheSimulationFlagsASingleDotSegmentUnderWellKnown(): void
+    {
+        $collection = new RouteCollection();
+        // S4-1 : la remontée est inutile, un `.` suffit, sous un répertoire hors `/api`.
+        $collection->add('wellKnown', new Route('/.well-known/{a}/oauth-protected-resource/api/mcp'));
+
+        self::assertContains('/.well-known/./oauth-protected-resource/api/mcp est routé ici mais nginx le lit /.well-known/oauth-protected-resource/api/mcp', $this->normalizationOffences($collection)['wellKnown'] ?? []);
+    }
+
+    public function testTheSimulationFlagsASingleDotSegmentBeforeAnOptionalFormat(): void
+    {
+        $collection = new RouteCollection();
+        // S4-1 : `/api/./mcp`, `_format` omis.
+        $collection->add('dotFormat', new Route('/api/{a}/mcp.{_format}', defaults: ['_format' => 'json']));
+
+        self::assertContains('/api/./mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['dotFormat'] ?? []);
+    }
+
+    public function testTheSimulationFlagsAClimbInterleavedAfterAStaticSegment(): void
+    {
+        $collection = new RouteCollection();
+        // S4-2 : `/api/x/../y/../mcp`, un `..` après le segment statique du milieu.
+        $collection->add('staticMiddle', new Route('/api/{a}/{b}/y/{c}/{d}'));
+
+        self::assertContains('/api/x/../y/../mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['staticMiddle'] ?? []);
+    }
+
+    public function testTheSimulationFlagsAnEmptySegmentThatARequirementAccepts(): void
+    {
+        $collection = new RouteCollection();
+        // S4-3 : `[^/]*` accepte le segment vide, nginx fusionne `//`.
+        $collection->add('empty', new Route('/api/{a}/mcp', requirements: ['a' => '[^/]*']));
+
+        self::assertContains('/api//mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['empty'] ?? []);
+    }
+
+    public function testTheSimulationFlagsAWideVariableAfterASingleDotSegment(): void
+    {
+        $collection = new RouteCollection();
+        // `.+` absorbe `../mcp` ; `a` vaut `.`.
+        $collection->add('wideTail', new Route('/api/{a}/z/{rest}', requirements: ['rest' => '.+']));
+
+        self::assertContains('/api/./z/../mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['wideTail'] ?? []);
+    }
+
+    public function testTheSimulationFlagsAnEncodedSlashAfterASingleDotSegment(): void
+    {
+        $collection = new RouteCollection();
+        // `%2F` décodé par les deux : `/api/.%2Fmcp` se lit `/api/./mcp`.
+        $collection->add('encodedSlash', new Route('/api/{lang}/mcp'));
+
+        self::assertContains('/api/.%2Fmcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['encodedSlash'] ?? []);
+    }
+
     public function testTheSimulationFailsWhenARouteIsDeeperThanItsBound(): void
     {
         $collection = new RouteCollection();
@@ -377,12 +467,11 @@ final class RouteRawPathParityTest extends KernelTestCase
     }
 
     /**
-     * Simulation dirigée par le but : pour chaque route R et chaque chemin E hors
+     * Recherche exhaustive bornée : pour chaque route R et chaque chemin E hors
      * Basic Auth (autre que le chemin même de R), tous les chemins bruts que nginx
-     * lit E et que R reconnaît seule. Les chemins sont construits à partir de R
-     * et de E, jamais d'un gabarit de valeurs : une variable à défaut omise, une
-     * route qui capte E brut ou une remontée sur un grand nombre de variables sont
-     * donc vues comme les autres.
+     * lit E, sous la borne de `rawPathsReadAs`, et que R reconnaît seule. Une
+     * variable à défaut omise, un segment `.` ou vide, un `..` intercalé après un
+     * segment statique, une route qui capte E brut sont vus comme les autres.
      *
      * @return array<string, list<string>> les chemins bruts fautifs, par nom de route
      */
@@ -400,7 +489,7 @@ final class RouteRawPathParityTest extends KernelTestCase
                 if ($escaped === $route->getPath()) {
                     continue; // le chemin même de la route : c'est elle qui le sert
                 }
-                foreach ($this->rawPathsReadAs($name, $route, $escaped) as $raw) {
+                foreach ($this->rawPathsReadAs($name, $route, $matcher, $escaped) as $raw) {
                     ++$this->cases;
                     if ($this->routeAccepts($name, $matcher, $raw)) {
                         $offences[$name][] = \sprintf('%s est routé ici mais nginx le lit %s', $raw, $escaped);
@@ -413,43 +502,97 @@ final class RouteRawPathParityTest extends KernelTestCase
     }
 
     /**
-     * Les chemins bruts que nginx normalise en $escaped, bâtis comme
-     * `<répertoire statique de la route>` + une tête + `j` segments point + une queue
-     * de $escaped, avec toutes les graphies des points et du séparateur.
+     * Les chemins bruts que nginx normalise en $escaped et que la route pourrait
+     * reconnaître : recherche en profondeur EXHAUSTIVE sous une borne écrite.
      *
-     * Bornes. Un segment de variable `[^/]+` vaut exactement un segment du chemin
-     * brut, donc le chemin routé a au plus autant de segments que le gabarit
-     * après son répertoire statique (n) ; une exigence qui accepterait « / » en
-     * absorberait davantage, d'où la marge de la profondeur de $escaped. Total
-     * des segments : n + profondeur de $escaped. Têtes : `x` répété (une variable
-     * remplie) ou le gabarit tronqué, variables remplies par `x` (segments
-     * statiques conservés). Remontées : au plus jusqu'à la racine. Queues : tous
-     * les suffixes de $escaped. Une route à plus de MAX_TEMPLATE_SEGMENTS segments
-     * fait échouer le test : les essais ne sont jamais réduits en silence.
-     * Les graphies sont équivalentes pour `UrlMatcher` (décodage complet) comme
-     * pour nginx ; une graphie unique par chemin brut suffit donc.
+     * Chemins décodés. nginx et `UrlMatcher` décodent tout `%XX` une seule fois,
+     * puis décident sur le même chemin décodé D : nginx le normalise, `UrlMatcher`
+     * le compare au gabarit. Deux chemins bruts de même D sont donc fautifs
+     * ensemble ou pas du tout, et la recherche porte sur D. Chaque D trouvé est
+     * ensuite décliné en graphies uniformes : chaque `.` en `.`, `%2e` ou `%2E`
+     * (SINGLE_DOT_FORMS), chaque `..` en DOT_FORMS, chaque séparateur après le
+     * répertoire en `/`, `%2F` ou `%2f`. Le vrai `UrlMatcher` les juge une à une :
+     * l'équivalence est vérifiée, pas supposée. Non énumérées : les graphies mêlées
+     * dans un même chemin (`%2e./..%2F`), qui ont le même D, donc le même verdict.
+     *
+     * Alphabet. Pour nginx, un segment de D est vide (fusionné), `.` (ignoré),
+     * `..` (dépile) ou ordinaire. Un segment ordinaire est soit conservé, et il vaut
+     * alors le segment de $escaped à sa place, soit dépilé, et sa valeur ne compte
+     * plus pour nginx. Un D fautif reste fautif si l'on remplace chaque segment
+     * ordinaire dépilé par un représentant que la route accepte au même endroit :
+     * la valeur de sa variable (la première de VALUE_CANDIDATES que son exigence
+     * accepte) ou le segment du gabarit rempli de ces valeurs. L'alphabet est donc :
+     *  - le segment vide, `.`, `..` ;
+     *  - ces représentants ;
+     *  - les segments de $escaped ;
+     *  - les morceaux statiques de la route et les segments de son répertoire.
+     * Le gabarit rempli est soumis à la route. S'il n'est pas reconnu, le
+     * représentant ne prouve rien et le test échoue (relecture).
+     *
+     * Borne, route étroite (chaque exigence est absente, donc `[^/]+` par défaut,
+     * ou admise, donc refuse « / »). Chaque segment du gabarit après le
+     * répertoire statique reconnaît exactement un segment de D (le vide compris,
+     * si l'exigence l'accepte) ; un segment statique ne reconnaît que lui-même. D a
+     * donc au plus n segments après le répertoire : n segments du gabarit, moins
+     * si des variables finales à défaut sont omises. La recherche essaie toutes
+     * les longueurs de 1 à n. À chaque position, elle essaie tout l'alphabet, ou
+     * le seul segment statique. Elle est exhaustive pour la route.
+     *
+     * Borne, route large (une exigence hors liste, qui pourrait accepter « / » ;
+     * jamais une route réelle, `testEveryRequirementOfTheBackendIsReviewed` la
+     * refuse). Longueur au plus n + segments de $escaped + profondeur du
+     * répertoire, tout l'alphabet à chaque position. La recherche est exhaustive
+     * sur l'alphabet sous cette borne, sans la preuve du représentant.
+     *
+     * Au-delà de MAX_TEMPLATE_SEGMENTS, le test échoue (relecture) : la recherche
+     * n'est jamais réduite en silence.
+     *
+     * Élagage, sûr. Hors dernier segment, nginx traite le vide et `.` comme rien,
+     * `..` comme un dépilement (jamais sous la racine) et un segment ordinaire
+     * comme un empilement. Le dernier segment d'un chemin lu $escaped est
+     * ordinaire, puisque $escaped ne finit pas par « / ». Pour passer de la pile P
+     * à celle de $escaped (préfixe commun de longueur c), il faut au moins |P| − c
+     * dépilements et |$escaped| − c empilements. Une branche dont les positions
+     * restantes n'y suffisent pas est coupée. C'est un minorant : aucun chemin qui
+     * atteint $escaped n'est coupé. Chaque feuille est vérifiée par
+     * `nginxNormalize` lui-même.
      *
      * @return list<string>
      */
-    private function rawPathsReadAs(string $name, Route $route, string $escaped): array
+    private function rawPathsReadAs(string $name, Route $route, UrlMatcher $matcher, string $escaped): array
     {
         [$directory, $segments] = $this->staticDirectoryAndSegments($route);
         if (\count($segments) > self::MAX_TEMPLATE_SEGMENTS) {
             self::fail(\sprintf('La route « %s » a %d segments après son répertoire statique (borne %d) : la simulation ne couvre pas cette profondeur, relecture et borne à revoir.', $name, \count($segments), self::MAX_TEMPLATE_SEGMENTS));
         }
 
-        $escapedSegments = explode('/', trim($escaped, '/'));
-        $budget = \count($segments) + \count($escapedSegments);
-        $directoryDepth = substr_count($directory, '/') - 1;
+        $values = $this->representativeValues($name, $route);
+        $filled = array_map(static fn (string $segment): string => (string) preg_replace_callback('/\{!?(\w+)\}/', static fn (array $match): string => $values[$match[1]] ?? $match[0], $segment), $segments);
+        if (!$this->routeAccepts($name, $matcher, $directory.implode('/', $filled))) {
+            self::fail(\sprintf('La route « %s » ne reconnaît pas son gabarit rempli « %s » : ses représentants ne prouvent rien, relecture.', $name, $directory.implode('/', $filled)));
+        }
 
-        $heads = [];
-        for ($i = 0; $i <= $budget; ++$i) {
-            $heads[implode('/', array_fill(0, $i, 'x'))] = array_fill(0, $i, 'x');
+        $escapedSegments = explode('/', trim($escaped, '/'));
+        $directorySegments = '/' === $directory ? [] : explode('/', trim($directory, '/'));
+        $statics = [];
+        foreach ($segments as $segment) {
+            $pieces = preg_split('/\{!?\w+\}/', $segment);
+            foreach (false === $pieces ? [] : $pieces as $piece) {
+                if ('' !== $piece) {
+                    $statics[] = $piece;
+                }
+            }
         }
-        for ($m = 0; $m <= \count($segments); ++$m) {
-            $head = array_map(static fn (string $segment): string => (string) preg_replace('/\{!?\w+\}/', 'x', $segment), \array_slice($segments, 0, $m));
-            $heads[implode('/', $head)] = $head;
-        }
+        $alphabet = array_values(array_unique(['', '.', '..', ...array_values($values), ...$filled, ...$escapedSegments, ...$statics, ...$directorySegments]));
+
+        // Route étroite : une position par segment du gabarit, un segment statique
+        // n'admet que lui-même. Route large : la borne longue, tout l'alphabet.
+        $choices = $this->isNarrow($route)
+            ? array_map(static fn (string $segment): array => str_contains($segment, '{') ? $alphabet : [$segment], $segments)
+            : array_fill(0, \count($segments) + \count($escapedSegments) + \count($directorySegments), $alphabet);
+
+        $found = [];
+        $this->walk($directory, $escaped, $choices, $escapedSegments, [], $directorySegments, $found);
 
         $raws = [];
         // E brut et ses graphies encodées : une route peut le capter elle-même.
@@ -458,20 +601,16 @@ final class RouteRawPathParityTest extends KernelTestCase
         }
         $raws[implode('', array_map(static fn (string $char): string => '%'.strtoupper(bin2hex($char)), str_split($escaped)))] = true;
 
-        foreach ($heads as $head) {
-            for ($j = 0; $j <= $directoryDepth + \count($head) && \count($head) + $j <= $budget; ++$j) {
-                for ($k = 0; $k <= \count($escapedSegments); ++$k) {
-                    $parts = [...$head, ...array_fill(0, $j, '..'), ...\array_slice($escapedSegments, $k)];
-                    if ([] === $parts || \count($parts) > $budget + $directoryDepth) {
-                        continue;
-                    }
-                    if (PreprodBasicAuthEscapes::nginxNormalize($directory.implode('/', $parts)) !== $escaped) {
-                        continue;
-                    }
-                    foreach (0 === $j ? ['..'] : self::DOT_FORMS as $form) {
-                        foreach (self::SEPARATORS as $separator) {
-                            $raws[$directory.implode($separator, array_map(static fn (string $part): string => '..' === $part ? $form : $part, $parts))] = true;
-                        }
+        foreach ($found as $parts) {
+            foreach (self::SINGLE_DOT_FORMS as $single) {
+                foreach (self::DOT_FORMS as $double) {
+                    $spelled = array_map(static fn (string $part): string => match ($part) {
+                        '.' => $single,
+                        '..' => $double,
+                        default => $part,
+                    }, $parts);
+                    foreach (self::SEPARATORS as $separator) {
+                        $raws[$directory.implode($separator, $spelled)] = true;
                     }
                 }
             }
@@ -479,6 +618,110 @@ final class RouteRawPathParityTest extends KernelTestCase
 
         // Garde-fou : une graphie qui ne se normaliserait pas en E ne prouverait rien.
         return array_values(array_filter(array_map(strval(...), array_keys($raws)), static fn (string $raw): bool => PreprodBasicAuthEscapes::nginxNormalize($raw) === $escaped));
+    }
+
+    /**
+     * Un pas de la recherche : chaque chemin décodé (segments après le répertoire)
+     * que nginx lit $escaped est ajouté à $found ; la branche est prolongée de
+     * chaque segment permis à la position suivante, sauf si les positions restantes
+     * ne peuvent plus mener la pile de nginx à $target (voir `rawPathsReadAs`).
+     *
+     * @param list<list<string>> $choices segments permis, position par position
+     * @param list<string>       $target  segments de $escaped
+     * @param list<string>       $parts   segments déjà posés
+     * @param list<string>       $stack   pile de nginx après $parts, racine exclue
+     * @param list<list<string>> $found
+     */
+    private function walk(string $directory, string $escaped, array $choices, array $target, array $parts, array $stack, array &$found): void
+    {
+        if ([] !== $parts && PreprodBasicAuthEscapes::nginxNormalize($directory.implode('/', $parts)) === $escaped) {
+            $found[] = $parts;
+        }
+        $position = \count($parts);
+        if (!\array_key_exists($position, $choices)) {
+            return;
+        }
+
+        $remaining = \count($choices) - $position - 1;
+        foreach ($choices[$position] as $segment) {
+            $next = $stack;
+            if ('..' === $segment) {
+                array_pop($next);
+            } elseif ('' !== $segment && '.' !== $segment) {
+                $next[] = $segment;
+            }
+            if ($this->stepsToReach($next, $target) <= $remaining) {
+                $this->walk($directory, $escaped, $choices, $target, [...$parts, $segment], $next, $found);
+            }
+        }
+    }
+
+    /**
+     * Minorant du nombre de segments qui mènent la pile $stack à $target : dépiler
+     * jusqu'à leur préfixe commun, puis empiler le reste de $target.
+     *
+     * @param list<string> $stack
+     * @param list<string> $target
+     */
+    private function stepsToReach(array $stack, array $target): int
+    {
+        $common = 0;
+        while ($common < \count($stack) && $common < \count($target) && $stack[$common] === $target[$common]) {
+            ++$common;
+        }
+
+        return \count($stack) - $common + \count($target) - $common;
+    }
+
+    /**
+     * Le représentant de chaque variable : la première valeur de VALUE_CANDIDATES
+     * que son exigence accepte (`[^/]+` par défaut). Aucune : le test échoue.
+     *
+     * @return array<string, string>
+     */
+    private function representativeValues(string $name, Route $route): array
+    {
+        $values = [];
+        foreach ($this->pathVariables($route) as $variable) {
+            $requirement = $route->getRequirement($variable) ?? '[^/]+';
+            foreach (self::VALUE_CANDIDATES as $candidate) {
+                if ($this->requirementMatches($requirement, $candidate)) {
+                    $values[$variable] = $candidate;
+
+                    continue 2;
+                }
+            }
+            self::fail(\sprintf('La variable « %s » de la route « %s » n\'accepte aucune valeur candidate (%s) : relecture.', $variable, $name, implode(', ', self::VALUE_CANDIDATES)));
+        }
+
+        return $values;
+    }
+
+    /**
+     * Noms des variables du chemin de la route, tels que `RouteCompiler` les lit
+     * (sans `!`).
+     *
+     * @return list<string>
+     */
+    private function pathVariables(Route $route): array
+    {
+        return array_values(array_filter($route->compile()->getPathVariables(), \is_string(...)));
+    }
+
+    /**
+     * Route étroite : chaque variable a l'exigence par défaut, qui refuse « / »,
+     * ou une exigence admise, qui le refuse aussi (`testAdmittedRequirementsRefuseASlash`).
+     */
+    private function isNarrow(Route $route): bool
+    {
+        foreach ($this->pathVariables($route) as $variable) {
+            $requirement = $route->getRequirement($variable);
+            if (null !== $requirement && !\in_array($requirement, self::ADMITTED_REQUIREMENTS, true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
