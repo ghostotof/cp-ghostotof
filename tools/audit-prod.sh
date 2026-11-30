@@ -438,13 +438,32 @@ probe_headers() {
 # vidées d'abord, comme quoted-string de la RFC 9110 (`"([^"\\]|\\.)*"` : un `\"` ne ferme pas la chaîne) : « Basic » dans un
 # `realm="a, Basic b"` ou après un `error="x\""` ne se lit pas de travers. Un paramètre `basic=…` n'est pas un schéma non plus.
 has_basic_challenge() {
-  sed -E 's/"([^"\\]|\\.)*"/""/g' | grep -qiE '^www-authenticate:([^,]*,)*[[:space:]]*basic([[:space:]]|,|$)'
+  # Un seul awk, qui lit tout (comme has_mcp_backend_marker) : un `grep -q` en fin de pipeline sortait au premier succès et, sous `pipefail`,
+  # l'amont recevait SIGPIPE sur plus de 64 Kio (141, lu « absent »). Même sémantique : casse ignorée, quoted-string vidées d'abord.
+  awk '
+    { line = tolower($0) }
+    line ~ /^www-authenticate:/ {
+      gsub(/"([^"\\]|\\.)*"/, "\"\"", line)
+      if (line ~ /^www-authenticate:([^,]*,)*[[:space:]]*basic([[:space:]]|,|$)/) found = 1
+    }
+    END { exit found ? 0 : 1 }'
 }
 
 # has_allow_method <méthode> : lit probe_headers sur l'entrée standard ; vrai si une ligne Allow (nom en toute casse) liste la méthode
 # comme jeton de la liste (`Allow: OPTIONS, POST`, blancs autour des jetons ignorés ; `POSTS` n'est pas `POST`).
 has_allow_method() {
-  grep -iE '^allow:' | sed -E 's/^[^:]*://' | tr ',' '\n' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g' | grep -qxF -- "$1"
+  # Un seul awk (voir has_basic_challenge) : jetons séparés par des virgules, blancs rognés, comparés tels quels (la méthode est sensible à la casse).
+  awk -v want="$1" '
+    tolower($0) ~ /^allow:/ {
+      value = $0
+      sub(/^[^:]*:/, "", value)
+      count = split(value, tokens, ",")
+      for (i = 1; i <= count; i++) {
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", tokens[i])
+        if (tokens[i] == want) found = 1
+      }
+    }
+    END { exit found ? 0 : 1 }'
 }
 # has_mcp_backend_marker : vrai si la réponse porte `Access-Control-Expose-Headers` listant `Mcp-Session-Id`, que le CORS du SDK MCP
 # (valeurs par défaut, le bundle n'y touche pas) pose sur toute réponse de /api/mcp, le 406 compris : aucun en-tête de nginx ni du frontend.
@@ -505,6 +524,10 @@ check_preprod_basic_scope
 #   (c) /api/mcp sans jeton valide rend le défi Bearer EXACT (décision D-B : la forme, pas la
 #       recherche d'un nom ; `resource_metadata` pointe le document de CE site).
 # ---------------------------------------------------------------------------
+# Sondes à segment point que nginx peut normaliser vers une route servie SANS Basic Auth (`/healthz`, le document du serveur
+# d'autorisation) : un 200 y est admis (INFO) ; le danger est qu'une AUTRE route ou un autre backend réponde (marqueur du SDK MCP, `Allow: POST`,
+# défi de /api/mcp, statut autre que 404/400/401/200), ce que les mêmes contrôles que pour les autres segments point refusent.
+DOT_ADMIT_PATHS=(/api/backoffice/../../healthz /api/backoffice/../../.well-known/oauth-authorization-server/api/oauth)
 check_mcp_oauth_transport() {
   section "Chemins machine de la connexion MCP (attendu : sans Basic, 308 vers https, défi Bearer exact)"
   local path headers code probe target expected
@@ -545,14 +568,18 @@ check_mcp_oauth_transport() {
   #     doit atteindre le backend MCP. Mesuré en dev le 2026-11-30 : 404 JSON de l'application, sans le marqueur du SDK, sur les trois.
   #     Jamais la réponse du SDK (le marqueur). Sinon : 404/400 ; ou un défi 401 qui n'est pas celui de /api/mcp (sans `resource_metadata`),
   #     et sur la préprod (Basic Auth portée) ce défi doit être Basic, celui de l'Ingress.
-  local dot_path
+  local dot_path admit
   #     Étendu (F7) au point de jeton (`/api/oauth/token`, `/api/oauth/revoke` : un GET y rend 405 + `Allow: POST`, mesuré en dev, 404 JSON
   #     par ces chemins) et aux documents `/.well-known/oauth-*` (200 sur le chemin direct, 404 JSON par ces chemins).
   for dot_path in /api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp \
     /api/backoffice/../oauth/token /api/backoffice/%2e%2e/oauth/token /api/backoffice/../oauth/revoke \
-    /api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp; do
+    /api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp \
+    /api/./mcp /api//mcp \
+    "${DOT_ADMIT_PATHS[@]}"; do
     headers="$(probe_headers "${BASE}${dot_path}" --path-as-is)"
     code="$(head -n 1 <<< "$headers")"
+    admit=0
+    case " ${DOT_ADMIT_PATHS[*]} " in *" $dot_path "*) admit=1 ;; esac
     if [ -z "$headers" ]; then
       printf '  \033[31mECHEC\033[0m   %s : aucune réponse (sonde brute)\n' "$dot_path"
       FAILURES=$((FAILURES + 1))
@@ -564,6 +591,9 @@ check_mcp_oauth_transport() {
       FAILURES=$((FAILURES + 1))
     elif [ "$code" = "404" ] || [ "$code" = "400" ]; then
       printf '  \033[32mOK\033[0m      %s : HTTP %s (jamais la réponse du backend MCP)\n' "$dot_path" "$code"
+    elif [ "$admit" = 1 ] && [ "$code" = "200" ]; then
+      # nginx normalise ces chemins vers une route servie sans Basic Auth : admis, mais les en-têtes ne distinguent pas cette route d'une autre.
+      printf '  \033[33mINFO\033[0m    %s : HTTP 200 (route normalisée par nginx, servie sans Basic Auth ; ni marqueur MCP ni « Allow: POST », origine non prouvable par les en-têtes)\n' "$dot_path"
     elif [ "$code" = "401" ] && ! grep -qi 'resource_metadata' <<< "$headers" \
       && { [ "$audit_carries_basic_auth" != 1 ] && grep -qi '^www-authenticate:' <<< "$headers" || has_basic_challenge <<< "$headers"; }; then
       printf '  \033[32mOK\033[0m      %s : HTTP 401 (défi qui n'"'"'est pas celui de /api/mcp)\n' "$dot_path"

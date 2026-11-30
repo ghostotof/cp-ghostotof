@@ -253,10 +253,10 @@ the Basic identifier would leave in clear on the `http://` probes.
   nginx header, no `X-Powered-By`, `expose_php = Off` in prod). **Limit**: it comes from the SDK's code, not an nginx conf, so a
   406 from another upstream carrying it would pass, and an SDK or `mcp.yaml` change that drops it turns the probe red: read, do not bypass.
   The header's value is read as comma-separated **whole tokens** (blanks trimmed, case ignored, like `Allow`): `X-Mcp-Session-Id-Proxy` is not the marker;
-  (d) eight raw dot-segment paths, sent with `curl --path-as-is` (without it curl normalizes the segment before sending and the probe proves
+  (d) twelve raw dot-segment paths, sent with `curl --path-as-is` (without it curl normalizes the segment before sending and the probe proves
   nothing): `/api/backoffice/../mcp`, `/api/backoffice/%2e%2e/mcp`, `/api/x/..%2Fmcp`, `/api/backoffice/../oauth/token` (and `%2e%2e`),
-  `/api/backoffice/../oauth/revoke`, and the `/.well-known/oauth-protected-resource/api/mcp` document by `../../` and `%2e%2e/%2e%2e/`. Measured
-  in dev 2026-11-30: 404 JSON from the application on all eight (direct: token and revoke 405 + `Allow: POST`, the document 200). Never the
+  `/api/backoffice/../oauth/revoke`, and the `/.well-known/oauth-protected-resource/api/mcp` document by `../../` and `%2e%2e/%2e%2e/`, then `/api/./mcp` and `/api//mcp` (same verdicts), then two that nginx may legitimately normalize to a route served without Basic Auth, `/api/backoffice/../../healthz` and `/api/backoffice/../../.well-known/oauth-authorization-server/api/oauth` (404 JSON in dev): same refusals (SDK marker, `Allow: POST`, a `/api/mcp` challenge, any status but 404/400/401/200), but a 200 is admitted as an `INFO` line, because headers cannot tell nginx's own route from another. Measured
+  in dev 2026-11-30: 404 JSON from the application on the first eight (direct: token and revoke 405 + `Allow: POST`, the document 200). Never the
   SDK marker, never `Allow: POST` (the token point), never 200; else 404/400, or a 401 whose challenge is not `/api/mcp`'s (no
   `resource_metadata`) and, with the Basic Auth carried (preprod), is Basic. The audit normalizes the domain (lowercase, trailing dots
   removed) before the `preprod.*` `case` and every URL, so `Preprod.…` or `preprod.….` cannot dodge the scope section, then refuses (exit 2, no tool call) a value that is not a host name (empty, `.`, `..`, `a..b`, `-x.com`);

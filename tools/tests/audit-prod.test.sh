@@ -302,7 +302,10 @@ while IFS= read -r line; do
       | https://example.invalid/api/x/..%2Fmcp | https://example.invalid/api/backoffice/../oauth/token \
       | https://example.invalid/api/backoffice/%2e%2e/oauth/token | https://example.invalid/api/backoffice/../oauth/revoke \
       | https://example.invalid/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp \
-      | https://example.invalid/api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp) continue ;;
+      | https://example.invalid/api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp \
+      | https://example.invalid/api/./mcp | https://example.invalid/api//mcp \
+      | https://example.invalid/api/backoffice/../../healthz \
+      | https://example.invalid/api/backoffice/../../.well-known/oauth-authorization-server/api/oauth) continue ;;
   esac
   [ -n "$line" ] && ! has_k <<< "$line" && without_k+="$line | "
 done <<< "$apex_calls"
@@ -640,7 +643,12 @@ SCOPE_PATHS="/ /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me
 # jeton ou de révocation (405 + `Allow: POST`), ni le document `/.well-known/oauth-*` (200). Mesuré en dev le 2026-11-30 : 404 JSON partout.
 DOT_PATHS="/api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp \
 /api/backoffice/../oauth/token /api/backoffice/%2e%2e/oauth/token /api/backoffice/../oauth/revoke \
-/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp"
+/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp \
+/api/./mcp /api//mcp"
+# Sondes à segment point dont nginx peut légitimement normaliser le chemin vers une route servie SANS Basic Auth (`/healthz`, le document
+# `/.well-known/oauth-authorization-server`) : un 200 y est admis (INFO, les en-têtes ne distinguent pas la route de nginx d'une autre) ;
+# le danger est l'autre route : marqueur du SDK MCP, `Allow: POST`, défi de /api/mcp, ou tout autre statut que 404/400/401/200.
+ADMIT_PATHS="/api/backoffice/../../healthz /api/backoffice/../../.well-known/oauth-authorization-server/api/oauth"
 # Les trois chemins machine : mêmes sondes (a) et (b).
 MACHINE_PATHS="/api/mcp /api/oauth/token /api/oauth/revoke"
 nominal_responses() {
@@ -652,7 +660,7 @@ nominal_responses() {
   printf '%s|406||Content-Type: text/plain@@Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate\n' "$B/api/mcp"
   printf '%s|401||%s\n' "$B/api/mcp#H" "$BEARER_CHALLENGE"
   # Segment point brut (mesuré en dev le 2026-11-30, `curl --path-as-is`) : 404 JSON du backend, sans le marqueur du SDK MCP.
-  for path in $DOT_PATHS; do
+  for path in $DOT_PATHS $ADMIT_PATHS; do
     printf '%s|404||Content-Type: application/json\n' "$B$path"
   done
   printf '%s|405||Allow: POST\n' "$B/api/oauth/token"
@@ -876,6 +884,39 @@ for dot_path in $DOT_PATHS; do
   fi
 done
 
+# Sondes admettant un 200 (healthz, document du serveur d'autorisation, atteints par la normalisation de nginx) : 200 admis avec une ligne INFO,
+# 404/400 admis ; jamais le marqueur du SDK MCP, `Allow: POST`, un défi de /api/mcp, ni un autre statut.
+for admit_path in $ADMIT_PATHS; do
+  mcp_marker='Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate'
+  for mode in avec sans; do
+    for wrong in "406||Content-Type: text/plain@@$mcp_marker" "200||$mcp_marker" "404||$mcp_marker" "401||$BEARER_CHALLENGE" "200||Allow: POST" "405||Allow: POST" "502||" "301||Location: /" "500||"; do
+      with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|$wrong" > "$TMP/responses.admit-bad"
+      audit_with_responses admit-bad "$TMP/responses.admit-bad" "$mode"
+      expect_failure_naming admit-bad "$TRANSPORT_SECTION" "$admit_path" "chemins machine ($mode Basic Auth) : $admit_path rendant « ${wrong%%|*} ${wrong##*|} » fait échouer l'audit"
+    done
+  done
+  grep -vF "$B$admit_path|" "$TMP/responses.nominal" > "$TMP/responses.admit-none"
+  audit_with_responses admit-none "$TMP/responses.admit-none"
+  expect_failure_naming admit-none "$TRANSPORT_SECTION" "$admit_path" "chemins machine : aucune réponse sur $admit_path fait échouer l'audit"
+  for good in "404||Content-Type: application/json" "400||" "200||Content-Type: text/plain"; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|$good" > "$TMP/responses.admit-good"
+    audit_with_responses admit-good "$TMP/responses.admit-good" avec
+    expect_clean admit-good "$TRANSPORT_SECTION" "chemins machine : $admit_path rendant ${good%%|*} est admis"
+  done
+  # Le 200 est admis mais signalé : une ligne INFO le nomme, il ne passe pas sous silence.
+  if grep -q 'INFO' <<< "$(section_of admit-good "$TRANSPORT_SECTION")" && grep -q "$admit_path" <<< "$(grep INFO "$TMP/admit-good.out")"; then
+    pass "chemins machine : le 200 de $admit_path est signalé par une ligne INFO"
+  else
+    fail "chemins machine : INFO sur le 200 de $admit_path" "$(section_of admit-good "$TRANSPORT_SECTION")"
+  fi
+  admit_calls="$(probe_calls transport-ok "$B$admit_path")"
+  if [ "$(grep -c . <<< "$admit_calls")" -eq 1 ] && [[ "$admit_calls" == *" --path-as-is "* ]]; then
+    pass "chemins machine : la sonde de $admit_path part avec --path-as-is, en un appel"
+  else
+    fail "chemins machine : forme de la sonde de $admit_path" "appels : ${admit_calls:-aucun}"
+  fi
+done
+
 # Le marqueur se lit d'un seul bloc : sous `pipefail`, un `grep -q` qui sort avant la fin de `sed`/`tr` donnait SIGPIPE (141) et un
 # faux « absent ». Une liste longue dont le jeton est en tête le provoque ; la fonction est extraite du script et jouée sous pipefail.
 marker_fn="$(sed -n '/^has_mcp_backend_marker() {/,/^}/p' "$TOOLS/audit-prod.sh")"
@@ -885,6 +926,30 @@ if ( set -o pipefail; eval "$marker_fn"; printf '%s\n' "$big_expose" | has_mcp_b
 else
   fail "marqueur MCP : lecture sous pipefail" "le marqueur en tête d'une liste de 200 000 jetons n'est pas vu (SIGPIPE ?)"
 fi
+
+# Même défaut pour le défi Basic et pour `Allow` : un `grep -q` en fin de pipeline sort au premier succès, l'amont (`sed`, `tr`) reçoit
+# SIGPIPE sur une sortie de plus de 64 Kio et la fonction rend 141, lu « absent ». Verdict de l'audit : pour le défi Basic un FAUX OK
+# (le défi Basic n'est pas vu, la sonde de chemin machine ne s'en alarme pas) ; pour `Allow: POST` attendu, une FAUSSE ALERTE (« sans Allow »)
+# et, sur les sondes à segment point où sa présence est l'échec, un FAUX OK. Les fonctions sont extraites du script et jouées sous pipefail.
+basic_fn="$(sed -n '/^has_basic_challenge() {/,/^}/p' "$TOOLS/audit-prod.sh")"
+allow_fn="$(sed -n '/^has_allow_method() {/,/^}/p' "$TOOLS/audit-prod.sh")"
+pad_lines="$(awk 'BEGIN { for (i = 0; i < 20000; i++) print "X-Pad: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }')"
+big_basic="$(printf 'WWW-Authenticate: Basic realm="x"\n%s\n' "$pad_lines")"
+big_allow="$(printf 'Allow: OPTIONS, POST\n%s\n' "$(awk 'BEGIN { for (i = 0; i < 20000; i++) print "Allow: GET, HEAD" }')")"
+big_allow_missing="$(printf '%s\nAllow: GET\n' "$pad_lines")"
+fn_rc=0
+( set -o pipefail; eval "$basic_fn"; printf '%s\n' "$big_basic" | has_basic_challenge ) || fn_rc=$?
+if [ "$fn_rc" -eq 0 ]; then pass "lecture sous pipefail : un défi Basic en tête de plus de 64 Kio est vu (pas de SIGPIPE)"; else fail "lecture sous pipefail : défi Basic en tête de plus de 64 Kio" "code $fn_rc (141 = SIGPIPE) au lieu de 0"; fi
+fn_rc=0
+( set -o pipefail; eval "$allow_fn"; printf '%s\n' "$big_allow" | has_allow_method POST ) || fn_rc=$?
+if [ "$fn_rc" -eq 0 ]; then pass "lecture sous pipefail : Allow: POST en tête de plus de 64 Kio est vu (pas de SIGPIPE)"; else fail "lecture sous pipefail : Allow: POST en tête de plus de 64 Kio" "code $fn_rc (141 = SIGPIPE) au lieu de 0"; fi
+# Le gros volume sans le jeton reste « absent » (code 1, pas 141), et un jeton tout à la fin est vu.
+fn_rc=0
+( set -o pipefail; eval "$basic_fn"; printf '%s\n' "$pad_lines" | has_basic_challenge ) || fn_rc=$?
+if [ "$fn_rc" -eq 1 ]; then pass "lecture sous pipefail : sans défi Basic, gros volume, absent (code 1)"; else fail "défi Basic absent, gros volume" "code $fn_rc"; fi
+fn_rc=0
+( set -o pipefail; eval "$allow_fn"; printf '%s\n' "$big_allow_missing" | has_allow_method POST ) || fn_rc=$?
+if [ "$fn_rc" -eq 1 ]; then pass "lecture sous pipefail : sans Allow: POST, gros volume, absent (code 1)"; else fail "Allow: POST absent, gros volume" "code $fn_rc"; fi
 
 # Un domaine qui ne ressemble pas à un nom d'hôte (vide, fait de points, segment vide, tiret en bord de segment, schéma, chemin) : sortie 2,
 # un message, et aucun appel à curl, dig ni openssl (sinon l'audit sonderait `https://` ou une URL invalide).
@@ -955,6 +1020,7 @@ for probe_url in "$B/" "$B/fr/oauth/consent" "$B/api/oauth/authorize" "$B/api/oa
   "$B/api/oauth/token" "$B/api/oauth/revoke" "$B/api/backoffice/../mcp" "$B/api/backoffice/%2e%2e/mcp" "$B/api/x/..%2Fmcp" "$H/.well-known/oauth-protected-resource/api/mcp" \
   "$B/api/backoffice/../oauth/token" "$B/api/backoffice/%2e%2e/oauth/token" "$B/api/backoffice/../oauth/revoke" \
   "$B/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp" "$B/api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp" \
+  "$B/api/./mcp" "$B/api//mcp" "$B/api/backoffice/../../healthz" "$B/api/backoffice/../../.well-known/oauth-authorization-server/api/oauth" \
   "$H/.well-known/oauth-authorization-server/api/oauth" "$H/api/oauth/token" "$H/api/mcp" "$H/api/oauth/revoke"; do
   probes_seen="$(probe_calls scope-ok "$probe_url")"
   if [ -z "$probes_seen" ]; then
