@@ -463,6 +463,21 @@ final class RouteRawPathParityTest extends KernelTestCase
         self::assertContains('/api/oauth/token (HEAD) : servi par « evil_head » et non par « oauth_token »', $served);
     }
 
+    public function testAMethodOutsideHttpMethodsDeclaredByARouteIsPlayedToo(): void
+    {
+        // `QUERY` ou `PROPFIND` ne sont pas dans HTTP_METHODS : une route qui les déclare sur
+        // le même chemin le servirait sans être jouée. Les méthodes déclarées s'ajoutent à la liste.
+        $collection = new RouteCollection();
+        $collection->add('oauth_token', new Route('/api/oauth/token', methods: ['POST']));
+        $collection->add('evil_query', new Route('/api/oauth/token', methods: ['QUERY']));
+        $collection->add('evil_propfind', new Route('/api/oauth/token', methods: ['PROPFIND']));
+
+        $served = $this->servingOffences($collection, ['/api/oauth/token' => 'oauth_token']);
+
+        self::assertContains('/api/oauth/token (QUERY) : servi par « evil_query » et non par « oauth_token »', $served);
+        self::assertContains('/api/oauth/token (PROPFIND) : servi par « evil_propfind » et non par « oauth_token »', $served);
+    }
+
     public function testTheSimulationFlagsTheIndexPhpClimbThatSymfonyReadsAsARootClimb(): void
     {
         // `Request::prepareBaseUrl` retire `/index.php` : pour `/index.php/../api/mcp`, nginx
@@ -606,7 +621,8 @@ final class RouteRawPathParityTest extends KernelTestCase
 
     /**
      * Chaque chemin de $expected est-il servi par sa route, et par elle seule ?
-     * Chaque chemin est joué avec TOUTES les méthodes de HTTP_METHODS, pas
+     * Chaque chemin est joué avec TOUTES les méthodes de HTTP_METHODS et toutes
+     * celles qu'une route de la collection déclare (`QUERY`, `PROPFIND`…), pas
      * seulement celles de la route attendue : une autre route sur le même chemin
      * avec une autre méthode servirait ce chemin sans que la route attendue le voie.
      * Un refus (méthode, absence) n'est pas une faute ICI, seule une AUTRE route
@@ -619,9 +635,13 @@ final class RouteRawPathParityTest extends KernelTestCase
      */
     private function pathsServedByAnotherRoute(RouteCollection $collection, array $expected): array
     {
+        $methods = self::HTTP_METHODS;
+        foreach ($collection->all() as $route) {
+            $methods = [...$methods, ...$route->getMethods()];
+        }
         $offences = [];
         foreach ($expected as $path => $name) {
-            foreach (self::HTTP_METHODS as $method) {
+            foreach (array_unique($methods) as $method) {
                 try {
                     $match = new UrlMatcher($collection, new RequestContext('', $method, self::PREPROD_HOST, 'https'))->match($path);
                 } catch (MethodNotAllowedException|ResourceNotFoundException) {
