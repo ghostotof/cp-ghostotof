@@ -2280,8 +2280,8 @@ printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"
 ```
 
 Étape 2 : la préprod d'abord. Le script affiche le contexte `kubectl` et le namespace, puis demande
-de retaper **`<contexte>/<namespace>`** (par exemple `cp-ghostotof-preprod/preprod`, le contexte étant
-celui qu'il affiche). Le faire, ne rien coller derrière.
+de retaper **`<contexte>/<namespace>`** (par exemple `cp-ghostotof/preprod`, `cp-ghostotof` étant
+le contexte qu'il affiche). Le faire, ne rien coller derrière.
 
 ```bash
 tools/mcp-client-register.sh preprod "$dir"
@@ -2293,8 +2293,9 @@ lancé à la main resterait actif après la procédure, sur tous ses fichiers su
 **Vérifier la préprod avant d'aller plus loin** : statut de sortie `0`, le client visible dans le
 backoffice de préprod (identifiant, nom, URI de redirection), et, si le client le permet, une
 connexion de bout en bout sur la préprod. Seulement ensuite, **dans un second temps**, la prod
-(même dossier, même confirmation, avec le namespace de la prod : `cp-ghostotof-prod/prod`), puis
-l'effacement du dossier.
+(même dossier, même confirmation, avec le namespace de la prod : `cp-ghostotof/prod`, le **même
+contexte**, puisque les deux environnements partagent le cluster : c'est le namespace qui les
+distingue), puis l'effacement du dossier.
 
 ```bash
 tools/mcp-client-register.sh prod "$dir"
@@ -2320,12 +2321,26 @@ ordinaire (lien symbolique, dossier), et une confirmation `<contexte>/<namespace
 retapée à l'identique (entrée vide ou fermée comprise, contexte seul, namespace de l'autre
 environnement). Les trois fichiers sont **copiés d'abord** dans un répertoire privé, avant l'invite,
 puis contrôlés sur les copies (la source n'est plus relue) : un fichier remplacé pendant l'invite par
-un lien ou par un fichier énorme ne part pas dans la ConfigMap. Le script arrête sans rien
+un lien ou par un fichier énorme ne part pas dans la ConfigMap. La copie elle-même est **bornée**
+(4097 octets au plus, 5 s au plus, sans suivre de lien) : un fichier énorme n'est jamais lu en entier.
+Le binaire `kubectl` est résolu par le `PATH` seul, en chemin absolu (une fonction `kubectl` du shell
+de l'opérateur ne s'interpose pas), et `run-job.sh` reçoit le `kubectl` épinglé aussi par ses
+variables (`RUN_JOB_KUBECTL`, `WAIT_ROLLOUT_KUBECTL`), les crochets de test de `wait-rollout.sh`
+retirés : rien d'exporté dans ce shell ne le détourne. Un `TMPDIR` contenant `:` est refusé. Le script arrête sans rien
 supprimer si la lecture du Job échoue autrement que par NotFound (Forbidden, API injoignable) ou si
 un Job `backend-mcp-client-register` est encore actif ; il refuse une image du déploiement `backend`
-vide, avant de rien écrire. Seuls les trois fichiers copiés sont versés dans la ConfigMap. Un `create`
-refusé en `AlreadyExists` (un autre opérateur a créé la ConfigMap entre-temps) n'arme pas le
-nettoyage : cette ConfigMap n'est pas la nôtre et reste en place. Il est couvert hors ligne par `tools/tests/mcp-client-register.test.sh` (faux
+vide, avant de rien écrire. Seuls les trois fichiers copiés sont versés dans la ConfigMap. Le `create`
+porte un gestionnaire de champs (`--field-manager`) propre au lancement et rend l'uid de la ConfigMap
+créée ; **le nettoyage ne supprime que la nôtre** : il la relit et ne la supprime que si son uid est
+celui rendu par le `create`, ou, uid inconnu (`create` interrompu ou en échec), si notre gestionnaire
+figure parmi les siens. Le script ne décide jamais sur le texte d'une erreur (`kubectl` 1.35 écrit un
+conflit `failed to create configmap: … already exists`) : un `create` en échec arrête le script, et
+la ConfigMap d'un autre opérateur reste en place. Illisible au nettoyage ou à un autre, elle est
+laissée, annoncée sur stderr avec la commande qui la supprime. Limite : entre cette relecture et la
+suppression (par nom), une autre ConfigMap pourrait prendre la place de la nôtre ; `kubectl` n'offre
+pas de précondition d'uid. Si `run-job.sh` échoue (il sort en 1 aussi quand il n'a pas pu arrêter le
+Job), le script relit le Job : **actif ou illisible, la ConfigMap est laissée en place**, avec la
+commande qui la supprime ; absent, `Complete` ou `Failed`, elle est supprimée. Il est couvert hors ligne par `tools/tests/mcp-client-register.test.sh` (faux
 `kubectl`, faux `run-job.sh`).
 
 **Limite acceptée : la course entre deux opérateurs simultanés.** La garde lit puis agit, sans
@@ -2338,13 +2353,13 @@ l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe du terminal) ou u
 SIGTERM arrête d'abord le Job au premier plan (`kubectl delete job … --cascade=foreground --wait=true
 --timeout=90s`, comme `tools/run-job.sh`, une fois `run-job.sh` lancé : le pod, qui survit jusqu'à
 30 s, peut sinon encore enregistrer le client ; un second signal est ignoré pendant cet arrêt, qui
-est annoncé sur stderr avant l'attente : « arrêt du Job en cours (90 s au plus) »), puis
+est annoncé sur stderr avant l'attente : « arrêt du Job en cours (environ 100 s au plus) »), puis
 déclare l'issue incertaine sur stderr (vérifier dans le backoffice si le client a été enregistré),
 supprime
-le répertoire des valeurs et la ConfigMap (le drapeau est posé avant le `create`, un signal reçu pendant
-celui-ci ne la laisse donc pas sur le cluster), et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
+le répertoire des valeurs et la ConfigMap si c'est la nôtre (un signal reçu pendant le `create` ne la
+laisse donc pas sur le cluster : notre gestionnaire de champs la désigne), et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
 sous un pod qui tourne le laisserait en `FailedMount` jusqu'à `activeDeadlineSeconds` et ferait refuser
-le rejeu (« Job encore actif »). **Si cet arrêt du Job échoue** (au-delà de 90 s, API qui refuse), la
+le rejeu (« Job encore actif »). **Si cet arrêt du Job échoue** (au-delà d'environ 100 s, API qui refuse), la
 ConfigMap est **laissée en place** et le script l'annonce sur stderr avec la commande qui la supprime
 (`kubectl --context <contexte> -n <namespace> delete configmap mcp-client-register`) : à lancer à la
 main une fois le Job parti, en vérifiant d'abord avec `get job` qu'il n'existe plus ou est terminé. Les
