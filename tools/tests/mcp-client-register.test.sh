@@ -741,6 +741,24 @@ check "Ctrl-C pendant la lecture de la ConfigMap au nettoyage : elle est quand m
 signal_run cm-delete-started FAKE_CM_DELETE_SLEEP=2
 check "Ctrl-C pendant la suppression de la ConfigMap au nettoyage : elle a quand même lieu" cm_released_anyway
 
+# --- Série 9 (S8-7) : CDPATH exporté --------------------------------------------
+# Lancé par un chemin relatif (tools/…), `cd tools/..` consulterait CDPATH : un
+# répertoire leurre contenant tools/ deviendrait la racine (et cd en écrirait le
+# chemin sur stdout, donc dans ROOT). run-job.sh et le manifeste restent ceux de
+# la racine du script.
+mkdir -p "$TMP/leurre/tools"
+troot="$(cd "$TMP" && pwd -P)"
+reset_case
+status=0
+(cd "$TMP" && env PATH="$TMP/bin:$PATH" CDPATH="$TMP/leurre" bash tools/mcp-client-register.sh preprod "$VALUES" \
+  < <(printf '%s\n' fake-ctx/preprod) > "$TMP/out" 2>&1) || status=$?
+cdpath_ignored() {
+  [ "$status" -eq 0 ] \
+    && grep -qxF "RUNJOB preprod $troot/k8s/base/mcp-client-register-job.yaml registry.example/backend:1 300" "$FAKE_DIR/calls" \
+    && grep -qxF "RUNJOB-ENV wait=$troot/tools/wait-rollout.sh sleep=<absent> clock=<absent>" "$FAKE_DIR/calls"
+}
+check "CDPATH exporté : run-job.sh, wait-rollout.sh et le manifeste restent ceux du dépôt" cdpath_ignored
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."
   exit 1

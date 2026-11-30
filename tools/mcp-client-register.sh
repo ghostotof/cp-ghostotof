@@ -104,7 +104,12 @@ case "$NS" in
   *) refuse "namespace « $NS » refusé : preprod ou prod." ;;
 esac
 [ -d "$SRC" ] || refuse "dossier absent : $SRC."
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# `CDPATH=''` : lancé par un chemin relatif (tools/…), `cd tools/..` consulterait
+# un CDPATH exporté ; un répertoire contenant tools/ y deviendrait la racine (et
+# cd en écrirait le chemin sur stdout, donc dans ROOT). Vide plutôt que nu
+# (`CDPATH= cd`, même effet) : shellcheck y voit une affectation ratée (SC1007).
+# `pwd -P` : chemin physique.
+ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 JOB=backend-mcp-client-register
 
 # Copie D'ABORD, contrôles ENSUITE sur les copies (jamais la source relue) : un
