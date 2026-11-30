@@ -221,7 +221,9 @@ on_signal() {
   # Un second signal ne doit pas ré-entrer pendant l'arrêt du Job.
   trap '' INT TERM
   if [ "$started" -ne 0 ]; then
-    echo "mcp-client-register.sh : arrêt du Job en cours (90 s au plus)…" >&2
+    # Borne réelle : --timeout=90s côté suppression, --request-timeout=100s
+    # côté requête ; environ 100 s, pas 90.
+    echo "mcp-client-register.sh : arrêt du Job en cours (environ 100 s au plus)…" >&2
     # Comme tools/run-job.sh : cascade au premier plan, pour attendre les pods
     # (le conteneur, en PID 1, survit jusqu'à 30 s et peut encore enregistrer).
     # 100 s de borne de requête : le delete attend jusqu'à 90 s.

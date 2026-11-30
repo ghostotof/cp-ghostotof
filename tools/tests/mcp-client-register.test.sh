@@ -479,7 +479,7 @@ else
   fail "SIGINT : répertoire temporaire supprimé" "cm-dir absent ou encore présent"
 fi
 check "SIGINT : chaque kubectl, gestionnaire de signal compris, porte le contexte" every_call_has_context
-if grep -qF 'arrêt du Job en cours (90 s au plus)' "$FAKE_DIR/stderr"; then
+if grep -qF 'arrêt du Job en cours (environ 100 s au plus)' "$FAKE_DIR/stderr"; then
   pass "SIGINT : l'arrêt du Job est annoncé avant l'attente"
 else
   fail "SIGINT : l'arrêt du Job est annoncé avant l'attente" "stderr : $(head -c 300 "$FAKE_DIR/stderr")"
