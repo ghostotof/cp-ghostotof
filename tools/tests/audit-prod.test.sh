@@ -991,11 +991,38 @@ case "$PB_MODE" in
   timeout) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\n'; exit 28 ;;
   refused) exit 7 ;;
   nul) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\0\n'; exit 0 ;;
+  exported)
+    # Quelles variables locales de la fonction m'ont été exportées ? Un test par NOM, jamais un listage de l'environnement.
+    seen=''
+    [ -n "${url+x}" ] && seen="${seen:+$seen,}url"
+    [ -n "${dump+x}" ] && seen="${seen:+$seen,}dump"
+    [ -n "${head+x}" ] && seen="${seen:+$seen,}head"
+    [ -n "${body+x}" ] && seen="${seen:+$seen,}body"
+    [ -n "${has_body+x}" ] && seen="${seen:+$seen,}has_body"
+    printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nseen=%s LC_ALL=%s\n' "${seen:-none}" "${LC_ALL-absent}"
+    exit 0 ;;
 esac
 FAKE
 chmod +x "$TMP/pb-bin/curl"
+# Faux awk : `dump` et `head` n'existent pas encore quand curl part ; seuls `tr` puis `awk`, lancés en fin de fonction, peuvent les
+# recevoir. Il note, par nom, ce qui lui parvient (mode « exported »), puis passe la main au vrai awk.
+cat > "$TMP/pb-bin/awk" <<'FAKE'
+#!/usr/bin/env bash
+if [ "$PB_MODE" = exported ]; then
+  seen=''
+  [ -n "${url+x}" ] && seen="${seen:+$seen,}url"
+  [ -n "${dump+x}" ] && seen="${seen:+$seen,}dump"
+  [ -n "${head+x}" ] && seen="${seen:+$seen,}head"
+  [ -n "${body+x}" ] && seen="${seen:+$seen,}body"
+  [ -n "${has_body+x}" ] && seen="${seen:+$seen,}has_body"
+  printf 'seen=%s LC_ALL=%s\n' "${seen:-none}" "${LC_ALL-absent}" > "$PB_AWK_SEEN"
+fi
+PATH="${PATH#*:}"
+exec awk "$@"
+FAKE
+chmod +x "$TMP/pb-bin/awk"
 pb_run() { # <mode> : sortie de la fonction dans $TMP/pb.out, erreurs dans $TMP/pb.err, code dans $pb_rc
-  ( set -uo pipefail; export LC_ALL=C.UTF-8; PATH="$TMP/pb-bin:$PATH"; CURL_OPTS_ANONYMOUS=(); eval "$pb_fn"; PB_MODE="$1" probe_headers_body http://x/ ) > "$TMP/pb.out" 2> "$TMP/pb.err"
+  ( set -uo pipefail; export LC_ALL=C.UTF-8; PATH="$TMP/pb-bin:$PATH"; CURL_OPTS_ANONYMOUS=(); eval "$pb_fn"; PB_MODE="$1" PB_AWK_SEEN="$TMP/pb.awk-seen" probe_headers_body http://x/ ) > "$TMP/pb.out" 2> "$TMP/pb.err"
   pb_rc=$?
 }
 pb_run big-ascii
@@ -1027,6 +1054,17 @@ if [ "$pb_rc" -eq 0 ] && [ ! -s "$TMP/pb.err" ] && ! grep -q 'ok$' "$TMP/pb.out"
   pass "probe_headers_body : un octet NUL ne passe ni en avertissement bash ni en « ok » propre"
 else
   fail "probe_headers_body : NUL" "rc=$pb_rc err=$(head -c 200 "$TMP/pb.err")"
+fi
+# Seule `LC_ALL` est exportée aux enfants (curl, head, tr, awk) : ni l'URL, ni les variables de travail de la fonction. `pb_run` exporte
+# `C.UTF-8` avant : la fonction doit la ramener à `C` pour ses enfants. Le faux curl (corps) et le faux awk (fichier) répondent par nom.
+rm -f "$TMP/pb.awk-seen"
+pb_run exported
+pb_curl_seen="$(grep -m1 '^seen=' "$TMP/pb.out")"
+pb_awk_seen="$(cat "$TMP/pb.awk-seen" 2> /dev/null)"
+if [ "$pb_rc" -eq 0 ] && [ "$pb_curl_seen" = 'seen=none LC_ALL=C' ] && [ "$pb_awk_seen" = 'seen=none LC_ALL=C' ]; then
+  pass "probe_headers_body : seule LC_ALL=C est exportée à curl et à awk (ni url, dump, head, body, has_body)"
+else
+  fail "probe_headers_body : variables exportées aux enfants" "rc=$pb_rc curl: ${pb_curl_seen:-aucune ligne} ; awk: ${pb_awk_seen:-aucune ligne}"
 fi
 
 # Le marqueur se lit d'un seul bloc : sous `pipefail`, un `grep -q` qui sort avant la fin de `sed`/`tr` donnait SIGPIPE (141) et un

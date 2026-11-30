@@ -444,7 +444,8 @@ probe_headers() {
 #   - Un U+001E dans les en-têtes (valeur renvoyée en écho) rendrait le marqueur forgeable : la réponse est refusée, code `illisible`
 #     (l'appelant tombe dans son ECHEC « attendu 404/400 »), jamais découpée.
 probe_headers_body() {
-  local -x LC_ALL=C dump head body="" has_body=0 url="$1"
+  local -x LC_ALL=C
+  local dump head body="" has_body=0 url="$1"
   shift
   dump="$({ curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" "$@" -D - "$url" | head -c 65536 | tr '\0' '\001'; } || true; printf x)"
   dump="${dump%x}"
