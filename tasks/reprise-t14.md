@@ -4,7 +4,7 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **05, série de corrections 9** (relecture de la série 8 close, voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
+- **État au 2026-11-30** : étape **05, Tasks 4A à 5 et série de corrections 12 faites** (relecture de 4A–5 et de la série 12 en cours, voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
   ci-dessous.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -172,9 +172,26 @@
 - **Task 4A, faite** (`45a7719b`, agent sonnet) : bloc `connection` de `ConnectAssistantContent` (FR/EN),
   `neverServed` et `privacy.text` réécrits, 8 tests (rouges puis verts), fixture `usePortfolioContent.spec.ts`
   complétée ; `make front-test`, `front-lint`, `front-build` verts, miroir backend vert.
-  **Prochaine action** : relire la série 11 (`/code-review medium diff fbf0b433...HEAD`, hors fichiers de 4A),
-  puis Tasks 4B, 5 (4A–5 relues en une série), 6A, 6B, relectures complètes (point fixe `08589274`), PR vers la
-  mère, fusion quand tout est vert.
+  **Série 11 relue** (`/code-review medium`) : 6 constats (1 important, course dans le test : le signal pouvait
+  tomber avant que python3 ait rétabli TERM ; 4 nits de commentaires ; 1 préexistant noté sans correction : hors
+  des gestionnaires, un tube cassé tue bash à son prochain message, nettoyage en échec fermé, l. 409 et 473).
+- **Task 4B, faite** (`0e76c124`, agent sonnet) : section « connexion MCP » de `ConnectAssistantPage.vue`
+  (`aria-labelledby`, un `h3` par guide, `ol` en `RichText`, guide inconnu ignoré), 33 tests de la page ;
+  `front-test` (2967), `front-lint`, `front-build` verts.
+- **Task 5, faite** (`0cfd9a05`, agent sonnet) : politique de confidentialité, section « Connexions MCP » (données,
+  empreintes, base légale 6-1-b, durées relues dans `services.yaml`, purge quotidienne, journal d'audit) et
+  transferts réécrits (le site ne transfère rien ; le client MCP et le fournisseur d'IA choisis par la personne
+  reçoivent jetons et corpus) ; date 30 novembre 2026. Rouge 10/16, vert 16/16 ; `front-test` (2978), lint,
+  build, `ConnectAssistantPageMirrorsCatalogueTest` verts. Points ouverts : une ligne dans « Finalités » et
+  « Destinataires » de la politique ? durée du journal d'audit « à confirmer » au registre.
+- **Série de corrections 12, écrite** (fil principal, `7804b647`) : `pause` pose un marqueur « …-armed » une fois
+  TERM rétabli (par python3 sous `FAKE_GO`) ; les cas du nettoyage et le second TERM l'attendent. Course
+  reproduite (python3 retardé d'une demi-seconde : 4 échecs), corrigée (104 `ok` avec le retard, retard retiré) ;
+  commentaires (stderr relayé jusqu'à 100 s après l'annonce, `readlink -f` requis, `CDPATH=''` défensif) ;
+  mutation : sans `readlink -f` ni `CDPATH=''`, les cas CDPATH et lien échouent. 104 `ok`, aussi sous un TMPDIR
+  lié ; `run-job.test.sh`, shellcheck complet verts.
+  **Prochaine action** : relire 4A–5 et la série 12 (`/code-review medium diff 15de64bb...HEAD`), corriger, puis
+  Tasks 6A, 6B, relectures complètes (point fixe `08589274`), PR vers la mère, fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
 
