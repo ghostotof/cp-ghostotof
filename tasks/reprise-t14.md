@@ -151,9 +151,19 @@
   I2 `93db224a` (faux awk par `PB_REAL_AWK`, SC2034 de `pb_run` neutralisé avec sa raison : le job shellcheck de la
   Pipeline l'aurait refusé, limite `annotations: []`). Vérifié : `mcp-client-register.test.sh`, `run-job.test.sh`,
   `audit-prod.test.sh` verts, `PreprodBasicAuthScopeTest` vert, shellcheck complet de la Pipeline rc 0.
-  **Prochaine action** : relire la série 9 (`/code-review medium diff dcc776ff...HEAD`, sans auditeur : ni auth,
-  ni session, ni CSRF, ni cookies), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes (point
-  fixe `08589274`), PR vers la mère, fusion quand tout est vert.
+  **Série 9 relue** (`/code-review medium diff dcc776ff...HEAD`) : 6 constats, tous corrigés en série 10.
+- **Série de corrections 10, écrite** (fil principal) : mesuré hors ligne sur kubectl 1.35 (faux serveur sur
+  127.0.0.1), Go garde INT et HUP ignorés, pas TERM (rc 143 aussitôt), et meurt de SIGPIPE ignoré (rc 141).
+  `b3afe330` : stdout du `delete job` d'`on_signal` et du `delete configmap` de `release_configmap` vers
+  `/dev/null` ; suppression en échec dite avec `$manual_delete` (plus de `|| true` muet) ; `ROOT` par `cd -P` ;
+  test : `troot` dès la création de TMP (l'ancien test échouait sous un TMPDIR lié, 6 cas, mesuré), faux kubectl
+  `FAKE_GO` (python3 rétablit TERM et SIGPIPE), HUP et TERM au nettoyage, lien symbolique, `-p -o` ; en-tête et
+  README (TERM, borne « 20 s par requête, une découverte en ajoute »). `a56ab045` : commentaire de la clé entière
+  dans `PreprodBasicAuthScopeTest`. Rouges avant correction (3 cas), verts après ; `run-job.test.sh`, shellcheck
+  complet, `PreprodBasicAuthScopeTest` verts.
+  **Prochaine action** : relire la série 10 (`/code-review medium diff 1ab76061...HEAD`), puis Tasks 4A, 4B, 5
+  (relues en une série), 6A, 6B, relectures complètes (point fixe `08589274`), PR vers la mère, fusion quand tout
+  est vert.
 
 ## Ce qui conditionne le plan
 
