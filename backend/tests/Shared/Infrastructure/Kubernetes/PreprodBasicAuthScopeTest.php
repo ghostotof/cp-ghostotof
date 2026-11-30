@@ -553,6 +553,33 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « '.$step.' » sous un champ liste qui tient une table ne s\'y insère pas.', 'tient une table');
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function operationsOnAKeyStepUnderANonListFieldHoldingAList(): iterable
+    {
+        yield 'add' => ['add'];
+        yield 'replace' => ['replace'];
+    }
+
+    #[DataProvider('operationsOnAKeyStepUnderANonListFieldHoldingAList')]
+    public function testAKeyStepUnderANonListFieldHoldingAListFails(string $op): void
+    {
+        // `annotations` n'est pas dans LIST_FIELDS : son nom dit table. Le manifeste y écrit pourtant
+        // une liste (`annotations: [a]`) : `$cursor['foo'] = …` y poserait une clé texte à côté de
+        // l'index 0 sans rien dire, un tableau mixte que ni kustomize ni YAML ne produisent (S6-I).
+        // Le rejeu refuse, comme il refuse déjà une table sous un champ liste (S6-H).
+        $yaml = $this->dump($this->validIngress('cp-ghostotof'));
+        self::assertSame(1, substr_count($yaml, "  annotations:\n    a: b\n"), 'Annotations du manifeste de départ introuvables.');
+        $yaml = str_replace("  annotations:\n    a: b\n", "  annotations: [a]\n", $yaml);
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $yaml],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => $op, 'path' => '/metadata/annotations/foo', 'value' => 'x']])]),
+        );
+
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « foo » ('.$op.') sous un champ table qui tient une liste ne s\'y écrit pas.', 'tient une liste');
+    }
+
     public function testANonNumericStepUnderAnEmptyListFieldFails(): void
     {
         // `rules: []` est une liste (champ de LIST_FIELDS) : une clé de table dessous est une erreur, non une table devinée.
@@ -768,11 +795,20 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
                 self::assertTrue($index < \count($cursor), $path.' : `replace` exige une cible existante.');
                 $cursor[$index] = $operation['value'];
             }
-        } elseif ('add' === $op) {
-            $cursor[$last] = $operation['value'];
         } else {
-            self::assertArrayHasKey($last, $cursor, $path.' : `replace` exige une cible existante.');
-            $cursor[$last] = $operation['value'];
+            // Symétrique du refus ci-dessus : le nom dit table, mais le manifeste peut y écrire une
+            // liste (`annotations: [a]`). `$cursor['foo'] = …` y poserait une clé texte à côté de
+            // l'index 0, un tableau mixte que ni YAML ni kustomize ne produisent. Échec fermé, pour
+            // `add` comme pour `replace` (le second échouait déjà, mais sur « cible existante »).
+            // Une table vide (`{}`, lue `[]`) passe. Faux positif accepté, échec fermé : une table
+            // non vide aux seules clés entières (`{"0": a}`, `array_is_list`) est refusée aussi.
+            self::assertTrue([] === $cursor || !array_is_list($cursor), $path.' : le champ table « '.$parentField.' » tient une liste ; relecture du patch requise.');
+            if ('add' === $op) {
+                $cursor[$last] = $operation['value'];
+            } else {
+                self::assertArrayHasKey($last, $cursor, $path.' : `replace` exige une cible existante.');
+                $cursor[$last] = $operation['value'];
+            }
         }
 
         return $document;
