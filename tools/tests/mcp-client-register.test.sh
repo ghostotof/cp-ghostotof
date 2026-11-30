@@ -25,7 +25,8 @@
 #   - run-job en échec : ConfigMap laissée si le Job relu est actif ou
 #     illisible (S6-B) ;
 #   - RUN_JOB_KUBECTL, WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT, WAIT_ROLLOUT_SLEEP,
-#     WAIT_ROLLOUT_CLOCK exportés et TMPDIR à deux-points (S6-C), fonction
+#     WAIT_ROLLOUT_CLOCK exportés et TMPDIR à deux-points (S6-C) ou relatif
+#     (S7-1), fonction
 #     `kubectl` exportée et kubectl en chemin relatif (S6-D) : sans effet ou
 #     refusés ;
 #   - fichier de 5 Mo : copie bornée, refus « plus de 4 Kio » (S6-I) ;
@@ -320,6 +321,13 @@ done
 mkdir -p "$TMP/a:b"
 run_case preprod "$VALUES" TMPDIR="$TMP/a:b"
 check "TMPDIR à deux-points : statut 2, aucun appel" refused_before_kubectl
+
+# Série 8 (S7-1) : un TMPDIR relatif donne un répertoire temporaire relatif, dont le
+# shim, en tête du PATH et dans RUN_JOB_KUBECTL, changerait de sens : refus.
+mkdir -p "$TMP/relwork/reltmp"
+( cd "$TMP/relwork" && run_case preprod "$VALUES" TMPDIR=reltmp; echo "$status" > "$TMP/status.reltmp" ) || true
+status=$(cat "$TMP/status.reltmp")
+check "TMPDIR relatif : statut 2, aucun appel" refused_before_kubectl
 
 # Série 7, S6-D : une fonction `kubectl` exportée (export -f) ne s'interpose ni
 # sur la lecture du contexte, ni sur les appels du script, ni dans le shim.

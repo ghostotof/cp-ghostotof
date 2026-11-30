@@ -47,7 +47,8 @@
 #      kubectl épinglé passé par le PATH ET par RUN_JOB_KUBECTL /
 #      WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT forcé au wait-rollout.sh du dépôt,
 #      WAIT_ROLLOUT_SLEEP / WAIT_ROLLOUT_CLOCK retirés : rien d'hérité du shell
-#      de l'opérateur ne les détourne (un TMPDIR contenant « : » est refusé) ;
+#      de l'opérateur ne les détourne (un TMPDIR relatif ou contenant « : »
+#      est refusé) ;
 #   6. à la sortie, quelle qu'elle soit : répertoire effacé, ConfigMap
 #      supprimée si c'est nous qui l'avons créée. Après un échec de
 #      run-job.sh (qui sort en 1 même quand il n'a pas pu arrêter le Job), le
@@ -103,6 +104,12 @@ trap 'rm -rf "${dir:?}"' EXIT
 # (TMPDIR hostile ou maladroit) le couperait en deux entrées, dont aucune n'est
 # le shim épinglé.
 [[ "$dir" != *:* ]] || refuse "répertoire temporaire contenant « : » ($dir) : TMPDIR à corriger."
+# Absolu, comme le kubectl résolu plus bas : relatif (TMPDIR relatif), l'entrée du
+# PATH et RUN_JOB_KUBECTL dépendraient du répertoire courant de chaque processus.
+case "$dir" in
+  /*) ;;
+  *) refuse "répertoire temporaire en chemin relatif ($dir) : TMPDIR à corriger." ;;
+esac
 mkdir "$dir/values"
 for f in client-id name redirect-uris; do
   # Pré-contrôle : ni lien, ni tube, ni périphérique (une copie bloquerait ou
