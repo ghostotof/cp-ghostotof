@@ -4,10 +4,8 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **04 en cours** (plan détaillé, comme pour T1 et T8 à T13).
-  **Prochaine action** : contrôler le plan `tasks/plan-t14-livrer-phase-2.md` rendu par l'agent (aucun
-  marqueur à compléter, arbre propre), le commiter, poser à l'utilisateur les questions qu'il rend, puis
-  lancer l'étape 05.
+- **État au 2026-11-30** : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : Task 3 (Job, indépendante des questions), puis Task 1 et 2 après la réponse sur D-A, Task 4A/4B après la réponse sur D-E.
+- Questions posées à l'utilisateur le 2026-11-30 : D-A (trois chemins `Exact` au lieu du `Prefix` `/api/oauth` du ticket) ; D-E / Q2 (ChatGPT sans palier de confiance tant que `private_key_jwt` : ticket à part) ; le reste suit les recommandations du plan.
 - Branche : `feature/spec-0007-t14-livrer-phase-2`, coupée le 2026-11-30 de la mère
   `feature/379-mcp-paliers` à jour (tête `08589274`, fusion de la PR #786, #732 ; Pipeline de la mère
   verte). Non poussée. PR vers la mère, jamais `develop` ; #653 se ferme à la main après la fusion.
@@ -33,6 +31,12 @@
 
 - 2026-11-30 : « enchaîne sur #653 quand la Pipeline de la mère est verte » (Pipeline 46357570863 verte
   sur `08589274`).
+- 2026-11-30 : « enchaîne sur l'implémentation quand le plan est prêt » ; « enchaîne les relectures sans
+  m'attendre » ; « fusionne la PR vers la mère quand tout est vert » (Pipeline verte sur la tête, PR `clean`,
+  relectures closes, suite et `make back-quality` verts ; puis supprimer la branche distante, fermer #653 à la
+  main, attendre la Pipeline de la mère) ; « mets à jour le suivi portfolio à chaque étape close ».
+- Ne vaut que jusqu'à la mère : tout pas vers `develop`, une release ou la préprod (L3 et suivantes) attend
+  l'accord explicite de l'utilisateur.
 
 ## Interdits des briefs
 
