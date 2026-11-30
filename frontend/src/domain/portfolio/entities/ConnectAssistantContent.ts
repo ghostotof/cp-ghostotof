@@ -57,9 +57,11 @@ export type McpConnectionGuideId = 'claude-code' | 'claude-apps' | 'chatgpt' | '
  * Ce que la connexion dit d'un client : une procédure (`steps`, rendue en liste
  * ordonnée) ou un avis sur son état (`note`, rendu en paragraphe : « 1., 2. »
  * annoncé pour un état n'a pas de sens). Le champ présent donne le rendu.
+ * Une procédure compte au moins une étape : le tuple non vide le fait vérifier par
+ * `vue-tsc`, une liste ordonnée vide sous le nom du client n'annoncerait rien.
  */
 export type McpConnectionEntry =
-  | { readonly guideId: McpConnectionGuideId; readonly steps: readonly string[] }
+  | { readonly guideId: McpConnectionGuideId; readonly steps: readonly [string, ...string[]] }
   | { readonly guideId: McpConnectionGuideId; readonly note: string }
 
 export interface ConnectAssistantContent {
