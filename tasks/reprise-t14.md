@@ -4,7 +4,7 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **05, série de corrections 7** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
+- **État au 2026-11-30** : étape **05, PAUSE (reboot) après la série de corrections 7 ; relecture de la série 7 à moitié faite** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
   ci-dessous.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -84,10 +84,36 @@
   ConfigMap supprimée), S6-C (`RUN_JOB_KUBECTL`/`WAIT_ROLLOUT_KUBECTL` exportés ou `TMPDIR` à `:` contournent le shim),
   S6-D (fonction `kubectl` exportée → boucle), S6-E (route large non signalée sans `$directorySegments`), infos S6-F..N ;
   `/code-review` 2 importants (le test ne prouve plus que la route attendue sert son chemin ; = S6-C) et 7 mineurs.
-- **Série de corrections 7, en cours** (point fixe `a8f74b20`) : G1 script + `run-job.sh` + README (S6-A..D, S6-I,
-  S6-K..M), G2 tests PHP (route attendue servie, S6-E..H, barre finale, fixture YAML), G3 `audit-prod.sh` (S6-N).
-  Laissé écrit : S6-J (kubeconfig non figé : un `set-context` concurrent ; figer exigerait d'écrire des jetons).
-  **Prochaine action** : finir la série 7, la relire (`diff a8f74b20...HEAD`), puis Tasks 4A, 4B, 5 (relues en une
+- **Série de corrections 7, faite** (point fixe `a8f74b20`, tête `ce6da77c`, contrôlée par le fil principal) :
+  G1 (opus) `272ffda2`..`224a56a0` (S6-A : field-manager aléatoire + uid, `release_configmap()` ne supprime que la
+  nôtre, faux kubectl au message réel ; S6-B : relecture du Job après échec de `run-job.sh`, `run-job.sh` inchangé car
+  la Pipeline (sonde hba) et `smoke-messenger-probe.sh` testent `rc -eq 1` ; S6-C : `env -u WAIT_ROLLOUT_SLEEP -u
+  WAIT_ROLLOUT_CLOCK`, `RUN_JOB_KUBECTL`/`WAIT_ROLLOUT_KUBECTL`/`RUN_JOB_WAIT` forcés, `$dir` à `:` refusé ; S6-D :
+  `type -P` absolu ≠ shim ; S6-I : `timeout 5 dd bs=4097 count=1 iflag=nofollow,fullblock` ; S6-M « environ 100 s » ;
+  README même contexte `cp-ghostotof/preprod|prod`), G2 (opus) `f579c9ff`..`fa9fe47f` (route attendue servie pour ses
+  méthodes, alphabet des routes larges complété, méthodes déclarées jouées, racine et barre finale simulées,
+  `array_is_list` sous `LIST_FIELDS`, fixture `{"0": a}` à la main ; `make back-test` 6905 verts, `back-quality` vert),
+  G3 (sonnet) `ce6da77c` (`probe_headers_body` : `head -c 65536`, NUL → `\001`, `\036` dans les en-têtes → `illisible`,
+  CR des seuls en-têtes, garde `x`, signature `ok`/`ok\n` seulement).
+- **Relecture de la série 7 (`diff a8f74b20...ce6da77c`)** :
+  - `/code-review medium` **fait** : 1 important — après un échec de `run-job.sh`, `started=0` est posé AVANT la
+    relecture du Job alors que `cm=1` : un Ctrl-C pendant la relecture (≤ 20 s) saute l'arrêt du Job et supprime la
+    ConfigMap (garder `started=1` ou `cm=0` jusqu'à la décision) ; nits : `BASH_ENV` et fonctions exportées (`jq`, `dd`…)
+    passent encore (`env -u BASH_ENV`, réduire la promesse à kubectl dans l'en-tête et le README) ; propriété par
+    managedFields en `-o jsonpath` non vérifiée sur kubectl 1.35 (`-o json` + jq) ; contexte non cité dans la commande
+    manuelle affichée (helper `quote`) ; `local -x` exporte toutes les variables de la sonde (`audit-prod.sh:447`) ;
+    découpe sur CRLFCRLF seul, un LF nu donne `has_body=0` (`:452`) ; `pathsRefusedToTheirRoute` laisse passer une autre
+    exception de `match()` sans message (`RouteRawPathParityTest.php:652`) ; pre_existing : réponse 1xx/103 ou 200 de
+    proxy lue comme finale (`:453`).
+  - Audit sécurité (opus) **interrompu par la pause, à relancer** sur le même diff (le scratchpad ne survit pas au
+    reboot : régénérer `git diff a8f74b20...ce6da77c -- . ':!tasks'`).
+  - Petit ajout noté : une ligne sur le protocole de `probe_headers_body` (garde `x`, code `illisible`) dans
+    `.claude/rules/outillage-smoke.md`.
+  - Laissés écrits (G1/G2/G3) : course relecture→suppression par nom (pas de précondition d'uid au `delete`) ; nom du
+    fournisseur `numericOrDashStepsUnderAnEmptyNonListField` ; `RedirectableUrlMatcher` non simulé ; corps lent < 64 Kio
+    retarde la sonde de 15 s au plus ; un 404 avec U+001E dans un en-tête échoue (échec fermé voulu).
+  **Prochaine action** : relancer l'audit sécurité (opus) de la série 7, puis série de corrections 8 (l'important +
+  nits à risque réel + la ligne de règle), la relire (`diff ce6da77c...HEAD`), puis Tasks 4A, 4B, 5 (relues en une
   série), 6A, 6B, relectures complètes, PR vers la mère, fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
