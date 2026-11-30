@@ -11,7 +11,8 @@
   2026-11-06 (D7 : `ignore` Dependabot et garde commun des épinglages, #731) et le 2026-11-10 (D7 :
   montée en `symfony/mcp-bundle` 0.15.0 et `mcp/sdk` 0.9.0, #731 ; D4 confirmée et D6 précisée par la
   même montée) et le 2026-11-13 (D3 : CIMD livré, un appel sortant synchrone depuis le point
-  d'autorisation, #651 ; écart assumé aux ADR 0002 et 0004)
+  d'autorisation, #651 ; écart assumé aux ADR 0002 et 0004) et le 2026-11-30 (conséquences : la
+  préprod ne lève la Basic Auth que sur les chemins appelés par un serveur, #653)
 - Date : 2026-10-19
 - Portée : `config/packages/mcp.yaml` (nouveau), `config/packages/security.yaml` (firewall dédié),
   `CsrfCookieRequestSubscriber` (une exclusion), `tests/Security/ApiRouteExposureTest.php`
@@ -530,12 +531,16 @@ effet à l'exception du nom du serveur.
   du 2026-10-22), chacune avec son entrée justifiée dans `NON_API_PATHS`, son firewall et sa règle
   `access_control`, et un objet Ingress à deux chemins `Exact` dans chaque environnement ; le 404 du
   frontend sur le reste de `/.well-known/` devient un invariant vérifié.
-- **La préprod lève Basic Auth sur les seuls chemins MCP et OAuth** (les deux documents
-  `/.well-known/` compris), pour la phase 2 : Basic Auth et
-  Bearer se disputent l'en-tête `Authorization`, et aucun client ne ferait d'OAuth derrière. Ce qui y
-  est servi sans jeton est publiable par construction, et le nominatif exige un compte de préprod ;
-  mais du code non encore publié devient joignable sur ces chemins. À revoir quand l'accès VPN à la
-  préprod (#339) aboutit.
+- **La préprod lève Basic Auth sur les seuls chemins qu'un serveur appelle** (précisé le
+  2026-11-30, #653) : `/api/mcp`, `/api/oauth/token` et `/api/oauth/revoke` (objet Ingress de
+  préprod `cp-ghostotof-mcp-oauth`, trois chemins `Exact`), plus les deux documents `/.well-known/`
+  (objet de base, #647). Basic Auth et Bearer se disputent l'en-tête `Authorization`, et un client
+  MCP ne sait pas répondre à un défi Basic. `/api/oauth/authorize` et la page de consentement,
+  ouverts dans le navigateur de la personne, restent derrière la Basic Auth comme le reste de la
+  préprod. La liste fermée est gardée par `PreprodBasicAuthScopeTest` et sondée par l'audit
+  (`k8s/README.md` §2bis). Ce qui y est servi sans jeton est publiable par construction (règle C1
+  du même paragraphe), et le nominatif exige un compte de préprod ; mais du code non encore publié
+  devient joignable sur ces chemins. À revoir quand l'accès VPN à la préprod (#339) aboutit.
 - **Une page publique bilingue** « Brancher votre assistant » dès la phase 1 (URL, configuration
   pour Claude Code, Claude Desktop et claude.ai, ChatGPT, Cursor, PhpStorm), complétée en phase 2.
 - **Les ressources MCP** (le CV sans identité en Markdown, le corpus nominatif comme ressource, un
