@@ -148,11 +148,24 @@
 - **Vérification complète sur `e3205512`** : `make back-test` (6800 tests, 128726 assertions), `make back-quality`
   (PHPStan, Rector, Psalm, `lsp:check` : 0 bloquant), `make front-test` (2951 tests), `make front-lint`,
   `make front-build`, `tools/check-claude-rules.sh`, tous verts.
-- **Prochaine étape : 08, en attente de l'accord de l'auteur.** Rien n'est poussé. PR vers
-  `feature/379-mcp-paliers`, #732 fermée à la main après la fusion, puis la mise à jour de l'artefact de suivi.
-  Questions rendues à l'auteur : la « quatrième relecture » (Standards et Spec comptées pour deux) ; un test qui
-  rougirait sous `account_status` ou une reformulation de « le pince » ; le registre RGPD §3.3 ; Échap et
-  `groupMenuId()` en tickets de suivi ; les exceptions métier au point de jeton.
+- **Décisions de l'auteur du 2026-11-30 sur les questions rendues** : (1) un test du paramètre plutôt qu'une
+  reformulation, `ExposeSecurityErrorsIsPinnedTest` (`3697c7bd`) ; (2) le registre RGPD §3.3 corrigé dans cette PR
+  (`29ecc350`) ; (3) Échap en ticket de suivi, #785, et les exceptions du point de jeton en limite acceptée de
+  `mcp-oauth.md` (`e767c5af`) ; (4) push et PR vers la mère accordés, **la fusion ne l'est pas**.
+- **Relecture `/code-review medium` de `diff b1dac56f...HEAD`** : sept constats, aucun critique, haut ni moyen.
+  Traités par la micro-série `22d1bbe6`, `73f76065`, `05ebf511` : la liste des firewalls lue dans
+  `security.firewalls` (six, un firewall `security: false` rougit au lieu d'être sauté ; mutation `account_status`
+  rouge sur `login`, mesuré), `oauth` sans authentificateur dit dans le docblock et la règle, la réflexion fragile
+  commentée, « le premier test ci-dessous » nommé. Laissés et signalés dans la PR : durée RGPD d'un jeton `--ttl 0`
+  (préexistant), jeton d'avant #650 servi à un compte recréé en version 0, future exception du point de jeton
+  hors format OAuth.
+- **Vérification complète avant la micro-série** : `make back-test` (6804 tests), Rector, Psalm, `lsp:check`,
+  `make front-test`, `make front-lint`, `make front-build`, `tools/check-claude-rules.sh` verts ; PHPStan rouge sur
+  deux assertions du test réécrit (`alreadyNarrowedType`), retirées, puis `composer phpstan` vert sur tout le
+  projet après la micro-série, test ciblé et Rector verts, règles vertes.
+- **Prochaine étape : 08.** Push de la branche et PR vers `feature/379-mcp-paliers` (accordés), suivi du run
+  Pipeline, pas de fusion sans accord. Puis l'artefact de suivi (#785, PR de #732 ouverte). #732 se ferme à la main
+  après la fusion dans la mère.
 - Plan d'origine de la tâche 4 :
   **4a**, la revendication `aid`, `CpgUser::claimsAnotherAccount()`, son écrivain et les tests unitaires ;
   **4b**, l'écouteur à 129, l'exception, l'audit, les tests fonctionnels, les règles et l'ADR 0003. Une série,
