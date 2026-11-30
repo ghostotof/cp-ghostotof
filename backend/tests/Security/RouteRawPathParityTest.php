@@ -422,6 +422,8 @@ final class RouteRawPathParityTest extends KernelTestCase
             'dotThenVariable' => '/api/./{a}',
             'wellKnownDot' => '/.well-known/./{a}',
             'emptySegment' => '/api//{a}',
+            'emptyStaticSegment' => '/api//x',
+            'emptyBeforeTrailingSlash' => '/api/x//',
             'trailingClimb' => '/api/{a}/..',
         ] as $name => $path) {
             $collection = new RouteCollection();
@@ -435,6 +437,24 @@ final class RouteRawPathParityTest extends KernelTestCase
                 continue;
             }
             self::fail($name.' ('.$path.') : un segment `.`, `..` ou vide dans le chemin d\'une route doit faire échouer la simulation.');
+        }
+    }
+
+    public function testTheRootAndATrailingSlashAreSimulatedNotRefused(): void
+    {
+        // `/` s'éclate en un seul segment vide, `/api/things/` finit par un segment vide :
+        // ni l'un ni l'autre n'est un segment vide INTERNE, que nginx fusionnerait. Les
+        // refuser faisait échouer le garde sur une route ordinaire, avec un message faux.
+        foreach ([
+            'root' => '/',
+            'trailingSlash' => '/api/things/',
+            'variableThenTrailingSlash' => '/api/{a}/',
+        ] as $name => $path) {
+            $collection = new RouteCollection();
+            $collection->add($name, new Route($path));
+
+            self::assertSame([], $this->normalizationOffences($collection), $name.' ('.$path.')');
+            self::assertGreaterThan(0, $this->cases, $name.' ('.$path.') : aucun chemin brut simulé.');
         }
     }
 
@@ -1027,12 +1047,17 @@ final class RouteRawPathParityTest extends KernelTestCase
      */
     private function assertTheSimulationCovers(string $name, Route $route): void
     {
-        // Un segment `.`, `..` ou vide du répertoire statique n'est pas simulé (la recherche part
+        // Un segment `.`, `..` ou vide INTERNE du chemin n'est pas simulé (la recherche part
         // d'une pile propre) : nginx le lit, lui, comme un chemin déjà normalisé. Échec fermé.
+        // Le segment vide FINAL n'en est pas un : c'est la racine `/` ou la barre finale de
+        // `/api/things/`, que nginx garde telle quelle et que la recherche joue (S6-G).
         $pathSegments = explode('/', substr($route->getPath(), 1));
+        if ('' === array_last($pathSegments)) {
+            array_pop($pathSegments);
+        }
         foreach ($pathSegments as $segment) {
             if (\in_array($segment, ['', '.', '..'], true)) {
-                self::fail(\sprintf('La route « %s » a un segment `.`, `..` ou vide dans son chemin « %s » : la simulation ne le joue pas, relecture.', $name, $route->getPath()));
+                self::fail(\sprintf('La route « %s » a un segment `.`, `..` ou vide interne dans son chemin « %s » : la simulation ne le joue pas, relecture.', $name, $route->getPath()));
             }
         }
         if (str_contains($route->getPath(), '%')) {
