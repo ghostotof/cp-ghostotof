@@ -122,12 +122,26 @@ case " $* " in
     wc -c < "$dir/name" | tr -d ' ' > "$FAKE_DIR/cm-name-size"
     if [ -L "$dir/client-id" ]; then echo link; else echo file; fi > "$FAKE_DIR/cm-clientid-kind" ;;
   *" get configmap mcp-client-register "*)
+    # Lecture du nettoyage (release_configmap) : marqueur, puis attente
+    # éventuelle (FAKE_CM_GET_SLEEP), pour qu'un signal la trouve en cours.
+    : > "$FAKE_DIR/cm-get-started"
+    [ -z "${FAKE_CM_GET_SLEEP:-}" ] || sleep "$FAKE_CM_GET_SLEEP"
     # FAKE_CM_LIVE : la ConfigMap vue par `get` (« uid gestionnaire… »), par
     # exemple celle d'un autre opérateur ; sinon celle que le create a posée.
     if [ -n "${FAKE_CM_LIVE+x}" ]; then printf '%s' "$FAKE_CM_LIVE"
     elif [ -e "$FAKE_DIR/cm-live" ]; then cat "$FAKE_DIR/cm-live"; fi
     [ "${FAKE_CM_GET_EXIT:-0}" -eq 0 ] || { echo "Unable to connect to the server" >&2; exit "$FAKE_CM_GET_EXIT"; } ;;
-  *" delete configmap "*) rm -f "$FAKE_DIR/cm-live" ;;
+  *" delete configmap "*)
+    # Suppression du nettoyage (release_configmap, la seule à porter
+    # --request-timeout=20s ; celle d'avant le create n'en a pas) : marqueur,
+    # puis attente éventuelle AVANT l'effet. Un signal qui tue ce kubectl
+    # pendant l'attente laisse la ConfigMap, comme une requête jamais partie.
+    case " $* " in
+      *" --request-timeout=20s "*)
+        : > "$FAKE_DIR/cm-delete-started"
+        [ -z "${FAKE_CM_DELETE_SLEEP:-}" ] || sleep "$FAKE_CM_DELETE_SLEEP" ;;
+    esac
+    rm -f "$FAKE_DIR/cm-live" ;;
   *" logs "*)
     : > "$FAKE_DIR/logs-started"
     [ -z "${FAKE_LOGS_SLEEP:-}" ] || sleep "$FAKE_LOGS_SLEEP"
@@ -711,6 +725,21 @@ cm_kept_while_job_unknown() {
     && [ -e "$FAKE_DIR/cm-live" ] && left_in_place
 }
 check "signal non piégé pendant run-job : ConfigMap laissée, commande manuelle" cm_kept_while_job_unknown
+
+# --- Série 9 (S8-1) : Ctrl-C pendant le nettoyage --------------------------------
+# Run réussi ; le Ctrl-C tombe pendant la lecture, puis pendant la suppression,
+# de la ConfigMap par le nettoyage. Il ne doit pas la laisser en place sans un mot :
+# le nettoyage ignore INT, TERM et HUP, et va au bout.
+cm_released_anyway() {
+  local get del
+  get="$(grep -nF 'get configmap' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
+  del="$(grep -nF 'delete configmap' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
+  [ -n "$get" ] && [ -n "$del" ] && [ "$get" -lt "$del" ] && [ ! -e "$FAKE_DIR/cm-live" ]
+}
+signal_run cm-get-started FAKE_CM_GET_SLEEP=2
+check "Ctrl-C pendant la lecture de la ConfigMap au nettoyage : elle est quand même supprimée" cm_released_anyway
+signal_run cm-delete-started FAKE_CM_DELETE_SLEEP=2
+check "Ctrl-C pendant la suppression de la ConfigMap au nettoyage : elle a quand même lieu" cm_released_anyway
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."

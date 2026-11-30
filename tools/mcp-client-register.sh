@@ -189,7 +189,7 @@ printf '#!/bin/sh\nexec %s --context %s "$@"\n' "$(quote "$real_kubectl")" "$(qu
 chmod 700 "$dir/bin/kubectl"
 kc() { "$real_kubectl" --context "$context" "$@"; }
 # Nettoyage et arrêt : bornés, sinon une API injoignable fait pendre le script
-# (et `trap '' INT TERM` est hérité : un second Ctrl-C n'y peut rien).
+# (et `trap '' INT TERM HUP` est hérité : un second Ctrl-C n'y peut rien).
 kq() { kc --request-timeout=20s "$@"; }
 
 cm=0       # 1 dès que ce script tente le `create` : le nettoyage vérifie alors à qui est la ConfigMap
@@ -248,6 +248,12 @@ release_configmap() {
 # shellcheck disable=SC2317  # appelées par trap, shellcheck ne le voit pas
 cleanup() {
   local rc=$?
+  # Un Ctrl-C (ou TERM, HUP) pendant la lecture ou la suppression de la
+  # ConfigMap couperait le kubectl et sortirait par on_signal : ConfigMap laissée,
+  # sans un mot. Le nettoyage va donc au bout, signaux ignorés (hérité par ses
+  # kubectl) ; sa durée reste bornée par les --request-timeout=20s de kq (deux
+  # requêtes au plus).
+  trap '' INT TERM HUP
   rm -rf "${dir:?}"
   if [ "$cm" -ne 0 ]; then
     if [ "$started" -ne 0 ]; then
