@@ -557,34 +557,54 @@ else
   fail "SIGINT : --request-timeout sur l'arrêt du Job et sur le nettoyage" "appels : $(tr '\n' '|' < "$FAKE_DIR/calls")"
 fi
 
-# signal_run [-s <signal>] <marqueur> [VAR=valeur …] : lance le script sur
+# signal_run [-s <signal>] [-t] <marqueur> [VAR=valeur …] : lance le script sur
 # $VALUES, envoie un signal au groupe quand <marqueur> apparaît dans $FAKE_DIR ;
 # statut dans $status, stderr dans $FAKE_DIR/stderr, secondes entre le signal et
 # la sortie dans $FAKE_DIR/elapsed. Un PATH passé en argument l'emporte (env : le
 # dernier gagne).
 #   -s <signal> : son nom sans « SIG » ; INT par défaut (un Ctrl-C), HUP pour une
 #                 coupure du terminal, USR1 pour un signal que le script ne piège pas.
+#   -t : stderr sur un pseudo-terminal, raccroché (maître fermé) juste avant le
+#        signal : toute écriture y échoue alors en EIO, comme après une vraie
+#        coupure du terminal. Pas plus tôt : l'invite de confirmation, sur stderr,
+#        arrêterait le script (`2>/dev/full` dès le lancement le fait). Rien
+#        n'est alors lisible dans $FAKE_DIR/stderr.
 signal_run() {
-  local sig=INT
-  if [ "${1-}" = -s ]; then
-    sig="$2"
-    shift 2
-  fi
+  local sig=INT tty=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -s) sig="$2"; shift 2 ;;
+      -t) tty=1; shift ;;
+      *) break ;;
+    esac
+  done
   local marker="$1"
   shift
   reset_case
-  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" \
+  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" HANGUP_TTY="$tty" \
     python3 -I - <<'PY2'
-import os, signal, subprocess, time
+import os, pty, signal, subprocess, time
+err_path = os.path.join(os.environ["FAKE_DIR"], "stderr")
+master = None
+if os.environ["HANGUP_TTY"]:
+    master, err = pty.openpty()
+    open(err_path, "wb").close()
+else:
+    err = open(err_path, "wb")
 p = subprocess.Popen(["bash", os.environ["TMP_SCRIPT"], "preprod", os.environ["VALUES"]],
                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                     stderr=open(os.path.join(os.environ["FAKE_DIR"], "stderr"), "wb"), start_new_session=True)
+                     stderr=err, start_new_session=True)
+if master is not None:
+    os.close(err)
 p.stdin.write(b"fake-ctx/preprod\n"); p.stdin.close()
 marker = os.path.join(os.environ["FAKE_DIR"], os.environ["MARK"])
 for _ in range(100):
     if os.path.exists(marker):
         break
     time.sleep(0.1)
+if master is not None:
+    # Terminal raccroché : les écritures du script sur stderr échouent désormais.
+    os.close(master)
 os.killpg(p.pid, getattr(signal, "SIG" + os.environ["SIG"]))
 sent = time.monotonic()
 try:
@@ -758,6 +778,14 @@ cdpath_ignored() {
     && grep -qxF "RUNJOB-ENV wait=$troot/tools/wait-rollout.sh sleep=<absent> clock=<absent>" "$FAKE_DIR/calls"
 }
 check "CDPATH exporté : run-job.sh, wait-rollout.sh et le manifeste restent ceux du dépôt" cdpath_ignored
+
+# --- Série 9 : stderr en échec (terminal raccroché) + SIGHUP pendant run-job ---
+# Après une coupure du terminal, chaque message des gestionnaires échoue (EIO) :
+# sous `set -e`, le premier faisait sortir on_signal avant l'arrêt du Job. Ni cet
+# arrêt ni la libération de la ConfigMap ne doivent sauter.
+signal_run -s HUP -t started FAKE_RUNJOB_SLEEP=30
+check "SIGHUP, terminal raccroché : Job arrêté, puis ConfigMap supprimée" job_stopped_then_cm_released
+check "SIGHUP, terminal raccroché : statut 129" test "$status" = 129
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."

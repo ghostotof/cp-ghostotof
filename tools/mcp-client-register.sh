@@ -218,7 +218,7 @@ manual_delete="kubectl --context $(quote "$context") -n $NS delete configmap mcp
 # Absente : rien à faire. Illisible ou à un autre : laissée, et dit.
 # Limite : entre cette lecture et le delete (par nom), une autre ConfigMap
 # pourrait prendre la place de la nôtre ; kubectl n'offre pas de précondition
-# d'uid au delete.
+# d'uid au delete. Appelée par le seul nettoyage : signaux ignorés, sans `set -e`.
 # shellcheck disable=SC2317  # appelée par trap, shellcheck ne le voit pas
 release_configmap() {
   local live uid managers
@@ -259,6 +259,9 @@ cleanup() {
   # kubectl) ; sa durée reste bornée par les --request-timeout=20s de kq (deux
   # requêtes au plus).
   trap '' INT TERM HUP
+  # Au mieux, sans `set -e` (voir on_signal) : un message en échec (terminal
+  # raccroché) ou un `rm` refusé ne doit pas faire sauter la libération.
+  set +e
   rm -rf "${dir:?}"
   if [ "$cm" -ne 0 ]; then
     if [ "$started" -ne 0 ]; then
@@ -281,6 +284,14 @@ on_signal() {
   # une coupure du terminal en envoie souvent deux (noyau, puis shell de session),
   # et l'ignorer ici le fait ignorer aussi par le kubectl de l'arrêt (hérité).
   trap '' INT TERM HUP
+  # Au mieux, sans `set -e` : après une coupure du terminal, toute écriture sur
+  # stderr échoue (EIO), et le premier message ferait sortir avant l'arrêt du
+  # Job. `set +e` plutôt que `|| true` sur chaque echo : il couvre aussi les
+  # messages ajoutés plus tard et les autres échecs incidents. Il ne fuit pas :
+  # ce gestionnaire et le nettoyage (release_configmap compris) finissent
+  # toujours par `exit`, et leurs décisions reposent sur des `if` explicites,
+  # jamais sur `set -e`.
+  set +e
   interrupted=1
   if [ "$started" -ne 0 ]; then
     # Borne réelle : --timeout=90s côté suppression, --request-timeout=100s
