@@ -46,12 +46,18 @@ cat > "$TMP/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_DIR/calls"
 case " $* " in
+  *" config current-context "*) printf '%s\n' "${FAKE_CONTEXT-fake-ctx}" ;;
+  *" delete job "*)
+    : > "$FAKE_DIR/delete-job-started"
+    [ -z "${FAKE_DELETE_SLEEP:-}" ] || sleep "$FAKE_DELETE_SLEEP" ;;
   *" get job backend-mcp-client-register --ignore-not-found -o name "*)
     [ "${FAKE_GET_EXIT:-0}" -eq 0 ] || { echo "Error from server (Forbidden)" >&2; exit "$FAKE_GET_EXIT"; }
     printf '%s' "${FAKE_EXISTING:-}" ;;
   *" get job backend-mcp-client-register -o "*) printf '%s' "${FAKE_CONDITIONS:-}" ;;
   *" get deploy backend "*) printf '%s' "${FAKE_IMAGE-registry.example/backend:1}" ;;
   *" create configmap "*)
+    : > "$FAKE_DIR/create-started"
+    [ -z "${FAKE_CREATE_SLEEP:-}" ] || sleep "$FAKE_CREATE_SLEEP"
     [ "${FAKE_CREATE_EXIT:-0}" -eq 0 ] || exit "$FAKE_CREATE_EXIT"
     all="$*"
     dir="${all##*--from-file=}"
@@ -90,13 +96,16 @@ reset_case() {
 }
 
 # run_case <ns> <dossier> [VAR=valeur …] : statut dans $status, sortie dans $TMP/out.
+# L'entrée standard porte la réponse à la confirmation du contexte (CONFIRM,
+# « fake-ctx » par défaut, nom que le faux kubectl renvoie).
 run_case() {
   local ns="$1" dir="$2"
   shift 2
   reset_case
   status=0
   env PATH="$TMP/bin:$PATH" "$@" \
-    bash "$TMP/tools/mcp-client-register.sh" "$ns" "$dir" > "$TMP/out" 2>&1 || status=$?
+    bash "$TMP/tools/mcp-client-register.sh" "$ns" "$dir" \
+    < <(printf '%s\n' "${CONFIRM-fake-ctx}") > "$TMP/out" 2>&1 || status=$?
 }
 
 calls() { cat "$FAKE_DIR/calls"; }
@@ -158,25 +167,99 @@ run_case preprod "$VALUES" FAKE_IMAGE=
 check "IMAGE vide : arrêt avant create, aucune suppression" stopped_untouched
 
 run_case preprod "$VALUES" FAKE_CREATE_EXIT=1
-create_failed() { [ "$status" -ne 0 ] && [ "$(count 'delete configmap')" -eq 1 ] && [ "$(count RUNJOB)" -eq 0 ]; }
-check "create en échec : une seule suppression (préalable), pas de run-job" create_failed
+create_failed() { [ "$status" -ne 0 ] && [ "$(count 'delete configmap')" -eq 2 ] && [ "$(count RUNJOB)" -eq 0 ]; }
+check "create en échec : suppression préalable puis nettoyage (--ignore-not-found), pas de run-job" create_failed
 
 run_case preprod "$VALUES" FAKE_RUNJOB_EXIT=3
 runjob_failed() { [ "$status" -eq 3 ] && [ "$(count 'delete configmap')" -eq 2 ]; }
 check "run-job en échec (3) : statut 3, ConfigMap supprimée" runjob_failed
 
+# --- Fichiers ordinaires seulement (S4-6) -------------------------------------
+bad="$TMP/bad-link"; cp -r "$VALUES" "$bad"; rm "$bad/name"; ln -s "$VALUES/name" "$bad/name"
+run_case preprod "$bad"
+check "lien symbolique à la place d'un fichier : statut 2, aucun appel" refused_before_kubectl
+
+bad="$TMP/bad-dir"; cp -r "$VALUES" "$bad"; rm "$bad/name"; mkdir "$bad/name"; : > "$bad/name/x"
+run_case preprod "$bad"
+check "dossier à la place d'un fichier : statut 2, aucun appel" refused_before_kubectl
+
+bad="$TMP/bad-big"; cp -r "$VALUES" "$bad"; head -c 4097 /dev/zero | tr '\0' 'a' > "$bad/name"
+run_case preprod "$bad"
+check "fichier de plus de 4 Kio : statut 2, aucun appel" refused_before_kubectl
+
+mkdir -p "$TMP/work"; cp -r "$VALUES" "$TMP/work/-t"
+( cd "$TMP/work" && run_case preprod "-t" && cp "$TMP/out" "$TMP/out.dash" && echo "$status" > "$TMP/status.dash" ) || true
+dash_ok() { [ "$(cat "$TMP/status.dash")" -eq 0 ]; }
+status=$(cat "$TMP/status.dash")
+check "dossier nommé « -t » : accepté" dash_ok
+
+# --- Confirmation du contexte (S4-7) -------------------------------------------
+ctx_shown() { grep -qF 'fake-ctx' "$TMP/out" && grep -qF 'preprod' "$TMP/out"; }
+run_case preprod "$VALUES"
+check "le contexte et le namespace sont affichés" ctx_shown
+no_write() { [ "$status" -eq 2 ] && [ "$(count 'delete|create|RUNJOB|get ')" -eq 0 ]; }
+CONFIRM=autre-contexte run_case preprod "$VALUES"
+check "contexte mal retapé : statut 2, aucune écriture ni lecture" no_write
+CONFIRM='' run_case preprod "$VALUES"
+check "réponse vide : statut 2, aucune écriture" no_write
+reset_case; status=0
+env PATH="$TMP/bin:$PATH" bash "$TMP/tools/mcp-client-register.sh" preprod "$VALUES" < /dev/null > "$TMP/out" 2>&1 || status=$?
+check "entrée fermée : statut 2, aucune écriture" no_write
+# Bloc collé (préprod puis prod) : la ligne suivante est lue comme réponse.
+reset_case; status=0
+printf '%s\n' "env PATH=x bash $TMP/tools/mcp-client-register.sh prod $VALUES" | env PATH="$TMP/bin:$PATH" \
+  bash "$TMP/tools/mcp-client-register.sh" preprod "$VALUES" > "$TMP/out" 2>&1 || status=$?
+check "bloc collé : la ligne suivante n'est pas le contexte, échec sûr" no_write
+
+# --- ConfigMap : signal pendant le create (S4-5) -------------------------------
+reset_case
+status="$(FAKE_CREATE_SLEEP=30 PATH="$TMP/bin:$PATH" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK=create-started \
+  python3 -I - <<'PY'
+import os, signal, subprocess, time
+p = subprocess.Popen(["bash", os.environ["TMP_SCRIPT"], "preprod", os.environ["VALUES"]],
+                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+p.stdin.write(b"fake-ctx\n"); p.stdin.close()
+marker = os.path.join(os.environ["FAKE_DIR"], os.environ["MARK"])
+for _ in range(100):
+    if os.path.exists(marker):
+        break
+    time.sleep(0.1)
+os.killpg(p.pid, signal.SIGINT)
+try:
+    print(p.wait(timeout=20))
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+    print("timeout")
+PY
+)"
+cm_after_create="$(awk '/create configmap/{c=NR} /delete configmap/{d=NR} END{print (d>c)?"yes":"no"}' "$FAKE_DIR/calls")"
+if [ "$status" = 130 ] && [ "$cm_after_create" = yes ]; then
+  pass "signal pendant create : la ConfigMap est supprimée après coup"
+else
+  fail "signal pendant create : la ConfigMap est supprimée après coup" "statut $status ; appels : $(tr '\n' '|' < "$FAKE_DIR/calls")"
+fi
+
 # --- SIGINT pendant run-job ---------------------------------------------------
 reset_case
-status="$(FAKE_RUNJOB_SLEEP=30 PATH="$TMP/bin:$PATH" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" \
+status="$(FAKE_RUNJOB_SLEEP=30 FAKE_DELETE_SLEEP=2 PATH="$TMP/bin:$PATH" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" \
   python3 -I - <<'PY'
 import os, signal, subprocess, time
 # Nouvelle session : le script et son faux run-job forment un groupe, comme
 # sous le terminal ; killpg imite le Ctrl-C (un `&` simple ferait ignorer SIGINT).
 p = subprocess.Popen(["bash", os.environ["TMP_SCRIPT"], "preprod", os.environ["VALUES"]],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=open(os.path.join(os.environ["FAKE_DIR"], "stderr"), "wb"),
+                     start_new_session=True)
+p.stdin.write(b"fake-ctx\n"); p.stdin.close()
 marker = os.path.join(os.environ["FAKE_DIR"], "started")
 for _ in range(100):
     if os.path.exists(marker):
+        break
+    time.sleep(0.1)
+os.killpg(p.pid, signal.SIGINT)
+# Second signal pendant l'arrêt du Job : ne doit pas relancer l'arrêt.
+marker2 = os.path.join(os.environ["FAKE_DIR"], "delete-job-started")
+for _ in range(100):
+    if os.path.exists(marker2):
         break
     time.sleep(0.1)
 os.killpg(p.pid, signal.SIGINT)
@@ -195,10 +278,20 @@ if [ -n "$job_stop" ] && [ -n "$cm_last" ] && [ "$job_stop" -lt "$cm_last" ]; th
 else
   fail "SIGINT : le Job est arrêté avant la suppression de la ConfigMap" "appels : $(tr '\n' '|' < "$FAKE_DIR/calls")"
 fi
-if grep -qF 'delete job backend-mcp-client-register --ignore-not-found --wait' "$FAKE_DIR/calls"; then
-  pass "SIGINT : arrêt du Job avec --wait"
+if grep -qF 'delete job backend-mcp-client-register --ignore-not-found --cascade=foreground --wait=true --timeout=90s' "$FAKE_DIR/calls"; then
+  pass "SIGINT : arrêt du Job au premier plan (cascade=foreground, timeout)"
 else
-  fail "SIGINT : arrêt du Job avec --wait" "appels : $(tr '\n' '|' < "$FAKE_DIR/calls")"
+  fail "SIGINT : arrêt du Job au premier plan (cascade=foreground, timeout)" "appels : $(tr '\n' '|' < "$FAKE_DIR/calls")"
+fi
+if [ "$(grep -cF 'delete job' "$FAKE_DIR/calls")" -eq 1 ]; then
+  pass "SIGINT : un second signal ne ré-entre pas dans l'arrêt"
+else
+  fail "SIGINT : un second signal ne ré-entre pas dans l'arrêt" "appels : $(tr '\n' '|' < "$FAKE_DIR/calls")"
+fi
+if grep -qiF 'incertaine' "$FAKE_DIR/stderr" && grep -qF 'backoffice' "$FAKE_DIR/stderr"; then
+  pass "SIGINT : issue déclarée incertaine, vérification au backoffice demandée"
+else
+  fail "SIGINT : issue déclarée incertaine" "stderr : $(head -c 300 "$FAKE_DIR/stderr")"
 fi
 if [ -s "$FAKE_DIR/cm-dir" ] && [ ! -e "$(cat "$FAKE_DIR/cm-dir")" ]; then
   pass "SIGINT : répertoire temporaire supprimé"

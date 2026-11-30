@@ -41,6 +41,9 @@ détail des jobs.
    kubectl get ingress -A -o json | jq -r '.items[] | select(.metadata.annotations // {} | keys
      | any(test("proxy-(request-buffering|body-size)|snippet"))) | "\(.metadata.namespace)/\(.metadata.name)"'
    ```
+   Ces commandes ne lisent que le préfixe `nginx.ingress.kubernetes.io/` : vérifier aussi que le
+   contrôleur tourne avec ce préfixe (`--annotations-prefix`) et que sa ConfigMap ne porte ni
+   `server-snippet`, `http-snippet` ni `location-snippet` (voir la §2bis).
 3. **Installer cert-manager** + un `ClusterIssuer` nommé `letsencrypt` (référencé
    par l'annotation `cert-manager.io/cluster-issuer` de l'Ingress) : gère les
    certificats TLS Let's Encrypt automatiquement. Les challenges HTTP-01 passent
@@ -640,6 +643,11 @@ kubectl get ingress -A -o json | jq -r '
         | $head + [(.pathType // "-"), (.path // "-")] ]
   | .[] | @tsv'
 ```
+
+**Limite de la commande** : elle ne lit que le préfixe `nginx.ingress.kubernetes.io/`. L'opérateur
+vérifie aussi que le contrôleur tourne avec ce préfixe (pas d'`--annotations-prefix` différent dans
+ses arguments) et que sa ConfigMap globale (`ingress-nginx-controller`) ne porte ni `server-snippet`,
+ni `http-snippet`, ni `location-snippet`, et garde `allow-snippet-annotations` à `false`.
 
 Sortie attendue, calculée hors ligne sur le rendu `kubectl kustomize k8s/overlays/preprod`
 (les quatre Ingress de l'overlay, sans cluster) : huit lignes, séparées par des tabulations
@@ -2264,22 +2272,40 @@ ferait supprimer par le `trap` la ConfigMap d'un autre opérateur. Le script s'e
 # 1. Un dossier privé, hors du dépôt, avec les trois fichiers (valeurs d'exemple : à remplacer).
 #    `client-id` et `name` : UNE ligne non vide chacun (le Job refuse davantage) ;
 #    `redirect-uris` : une URI par ligne, 1 à 10.
-umask 077
 dir="$(mktemp -d)"
 printf '%s' 'client.example' > "$dir/client-id"
 printf '%s' 'Client Example' > "$dir/name"
 printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"
 
-# 2. La préprod d'abord, puis la prod.
+# 2. La préprod d'abord. Le script affiche le contexte kubectl et le namespace,
+#    puis demande de retaper le nom du contexte : le faire, ne rien coller derrière.
 tools/mcp-client-register.sh preprod "$dir"
-tools/mcp-client-register.sh prod "$dir"
+```
 
-# 3. Effacer le dossier.
+`mktemp -d` crée le dossier en `700` sans toucher au `umask` du shell de l'opérateur (un `umask 077`
+lancé à la main resterait actif après la procédure, sur tous ses fichiers suivants).
+
+**Vérifier la préprod avant d'aller plus loin** : statut de sortie `0`, le client visible dans le
+backoffice de préprod (identifiant, nom, URI de redirection), et, si le client le permet, une
+connexion de bout en bout sur la préprod. Seulement ensuite, **dans un second temps**, la prod
+(même dossier, même confirmation du contexte) :
+
+```bash
+# 3. La prod, après la vérification de la préprod ; puis effacer le dossier.
+tools/mcp-client-register.sh prod "$dir"
 rm -rf "$dir"
 ```
 
-Le script refuse (statut 2, avant tout appel au cluster) un namespace autre que `preprod` ou `prod`,
-un dossier absent et l'absence ou la vacuité de l'un des trois fichiers ; il arrête sans rien
+Les deux appels ne se collent jamais dans un même bloc : le script lit la confirmation du contexte
+sur l'entrée standard, donc la ligne suivante d'un bloc collé serait lue comme réponse et le script
+refuserait (statut 2, rien d'écrit) ; la séparation en deux étapes rend ce refus voulu. La
+confirmation existe parce que le namespace est en liste fermée mais que le cluster est celui du
+contexte **courant** de `kubectl` (un minikube de formation, par exemple).
+
+Le script refuse (statut 2, avant toute écriture) un namespace autre que `preprod` ou `prod`,
+un dossier absent, un des trois fichiers absent, vide, de plus de 4 Kio, ou qui n'est pas un fichier
+ordinaire (lien symbolique, dossier), et un contexte `kubectl` dont le nom n'est pas retapé à
+l'identique (entrée vide ou fermée comprise) ; il arrête sans rien
 supprimer si la lecture du Job échoue autrement que par NotFound (Forbidden, API injoignable) ou si
 un Job `backend-mcp-client-register` est encore actif ; il refuse une image du déploiement `backend`
 vide, avant de rien écrire. Seuls les trois fichiers sont copiés dans un répertoire privé puis versés
@@ -2293,8 +2319,13 @@ verrou côté cluster n'est disponible à ce prix (le `create` d'un objet nommé
 la ConfigMap porte déjà le nom du Job). La procédure est celle d'un seul opérateur, rare (un client
 enregistré à la main) : se coordonner à l'oral, et relire la sortie du Job (`logs`) pour vérifier
 l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe du terminal) ou un
-SIGTERM arrête d'abord le Job (`kubectl delete job … --wait`, une fois `run-job.sh` lancé), puis supprime
-le répertoire des valeurs et la ConfigMap, et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
+SIGTERM arrête d'abord le Job au premier plan (`kubectl delete job … --cascade=foreground --wait=true
+--timeout=90s`, comme `tools/run-job.sh`, une fois `run-job.sh` lancé : le pod, qui survit jusqu'à
+30 s, peut sinon encore enregistrer le client ; un second signal est ignoré pendant cet arrêt), puis
+déclare l'issue incertaine sur stderr (vérifier dans le backoffice si le client a été enregistré),
+supprime
+le répertoire des valeurs et la ConfigMap (le drapeau est posé avant le `create`, un signal reçu pendant
+celui-ci ne la laisse donc pas sur le cluster), et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
 sous un pod qui tourne le laisserait en `FailedMount` jusqu'à `activeDeadlineSeconds` et ferait refuser
 le rejeu (« Job encore actif »). Un signal envoyé au seul script n'agit qu'à la fin de la commande en
 cours, bash différant le `trap` ; un SIGKILL ou une coupure du terminal laissent la ConfigMap, et la
