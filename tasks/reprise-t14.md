@@ -120,7 +120,11 @@
     fournisseur `numericOrDashStepsUnderAnEmptyNonListField` ; `RedirectableUrlMatcher` non simulé ; corps lent < 64 Kio
     retarde la sonde de 15 s au plus ; un 404 avec U+001E dans un en-tête échoue (échec fermé voulu).
   **Relecture de la série 7 close** (point fixe de la suivante : `ce6da77c`).
-- **Série de corrections 8, en cours** : H1 (opus, cran gardé de G1) `tools/mcp-client-register.sh`, son test,
+- **Série de corrections 8, en cours** : H1 **fait** (`c8e90376`..`c25c63d9`, 8 commits, 74 `ok`, `run-job.test.sh`
+  vert, vérifié par le fil principal). Questions ouvertes de H1 (comportement gardé) : SIGTERM au seul PID pendant
+  `run-job.sh` supprime un Job réussi et dit « incertaine » (`on_signal` doit-il relire le Job ?) ; la piste (a) peut
+  supprimer un Job terminé et ajouter ~100 s au signal ; fonctions exportées sous un nom de commande non corrigées
+  (`declare -Fx` conseillé). H2 lancé ensuite. Détail d'origine : H1 (opus, cran gardé de G1) `tools/mcp-client-register.sh`, son test,
   `k8s/README.md` : l'important (`started`/`cm` après échec de `run-job.sh`), S7-1, S7-2, S7-3, S7-4 (message si
   interrompu), S7-5 + `env -u BASH_ENV` et promesse réduite à kubectl, S7-6 (README : SIGTERM au groupe), contexte cité
   dans `manual_delete`. H2 (sonnet) `tools/audit-prod.sh` (`local -x` réduit à `LC_ALL`), son test,
