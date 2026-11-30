@@ -42,7 +42,10 @@
 #      Le nettoyage ne supprime la ConfigMap que si c'est la nôtre : même uid,
 #      ou, uid inconnu (create interrompu ou en échec), notre gestionnaire
 #      parmi les siens. Jamais de décision sur le texte d'une erreur : un
-#      `create` en conflit laisse la ConfigMap de l'autre opérateur en place ;
+#      `create` en conflit laisse la ConfigMap de l'autre opérateur en place.
+#      Un signal pendant le `create`, ConfigMap encore introuvable au
+#      nettoyage : la commande de suppression est donnée à titre préventif
+#      (la requête peut être traitée après coup) ;
 #   5. tools/run-job.sh (300 s, sous les 360 s d'activeDeadlineSeconds), le
 #      kubectl épinglé passé par le PATH ET par RUN_JOB_KUBECTL /
 #      WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT forcé au wait-rollout.sh du dépôt,
@@ -181,6 +184,7 @@ kq() { kc --request-timeout=20s "$@"; }
 
 cm=0       # 1 dès que ce script tente le `create` : le nettoyage vérifie alors à qui est la ConfigMap
 cm_uid=""  # uid de la ConfigMap créée, lu sur la sortie du `create` quand il aboutit
+interrupted=0  # 1 dès qu'un signal arrête le script (on_signal)
 started=0  # 1 tant que l'état du Job n'est pas établi (jusqu'au retour de run-job.sh en succès, ou jusqu'à la décision après un échec)
 # Gestionnaire de champs propre à ce lancement (managedFields de l'objet créé) :
 # il désigne notre ConfigMap même quand un signal coupe le `create` avant que
@@ -206,7 +210,15 @@ release_configmap() {
     echo "mcp-client-register.sh : lecture de la ConfigMap impossible ; laissée en place. Si c'est la nôtre, une fois le Job parti : $manual_delete" >&2
     return 0
   fi
-  [ -n "$live" ] || return 0
+  if [ -z "$live" ]; then
+    # Un `create` coupé par un signal avant sa réponse a pu partir quand même :
+    # traité après cette lecture, il poserait une ConfigMap que personne ne voit.
+    # Hors signal, un `create` en échec n'a rien créé : rien à dire.
+    if [ "$interrupted" -ne 0 ] && [ -z "$cm_uid" ]; then
+      echo "mcp-client-register.sh : ConfigMap introuvable, mais le create a été interrompu ; si une ConfigMap mcp-client-register apparaît (requête traitée après coup) : $manual_delete" >&2
+    fi
+    return 0
+  fi
   uid="${live%% *}"
   managers=" ${live#* } "
   if [ -n "$cm_uid" ]; then
@@ -233,6 +245,7 @@ cleanup() {
 on_signal() {
   # Un second signal ne doit pas ré-entrer pendant l'arrêt du Job.
   trap '' INT TERM
+  interrupted=1
   if [ "$started" -ne 0 ]; then
     # Borne réelle : --timeout=90s côté suppression, --request-timeout=100s
     # côté requête ; environ 100 s, pas 90.

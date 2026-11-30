@@ -22,6 +22,9 @@
 #     (elle n'est pas la nôtre) et run-job n'est pas lancé ; le nettoyage ne
 #     supprime que la ConfigMap de notre uid ou de notre gestionnaire de
 #     champs (série 7, S6-A) — le faux kubectl simule l'état du serveur ;
+#   - SIGINT pendant le `create`, ConfigMap encore introuvable : commande de
+#     suppression donnée à titre préventif ; rien de tel pour un `create` en
+#     échec non interrompu (S7-4) ;
 #   - run-job en échec : ConfigMap laissée si le Job relu est actif ou
 #     illisible (S6-B) ;
 #   - RUN_JOB_KUBECTL, WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT, WAIT_ROLLOUT_SLEEP,
@@ -102,7 +105,9 @@ case " $* " in
     case "$all" in *"--field-manager="*) manager="${all##*--field-manager=}"; manager="${manager%% *}" ;; esac
     # Côté serveur, la ConfigMap existe dès que le create est accepté, avant le
     # retour de kubectl : uid et gestionnaires, tels que `get` les lira.
-    [ "${FAKE_CREATE_EXIT:-0}" -ne 0 ] || printf '%s %s' "${FAKE_CM_UID:-uid-nous}" "$manager" > "$FAKE_DIR/cm-live"
+    # FAKE_CREATE_LATE : la requête n'est pas encore traitée quand le nettoyage
+    # relit (elle le sera après coup, hors de vue du script).
+    [ "${FAKE_CREATE_EXIT:-0}" -ne 0 ] || [ -n "${FAKE_CREATE_LATE:-}" ] || printf '%s %s' "${FAKE_CM_UID:-uid-nous}" "$manager" > "$FAKE_DIR/cm-live"
     [ -z "${FAKE_CREATE_SLEEP:-}" ] || sleep "$FAKE_CREATE_SLEEP"
     [ "${FAKE_CREATE_EXIT:-0}" -eq 0 ] || { printf '%s\n' "${FAKE_CREATE_ERR:-}" >&2; exit "$FAKE_CREATE_EXIT"; }
     # -o jsonpath={.metadata.uid} : l'uid de l'objet créé, sur stdout.
@@ -240,6 +245,8 @@ check "IMAGE vide : arrêt avant create, aucune suppression" stopped_untouched
 run_case preprod "$VALUES" FAKE_CREATE_EXIT=1 FAKE_CREATE_ERR='error: connection reset'
 create_failed() { [ "$status" -eq 1 ] && [ "$(count 'delete configmap')" -eq 1 ] && [ "$(count RUNJOB)" -eq 0 ]; }
 check "create en échec (rien de créé) : seule la suppression préalable, pas de run-job" create_failed
+no_late_cm_warning() { ! grep -qF 'apparaît' "$TMP/out"; }
+check "create en échec non interrompu : pas d'avertissement « si une ConfigMap apparaît »" no_late_cm_warning
 
 # Conflit, avec le message que kubectl 1.35 écrit vraiment (sans « AlreadyExists ») :
 # la ConfigMap est celle d'un autre opérateur, jamais supprimée par nous.
@@ -616,6 +623,17 @@ copy_interrupted() {
     && [ ! -s "$FAKE_DIR/calls" ]
 }
 check "Ctrl-C pendant la copie (dd bloqué) : arrêt immédiat, ni « copie impossible » ni appel kubectl" copy_interrupted
+
+# --- Série 8 (S7-4) : Ctrl-C pendant le `create`, ConfigMap encore introuvable ---
+# La requête peut être traitée après coup : la commande de suppression est
+# donnée à titre préventif.
+signal_run create-started FAKE_CREATE_SLEEP=30 FAKE_CREATE_LATE=1
+create_cut_warned() {
+  [ "$status" = 130 ] && grep -qF 'apparaît' "$FAKE_DIR/stderr" \
+    && grep -qF 'delete configmap mcp-client-register' "$FAKE_DIR/stderr" \
+    && [ "$(count 'delete configmap')" -eq 1 ]
+}
+check "Ctrl-C pendant le create, ConfigMap introuvable : commande préventive, rien supprimé" create_cut_warned
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."
