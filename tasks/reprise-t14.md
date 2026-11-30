@@ -161,9 +161,20 @@
   README (TERM, borne « 20 s par requête, une découverte en ajoute »). `a56ab045` : commentaire de la clé entière
   dans `PreprodBasicAuthScopeTest`. Rouges avant correction (3 cas), verts après ; `run-job.test.sh`, shellcheck
   complet, `PreprodBasicAuthScopeTest` verts.
-  **Prochaine action** : relire la série 10 (`/code-review medium diff 1ab76061...HEAD`), puis Tasks 4A, 4B, 5
-  (relues en une série), 6A, 6B, relectures complètes (point fixe `08589274`), PR vers la mère, fusion quand tout
-  est vert.
+  **Série 10 relue** (`/code-review medium diff 1ab76061...HEAD`) : 6 constats (1 important, stderr de kubectl dans
+  le tube cassé ; 1 préexistant, lien vers le script lui-même ; 4 nits), tous corrigés en série 11.
+- **Série de corrections 11, écrite** (fil principal, `cd4da6e9`) : stderr des `delete` d'arrêt et de libération
+  relu par `$(… 2>&1 > /dev/null)`, puis relayé par bash ; `trap '' INT TERM HUP PIPE` au nettoyage ; `ROOT` par
+  `readlink -f` du script, en échec fermé ; en-tête (INT et HUP vont au bout, pas TERM). Tests : `go_warn`
+  (`FAKE_GO_WARN`), `signal_run -r`, second TERM pendant l'arrêt du Job, statut 0 après un signal au nettoyage,
+  erreur de kubectl relayée, lien vers le script. Rouges avant correction (2 cas), verts après (104 `ok`, aussi
+  sous un TMPDIR lié) ; `run-job.test.sh`, shellcheck complet, `back-style-fix` verts.
+- **Task 4A, faite** (`45a7719b`, agent sonnet) : bloc `connection` de `ConnectAssistantContent` (FR/EN),
+  `neverServed` et `privacy.text` réécrits, 8 tests (rouges puis verts), fixture `usePortfolioContent.spec.ts`
+  complétée ; `make front-test`, `front-lint`, `front-build` verts, miroir backend vert.
+  **Prochaine action** : relire la série 11 (`/code-review medium diff fbf0b433...HEAD`, hors fichiers de 4A),
+  puis Tasks 4B, 5 (4A–5 relues en une série), 6A, 6B, relectures complètes (point fixe `08589274`), PR vers la
+  mère, fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
 
