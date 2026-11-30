@@ -422,18 +422,42 @@ probe_headers() {
 }
 # has_basic_challenge : lit probe_headers sur l'entrée standard ; vrai si une ligne WWW-Authenticate annonce Basic (casse ignorée)
 # comme schéma À N'IMPORTE QUELLE POSITION de la liste (`Bearer …, Basic realm="…"` compris). Les valeurs entre guillemets sont
-# vidées d'abord : « Basic » dans un `realm="a, Basic b"` n'est pas un schéma. Un paramètre `basic=…` n'est pas un schéma non plus.
+# vidées d'abord, comme quoted-string de la RFC 9110 (`"([^"\\]|\\.)*"` : un `\"` ne ferme pas la chaîne) : « Basic » dans un
+# `realm="a, Basic b"` ou après un `error="x\""` ne se lit pas de travers. Un paramètre `basic=…` n'est pas un schéma non plus.
 has_basic_challenge() {
-  sed -E 's/"[^"]*"/""/g' | grep -qiE '^www-authenticate:([^,]*,)*[[:space:]]*basic([[:space:]]|,|$)'
+  sed -E 's/"([^"\\]|\\.)*"/""/g' | grep -qiE '^www-authenticate:([^,]*,)*[[:space:]]*basic([[:space:]]|,|$)'
+}
+
+# has_allow_method <méthode> : lit probe_headers sur l'entrée standard ; vrai si une ligne Allow (nom en toute casse) liste la méthode
+# comme jeton de la liste (`Allow: OPTIONS, POST`, blancs autour des jetons ignorés ; `POSTS` n'est pas `POST`).
+has_allow_method() {
+  grep -iE '^allow:' | sed -E 's/^[^:]*://' | tr ',' '\n' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g' | grep -qxF -- "$1"
+}
+# has_mcp_backend_marker : vrai si la réponse porte `Access-Control-Expose-Headers` listant `Mcp-Session-Id`, que le CORS du SDK MCP
+# (valeurs par défaut, le bundle n'y touche pas) pose sur toute réponse de /api/mcp, le 406 compris : aucun en-tête de nginx ni du frontend.
+has_mcp_backend_marker() {
+  grep -qiE '^access-control-expose-headers:.*mcp-session-id'
 }
 
 check_preprod_basic_scope() {
-  [ "$audit_carries_basic_auth" = 1 ] || return 0
+  if [ "$audit_carries_basic_auth" != 1 ]; then
+    # Sur la préprod, ne pas porter la Basic Auth rend la section sans objet MAIS l'audit aveugle : échec, jamais un saut silencieux
+    # (la Pipeline la pose pour la préprod). Le nom de la variable est dans l'en-tête de tools/lib/smoke-http.sh, pas ici.
+    case "$DOMAIN" in
+      preprod.*)
+        section "Portée de la Basic Auth de préprod (attendu : 401 + défi Basic, sans identifiant)"
+        printf '  \033[31mECHEC\033[0m   hôte de préprod audité sans Basic Auth portée : la portée ne peut pas être prouvée   <-- poser la variable de la Basic Auth (couple utilisateur:mot de passe, voir tools/lib/smoke-http.sh) !\n'
+        FAILURES=$((FAILURES + 1))
+        ;;
+    esac
+    return 0
+  fi
   section "Portée de la Basic Auth de préprod (attendu : 401 + défi Basic, sans identifiant)"
   local path headers code
-  # Les quatre derniers sont les voisins immédiats des chemins `Exact` de l'Ingress : ils restent derrière la Basic Auth.
+  # Du 6e au dernier : voisins immédiats des chemins `Exact` de l'Ingress (le préfixe, la barre finale, un suffixe, le parent) : ils restent derrière la Basic Auth.
   for path in / /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections \
-    /api/login_check /api/backoffice /api/mcp/ /api/oauth/token/ /api/oauth/tokenx; do
+    /api/login_check /api/backoffice /api/mcp/ /api/oauth/token/ /api/oauth/tokenx \
+    /api/oauth/revoke/ /api/oauth/revokex /api/mcpx /api/oauth /api/oauth/; do
     headers="$(probe_headers "${BASE}${path}")"
     code="$(head -n 1 <<< "$headers")"
     if [ "$code" = "401" ] && has_basic_challenge <<< "$headers"; then
@@ -464,6 +488,11 @@ check_mcp_oauth_transport() {
   #     /api/oauth/revoke 405 avec `Allow: POST` (routes POST seulement). Même code et mêmes routes en préprod/prod, derrière le
   #     nginx sidecar ; l'Ingress n'existe pas en dev, il ne change pas la réponse de l'application. `Allow` n'existe pas sur une
   #     page du frontend ni sur une 502 : il distingue le backend d'un 405 de passage.
+  #     Pour /api/mcp (406 sans `Allow`) : le marqueur est `Access-Control-Expose-Headers` listant `Mcp-Session-Id`, posé par le CORS du
+  #     SDK (défauts du bundle) sur toute réponse du SDK, 406 compris (mesuré en dev, même vendor dans l'image de prod) ; le `Content-Type`
+  #     (`text/plain`) et `X-Powered-By` ne servent pas (`expose_php = Off` en prod). LIMITE : un 406 d'un autre amont qui porterait
+  #     cet en-tête passerait ; l'en-tête vient du code du SDK, pas d'une conf nginx, donc un changement du SDK ou de `mcp.yaml` le
+  #     retire et fait échouer la sonde (à relire alors, pas à contourner).
   local want_status want_allow
   for path in /api/mcp /api/oauth/token /api/oauth/revoke; do
     want_status=405 want_allow=POST
@@ -476,16 +505,20 @@ check_mcp_oauth_transport() {
     elif has_basic_challenge <<< "$headers"; then
       printf '  \033[31mECHEC\033[0m   %s : défi WWW-Authenticate Basic reçu   <-- un client MCP ne sait pas y répondre !\n' "$path"
       FAILURES=$((FAILURES + 1))
-    elif [ "$code" != "$want_status" ] || { [ -n "$want_allow" ] && ! grep -qiE "^allow:[[:space:]]*${want_allow}\$" <<< "$headers"; }; then
+    elif [ "$code" != "$want_status" ] || { [ -n "$want_allow" ] && ! has_allow_method "$want_allow" <<< "$headers"; }; then
       printf '  \033[31mECHEC\033[0m   %s : HTTP %s%s   <-- attendu %s%s (réponse du backend) !\n' "$path" "${code:-?}" \
         "${want_allow:+ sans « Allow: $want_allow »}" "$want_status" "${want_allow:+ + Allow: $want_allow}"
+      FAILURES=$((FAILURES + 1))
+    elif [ "$path" = /api/mcp ] && ! has_mcp_backend_marker <<< "$headers"; then
+      printf '  \033[31mECHEC\033[0m   %s : HTTP %s sans le marqueur du backend (Access-Control-Expose-Headers : Mcp-Session-Id)   <-- pas la réponse du SDK MCP !\n' "$path" "$code"
       FAILURES=$((FAILURES + 1))
     else
       printf '  \033[32mOK\033[0m      %s : aucun défi Basic, HTTP %s (réponse du backend)\n' "$path" "$code"
     fi
   done
   # (b) http:// -> 308 https://<même hôte><même chemin>.
-  for path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth /api/oauth/token; do
+  for path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth \
+    /api/mcp /api/oauth/token /api/oauth/revoke; do
     probe="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' "http://${DOMAIN}${path}")"
     read -r code target <<< "$probe"
     expected="https://${DOMAIN}${path}"

@@ -59,7 +59,7 @@ if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
   while IFS='|' read -r r_url r_code r_redirect r_header; do
     # Un appel qui porte `-H` (la sonde du défi Bearer) se cherche sous `URL#H` : la même URL rend autre chose avec et sans en-tête.
     want="${!#}"
-    for arg in "$@"; do [ "$arg" = "-H" ] && want+="#H"; done
+    for arg in "$@"; do [ "$arg" = "-H" ] && { want+="#H"; break; }; done
     [ "$r_url" = "$want" ] || continue
     r_header="${r_header//@@/$'\r\n'}"
     dump_target="" write_format=""
@@ -112,7 +112,7 @@ run_audit() {
   mkdir -p "$TMP/$name.tmpdir"
   set +e
   LC_ALL=C FAKE_CALLS="$TMP/$name.calls" TMPDIR="$TMP/$name.tmpdir" PATH="$TMP/bin:$PATH" \
-    "$@" "${RUN_SCRIPT:-$TMP/$name/tools/audit-prod.sh}" example.invalid >"$TMP/$name.out" 2>"$TMP/$name.err"
+    "$@" "${RUN_SCRIPT:-$TMP/$name/tools/audit-prod.sh}" "${AUDIT_TEST_DOMAIN:-example.invalid}" >"$TMP/$name.out" 2>"$TMP/$name.err"
   rc=$?
   set -e
 }
@@ -295,6 +295,8 @@ while IFS= read -r line; do
       | https://example.invalid/api/oauth/consent | https://example.invalid/api/me/mcp-connections \
       | https://example.invalid/api/login_check | https://example.invalid/api/backoffice | https://example.invalid/api/mcp/ \
       | https://example.invalid/api/oauth/token/ | https://example.invalid/api/oauth/tokenx \
+      | https://example.invalid/api/oauth/revoke/ | https://example.invalid/api/oauth/revokex | https://example.invalid/api/mcpx \
+      | https://example.invalid/api/oauth | https://example.invalid/api/oauth/ \
       | https://example.invalid/api/mcp | https://example.invalid/api/oauth/token | https://example.invalid/api/oauth/revoke) continue ;;
   esac
   [ -n "$line" ] && ! has_k <<< "$line" && without_k+="$line | "
@@ -626,23 +628,29 @@ BEARER_CHALLENGE="WWW-Authenticate: Bearer resource_metadata=\"$B/.well-known/oa
 SCOPE_SECTION='Portée de la Basic Auth de préprod'
 TRANSPORT_SECTION='Chemins machine de la connexion MCP'
 # nominal_responses : ce que répondent la préprod et le serveur quand tout est comme promis.
+# Les chemins de 6quater (liste fermée) : la SPA, le compte, puis les voisins immédiats des chemins `Exact` de l'Ingress.
+SCOPE_PATHS="/ /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections /api/login_check /api/backoffice \
+/api/mcp/ /api/oauth/token/ /api/oauth/tokenx /api/oauth/revoke/ /api/oauth/revokex /api/mcpx /api/oauth /api/oauth/"
+# Les trois chemins machine : mêmes sondes (a) et (b).
+MACHINE_PATHS="/api/mcp /api/oauth/token /api/oauth/revoke"
 nominal_responses() {
   local path
-  for path in / /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections /api/login_check /api/backoffice /api/mcp/ /api/oauth/token/ /api/oauth/tokenx; do
+  for path in $SCOPE_PATHS; do
     printf '%s|401||WWW-Authenticate: Basic realm="preprod"\n' "$B$path"
   done
   # Statuts mesurés en dev le 2026-11-30 (GET anonyme sans en-tête, nginx du dev sur :8080) : 406 sur /api/mcp, 405 + `Allow: POST` sur les deux POST.
-  printf '%s|406||Content-Type: text/plain\n' "$B/api/mcp"
+  printf '%s|406||Content-Type: text/plain@@Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate\n' "$B/api/mcp"
   printf '%s|401||%s\n' "$B/api/mcp#H" "$BEARER_CHALLENGE"
   printf '%s|405||Allow: POST\n' "$B/api/oauth/token"
   printf '%s|405||Allow: POST\n' "$B/api/oauth/revoke"
-  for path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth /api/oauth/token; do
+  for path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth $MACHINE_PATHS; do
     printf '%s|308|%s|Location: %s\n' "$H$path" "$B$path" "$B$path"
   done
 }
 # with_response <fichier> <URL> <ligne> : le fichier de réponses, la ligne de l'URL remplacée par `<ligne>` (`URL|CODE|REDIRECT|EN-TÊTE`).
 with_response() {
-  awk -F'|' -v url="$2" -v line="$3" '$1 == url { print line; next } { print }' "$1"
+  # La ligne passe par l'environnement : `awk -v` interpréterait les `\"` du texte.
+  LINE="$3" awk -F'|' -v url="$2" '$1 == url { print ENVIRON["LINE"]; next } { print }' "$1"
 }
 # section_of <nom> <titre> : les lignes de la sortie de l'audit sous le titre de section, jusqu'à la suivante.
 section_of() {
@@ -683,7 +691,7 @@ nominal_responses > "$TMP/responses.nominal"
 # Préprod : 401 Basic sur le consentement, l'autorisation, le compte et la SPA.
 audit_with_responses scope-ok "$TMP/responses.nominal"
 expect_clean scope-ok "$SCOPE_SECTION" "préprod : 401 Basic sur le consentement, l'autorisation, le compte et la SPA"
-for scope_path in / /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections /api/login_check /api/backoffice /api/mcp/ /api/oauth/token/ /api/oauth/tokenx; do
+for scope_path in $SCOPE_PATHS; do
   with_response "$TMP/responses.nominal" "$B$scope_path" "$B$scope_path|200||" > "$TMP/responses.scope-200"
   audit_with_responses "scope-200" "$TMP/responses.scope-200"
   expect_failure_naming scope-200 "$SCOPE_SECTION" "$scope_path" "préprod : un 200 sur $scope_path (sans Basic) fait échouer l'audit et nomme le chemin"
@@ -696,7 +704,7 @@ expect_failure_naming scope-bearer "$SCOPE_SECTION" "/api/oauth/consent" "prépr
 # Prod : aucune sonde de Basic Auth (pas de Basic Auth portée), et la section n'est pas écrite.
 audit_with_responses scope-prod "$TMP/responses.nominal" sans
 scope_prod_calls=""
-for scope_path in / /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections /api/login_check /api/backoffice /api/mcp/ /api/oauth/token/ /api/oauth/tokenx; do
+for scope_path in $SCOPE_PATHS; do
   scope_prod_calls+="$(probe_calls scope-prod "$B$scope_path")"
 done
 if [ -s "$TMP/scope-prod.calls" ] && [ -z "$scope_prod_calls" ] && [ -z "$(section_of scope-prod "$SCOPE_SECTION")" ]; then
@@ -710,7 +718,7 @@ audit_with_responses transport-ok "$TMP/responses.nominal"
 expect_clean transport-ok "$TRANSPORT_SECTION" "chemins machine : aucun défi Basic, 308 vers https://, défi Bearer exact (préprod)"
 audit_with_responses transport-prod "$TMP/responses.nominal" sans
 expect_clean transport-prod "$TRANSPORT_SECTION" "chemins machine : les mêmes contrôles contre la prod, sans Basic Auth"
-for machine_path in /api/mcp /api/oauth/token /api/oauth/revoke; do
+for machine_path in $MACHINE_PATHS; do
   with_response "$TMP/responses.nominal" "$B$machine_path" "$B$machine_path|401||WWW-Authenticate: Basic realm=\"preprod\"" > "$TMP/responses.machine-basic"
   audit_with_responses machine-basic "$TMP/responses.machine-basic"
   expect_failure_naming machine-basic "$TRANSPORT_SECTION" "$machine_path" "chemins machine : un défi Basic sur $machine_path fait échouer l'audit"
@@ -721,7 +729,7 @@ audit_with_responses machine-case "$TMP/responses.machine-case"
 expect_failure_naming machine-case "$TRANSPORT_SECTION" "/api/oauth/token" "chemins machine : un défi « www-authenticate: basic » (casse) fait aussi échouer"
 
 # (a) exige le statut que le BACKEND rend (mesuré en dev) : un 404 du frontend, un 502 ou la SPA en 200 ne sont pas « sans défi Basic ».
-for machine_path in /api/mcp /api/oauth/token /api/oauth/revoke; do
+for machine_path in $MACHINE_PATHS; do
   for wrong in "404||Content-Type: text/html" "502||" "200||Content-Type: text/html"; do
     with_response "$TMP/responses.nominal" "$B$machine_path" "$B$machine_path|$wrong" > "$TMP/responses.machine-status"
     audit_with_responses machine-status "$TMP/responses.machine-status"
@@ -744,7 +752,7 @@ audit_with_responses machine-quoted "$TMP/responses.machine-quoted"
 expect_clean machine-quoted "$TRANSPORT_SECTION" "chemins machine : « Basic » dans un paramètre entre guillemets n'est pas un défi Basic"
 
 # http:// → 308 https:// sur les documents et le point de jeton.
-for http_path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth /api/oauth/token; do
+for http_path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth $MACHINE_PATHS; do
   with_response "$TMP/responses.nominal" "$H$http_path" "$H$http_path|200||" > "$TMP/responses.http-200"
   audit_with_responses http-200 "$TMP/responses.http-200"
   expect_failure_naming http-200 "$TRANSPORT_SECTION" "$http_path" "http:// : un 200 sur $http_path (au lieu de la 308) fait échouer l'audit"
@@ -777,6 +785,52 @@ with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||$BEARER
 audit_with_responses bearer-two "$TMP/responses.bearer-two"
 expect_failure_naming bearer-two "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer exact : un second WWW-Authenticate fait échouer l'audit"
 
+# Guillemet échappé (RFC 9110 : une quoted-string admet `\"`). Faux négatif : le Basic suit une valeur qui se termine par `\""` ;
+# faux positif : « Basic » reste DANS la valeur, dont le `\"` ne ferme pas la chaîne.
+with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||Allow: POST@@"'WWW-Authenticate: Bearer error="x\"", Basic realm="y"' > "$TMP/responses.machine-escaped"
+audit_with_responses machine-escaped "$TMP/responses.machine-escaped"
+expect_failure_naming machine-escaped "$TRANSPORT_SECTION" "défi WWW-Authenticate Basic" "chemins machine : un Basic qui suit une valeur à guillemet échappé (\\\") est vu et fait échouer"
+with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||Allow: POST@@"'WWW-Authenticate: Bearer realm="a\", Basic b"' > "$TMP/responses.machine-escaped2"
+audit_with_responses machine-escaped2 "$TMP/responses.machine-escaped2"
+expect_clean machine-escaped2 "$TRANSPORT_SECTION" "chemins machine : « Basic » dans une valeur à guillemet échappé n'est pas un défi Basic"
+
+# Allow : POST est un jeton d'une liste (espaces, casse du nom de l'en-tête) ; une liste sans POST échoue.
+for allow in 'Allow: OPTIONS, POST' 'Allow: POST ' 'allow:POST' 'ALLOW:  GET ,POST,HEAD'; do
+  with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||$allow" > "$TMP/responses.allow-list"
+  audit_with_responses allow-list "$TMP/responses.allow-list"
+  expect_clean allow-list "$TRANSPORT_SECTION" "chemins machine : « $allow » est admis (POST jeton d'une liste)"
+done
+for allow in 'Allow: GET, HEAD' 'Allow: POSTS' 'Allow: XPOST, OPTIONS'; do
+  with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||$allow" > "$TMP/responses.allow-bad"
+  audit_with_responses allow-bad "$TMP/responses.allow-bad"
+  expect_failure_naming allow-bad "$TRANSPORT_SECTION" "/api/oauth/token" "chemins machine : « $allow » (sans le jeton POST) fait échouer l'audit"
+done
+
+# /api/mcp : un 406 sans le marqueur du backend (en-tête CORS du SDK, `Mcp-Session-Id` exposé) n'est pas celui du backend.
+with_response "$TMP/responses.nominal" "$B/api/mcp" "$B/api/mcp|406||Content-Type: text/plain" > "$TMP/responses.mcp-nomarker"
+audit_with_responses mcp-nomarker "$TMP/responses.mcp-nomarker"
+expect_failure_naming mcp-nomarker "$TRANSPORT_SECTION" "/api/mcp" "chemins machine : un 406 sur /api/mcp sans le marqueur du backend (Mcp-Session-Id exposé) fait échouer l'audit"
+
+# 6quater n'est pas sautée en silence sur la préprod : sans la Basic Auth portée, un hôte `preprod.` fait ÉCHOUER la section ;
+# ailleurs (prod, hôte de test) rien ne change.
+copy_tools scope-skip reelle
+FAKE_CURL_RESPONSES="$TMP/responses.nominal" AUDIT_TEST_DOMAIN=preprod.example.invalid run_audit scope-skip
+expect_failure_naming scope-skip "$SCOPE_SECTION" "Basic Auth" "préprod sans Basic Auth portée : la section de portée échoue (pas de saut silencieux) et dit quoi poser"
+if [ -z "$(section_of scope-prod "$SCOPE_SECTION")" ]; then
+  pass "hôte non préprod sans Basic Auth : la section de portée reste muette (rien ne change)"
+else
+  fail "hôte non préprod sans Basic Auth" "$(section_of scope-prod "$SCOPE_SECTION")"
+fi
+
+# Le faux curl ne pose `#H` qu'UNE fois, quel que soit le nombre de -H de l'appel.
+printf '%s|200||X: y\n' 'https://example.invalid/deux#H' > "$TMP/responses.twoH"
+if FAKE_CALLS="$TMP/twoH.calls" FAKE_CURL_RESPONSES="$TMP/responses.twoH" "$TMP/bin/curl" -H 'A: 1' -H 'B: 2' -D - -o /dev/null https://example.invalid/deux > "$TMP/twoH.out" 2>/dev/null \
+   && grep -q 'X: y' "$TMP/twoH.out"; then
+  pass "faux curl : deux -H cherchent toujours URL#H (une seule fois)"
+else
+  fail "faux curl : deux -H" "sortie : $(cat "$TMP/twoH.out" 2>/dev/null)"
+fi
+
 # Pour tous ces runs : chaque appel part avec -q d'abord et des options de la liste, aucune sonde anonyme ne porte -K, --proto ni --noproxy,
 # et les sondes de la préprod (le run authentifié) sont bien parties.
 all_problems=""
@@ -785,8 +839,9 @@ for run in scope-ok scope-prod transport-ok transport-prod; do
   all_problems+="$(audit_call_problems "$run")"
 done
 for probe_url in "$B/" "$B/fr/oauth/consent" "$B/api/oauth/authorize" "$B/api/oauth/consent" "$B/api/me/mcp-connections" "$B/api/login_check" "$B/api/backoffice" "$B/api/mcp/" "$B/api/oauth/token/" "$B/api/oauth/tokenx" "$B/api/mcp" \
+  "$B/api/oauth/revoke/" "$B/api/oauth/revokex" "$B/api/mcpx" "$B/api/oauth" "$B/api/oauth/" \
   "$B/api/oauth/token" "$B/api/oauth/revoke" "$H/.well-known/oauth-protected-resource/api/mcp" \
-  "$H/.well-known/oauth-authorization-server/api/oauth" "$H/api/oauth/token"; do
+  "$H/.well-known/oauth-authorization-server/api/oauth" "$H/api/oauth/token" "$H/api/mcp" "$H/api/oauth/revoke"; do
   probes_seen="$(probe_calls scope-ok "$probe_url")"
   if [ -z "$probes_seen" ]; then
     anonymous_with_k+="aucun appel noté pour $probe_url | "

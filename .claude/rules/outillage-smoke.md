@@ -232,18 +232,27 @@ paths served without the Basic Auth). Both functions run after `check_oauth_meta
 (`CURL_OPTS_ANONYMOUS`, never `-K`, `--proto` or `--noproxy` by hand): the point is what a caller with no credential receives, and
 the Basic identifier would leave in clear on the `http://` probes.
 
-- **`check_preprod_basic_scope`** runs only when `audit_carries_basic_auth=1` (never on prod, which has no Basic Auth). One
+- **`check_preprod_basic_scope`** runs only when `audit_carries_basic_auth=1` (never on prod, which has no Basic Auth). **Never skipped
+  in silence on the preprod**: when the audited host starts with `preprod.` and the Basic Auth is not carried (the Pipeline sets it for
+  preprod), the section **fails** with a message saying to set the Basic Auth variable (the message cannot spell its name: the
+  `AUDIT_BASIC_AUTH` guard of `smoke-http.test.sh` is lexical; the name is in the library's header). Elsewhere nothing changes. One
   `-D - -o /dev/null` probe per path of a **closed list**: `/`, `/fr/oauth/consent`, `/api/oauth/authorize`, `/api/oauth/consent`,
-  `/api/me/mcp-connections`, then `/api/login_check`, `/api/backoffice`, `/api/mcp/`, `/api/oauth/token/` and
-  `/api/oauth/tokenx` (the immediate neighbours of the `Exact` paths, which must stay behind the Basic Auth). Failure when the
+  `/api/me/mcp-connections`, then `/api/login_check`, `/api/backoffice`, `/api/mcp/`, `/api/oauth/token/`,
+  `/api/oauth/tokenx`, `/api/oauth/revoke/`, `/api/oauth/revokex`, `/api/mcpx`, `/api/oauth` and `/api/oauth/` (the immediate
+  neighbours of the three `Exact` paths, symmetric: trailing slash, suffix, parent; they must stay behind the Basic Auth). Failure when the
   status is not 401 or no `WWW-Authenticate: Basic` challenge (case ignored, Basic as a scheme at any position of the list, quoted
-  values blanked first) arrives: the SPA, the consent page, the authorization endpoint and the account stay behind the Basic Auth,
+  values blanked first as RFC 9110 quoted-strings, `\"` included) arrives: the SPA, the consent page, the authorization endpoint and the account stay behind the Basic Auth,
   only the three machine paths are exempt. A path added to the Ingress is added to this list with its reason, never matched by prefix.
 - **`check_mcp_oauth_transport`**, in both environments: (a) `/api/mcp`, `/api/oauth/token`, `/api/oauth/revoke` carry no
   `WWW-Authenticate: Basic` (an MCP client cannot answer it) **and answer what the backend answers** (a 404 from the frontend
   or a 502 would also carry no Basic): `GET` with no header measured in dev on 2026-11-30 (nginx on `:8080`; the backend
-  container does not listen in HTTP): `/api/mcp` 406, `/api/oauth/token` and `/api/oauth/revoke` 405 with `Allow: POST`; (b) `http://` on the two `/.well-known/` documents and on
-  `/api/oauth/token` answers `308` to `https://` + the same host and path (the Ingress has no `tls`; one probe,
+  container does not listen in HTTP): `/api/mcp` 406, `/api/oauth/token` and `/api/oauth/revoke` 405 with `Allow: POST`
+  (`POST` as a token of the list, any header-name case, blanks ignored: `Allow: OPTIONS, POST` passes, `POSTS` or a list without POST fails).
+  `/api/mcp` has no `Allow`: its marker is `Access-Control-Expose-Headers` listing `Mcp-Session-Id`, set by the MCP SDK's CORS on every
+  SDK response, the 406 included (measured in dev 2026-11-30; SDK defaults the bundle leaves alone, same vendor in the prod image; no
+  nginx header, no `X-Powered-By`, `expose_php = Off` in prod). **Limit**: it comes from the SDK's code, not an nginx conf, so a
+  406 from another upstream carrying it would pass, and an SDK or `mcp.yaml` change that drops it turns the probe red: read, do not bypass;
+  (b) `http://` on the two `/.well-known/` documents and on the three machine paths (`/api/mcp`, `/api/oauth/token`, `/api/oauth/revoke`) answers `308` to `https://` + the same host and path (the Ingress has no `tls`; one probe,
   `-w '%{http_code} %{redirect_url}'`); (c) `GET /api/mcp` with `Authorization: Bearer invalid` returns exactly one `WWW-Authenticate` line,
   `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp", scope="nominative:read", error="invalid_token"`.
 - **D-B (decision of the plan): the audit compares the challenge's exact form**, it does not search for a name or a client.
@@ -251,5 +260,5 @@ the Basic identifier would leave in clear on the `http://` probes.
   `GET` (and a `POST`) gives that challenge, so the probe stays a `GET` and needs no `-X` in `audit_call_problems`' list.
 - The test's fake `curl` reads `FAKE_CURL_RESPONSES` (lines `URL|CODE|REDIRECT|HEADER`: `HTTP/2 CODE` and the header go to
   `-D`'s target, `-w`'s `%{http_code}` and `%{redirect_url}` are filled, exit 0; an unlisted URL keeps the exit 7; `@@` in the header
-  is a line break, and a call carrying `-H` is looked up under `URL#H`, since `/api/mcp` answers differently with and without it). The
+  is a line break, and a call carrying `-H` (one or several: the `#H` is added once) is looked up under `URL#H`, since `/api/mcp` answers differently with and without it). The
   « every `https://` call carries `-K` » case exempts these probes by a **closed list of URLs**, not a prefix.
