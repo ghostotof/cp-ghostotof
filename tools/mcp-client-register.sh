@@ -257,7 +257,9 @@ cleanup() {
   # ConfigMap couperait le kubectl et sortirait par on_signal : ConfigMap laissée,
   # sans un mot. Le nettoyage va donc au bout, signaux ignorés (hérité par ses
   # kubectl) ; sa durée reste bornée par les --request-timeout=20s de kq (deux
-  # requêtes au plus).
+  # requêtes au plus). PIPE n'y est pas ignoré : la libération n'écrit rien avant
+  # son delete ; un SIGPIPE n'y coupe qu'un message de ConfigMap laissée, et le
+  # statut de sortie.
   trap '' INT TERM HUP
   # Au mieux, sans `set -e` (voir on_signal) : un message en échec (terminal
   # raccroché) ou un `rm` refusé ne doit pas faire sauter la libération.
@@ -283,7 +285,10 @@ on_signal() {
   # Un second signal ne doit pas ré-entrer pendant l'arrêt du Job. HUP compris :
   # une coupure du terminal en envoie souvent deux (noyau, puis shell de session),
   # et l'ignorer ici le fait ignorer aussi par le kubectl de l'arrêt (hérité).
-  trap '' INT TERM HUP
+  # PIPE : stderr peut être un tube dont le lecteur est parti (`2>&1 | tee`, tee
+  # tué par le même Ctrl-C) ; le premier message lèverait SIGPIPE, qui lancerait
+  # le nettoyage avant l'arrêt du Job. Ignoré, l'écriture échoue seulement (EPIPE).
+  trap '' INT TERM HUP PIPE
   # Au mieux, sans `set -e` : après une coupure du terminal, toute écriture sur
   # stderr échoue (EIO), et le premier message ferait sortir avant l'arrêt du
   # Job. `set +e` plutôt que `|| true` sur chaque echo : il couvre aussi les

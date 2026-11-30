@@ -557,7 +557,7 @@ else
   fail "SIGINT : --request-timeout sur l'arrêt du Job et sur le nettoyage" "appels : $(tr '\n' '|' < "$FAKE_DIR/calls")"
 fi
 
-# signal_run [-s <signal>] [-t] <marqueur> [VAR=valeur …] : lance le script sur
+# signal_run [-s <signal>] [-t|-p] <marqueur> [VAR=valeur …] : lance le script sur
 # $VALUES, envoie un signal au groupe quand <marqueur> apparaît dans $FAKE_DIR ;
 # statut dans $status, stderr dans $FAKE_DIR/stderr, secondes entre le signal et
 # la sortie dans $FAKE_DIR/elapsed. Un PATH passé en argument l'emporte (env : le
@@ -569,25 +569,33 @@ fi
 #        coupure du terminal. Pas plus tôt : l'invite de confirmation, sur stderr,
 #        arrêterait le script (`2>/dev/full` dès le lancement le fait). Rien
 #        n'est alors lisible dans $FAKE_DIR/stderr.
+#   -p : stderr sur un tube, dont le lecteur part juste avant le signal (un
+#        `… 2>&1 | tee journal`, tee tué par le même Ctrl-C) : toute écriture y
+#        lève SIGPIPE. Même réserve que -t.
 signal_run() {
-  local sig=INT tty=""
+  local sig=INT tty="" pipe=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       -s) sig="$2"; shift 2 ;;
       -t) tty=1; shift ;;
+      -p) pipe=1; shift ;;
       *) break ;;
     esac
   done
   local marker="$1"
   shift
   reset_case
-  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" HANGUP_TTY="$tty" \
+  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" HANGUP_TTY="$tty" BROKEN_PIPE="$pipe" \
     python3 -I - <<'PY2'
 import os, pty, signal, subprocess, time
 err_path = os.path.join(os.environ["FAKE_DIR"], "stderr")
 master = None
 if os.environ["HANGUP_TTY"]:
     master, err = pty.openpty()
+    open(err_path, "wb").close()
+elif os.environ["BROKEN_PIPE"]:
+    # Popen rétablit SIGPIPE par défaut chez l'enfant (restore_signals).
+    master, err = os.pipe()
     open(err_path, "wb").close()
 else:
     err = open(err_path, "wb")
@@ -603,7 +611,8 @@ for _ in range(100):
         break
     time.sleep(0.1)
 if master is not None:
-    # Terminal raccroché : les écritures du script sur stderr échouent désormais.
+    # Terminal raccroché, ou lecteur du tube parti : les écritures du script sur
+    # stderr échouent désormais (EIO, ou SIGPIPE).
     os.close(master)
 os.killpg(p.pid, getattr(signal, "SIG" + os.environ["SIG"]))
 sent = time.monotonic()
@@ -786,6 +795,13 @@ check "CDPATH exporté : run-job.sh, wait-rollout.sh et le manifeste restent ceu
 signal_run -s HUP -t started FAKE_RUNJOB_SLEEP=30
 check "SIGHUP, terminal raccroché : Job arrêté, puis ConfigMap supprimée" job_stopped_then_cm_released
 check "SIGHUP, terminal raccroché : statut 129" test "$status" = 129
+
+# --- Série 9 : stderr en tube sans lecteur + Ctrl-C pendant run-job -------------
+# `… 2>&1 | tee journal` : le Ctrl-C tue aussi tee, et le premier message
+# d'on_signal levait SIGPIPE, qui lançait le nettoyage avant l'arrêt du Job.
+signal_run -p started FAKE_RUNJOB_SLEEP=30
+check "Ctrl-C, stderr en tube sans lecteur : Job arrêté, puis ConfigMap supprimée" job_stopped_then_cm_released
+check "Ctrl-C, stderr en tube sans lecteur : statut 130" test "$status" = 130
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."
