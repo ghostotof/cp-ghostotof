@@ -404,11 +404,14 @@ check_oauth_metadata() {
     FAILURES=$((FAILURES + 1))
     return
   fi
-  if ! value="$(jq -er --arg field "$field" '.[$field] | strings' <<< "$body" 2> /dev/null)"; then
+  # `-j` : la chaîne brute, sans saut de ligne ajouté ; le `x` de garde empêche `$(…)` de retirer les sauts de ligne finals de la
+  # valeur (`"…/api/mcp\n"` passerait pour `…/api/mcp`), puis s'ôte.
+  if ! value="$(jq -ej --arg field "$field" '.[$field] | strings' <<< "$body" 2> /dev/null && printf x)"; then
     printf '  \033[31mECHEC\033[0m   champ %s absent, non textuel ou JSON illisible   <-- à vérifier !\n' "$field"
     FAILURES=$((FAILURES + 1))
     return
   fi
+  value="${value%x}"
   # Comparaison de chaînes, à l'octet près, comme le client.
   if [ "$value" = "$expected" ]; then
     printf '  \033[32mOK\033[0m      %s: %s\n' "$field" "$(printable "$value")"

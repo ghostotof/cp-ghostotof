@@ -54,7 +54,9 @@ printf '%s\x1f' "$@" >> "$FAKE_CALLS.argv"
 printf '\n' >> "$FAKE_CALLS.argv"
 # FAKE_CURL_RESPONSES : un fichier de lignes `URL|CODE|REDIRECT|EN-TÊTE`. Pour une URL listée (la dernière du appel), le faux écrit
 # `HTTP/2 CODE` puis l'en-tête sur la cible de `-D` (`-` : la sortie standard), remplace `%{http_code}` et `%{redirect_url}` dans la
-# valeur de `-w` (et `%{content_type}`) et sort 0 (`@@` dans l'en-tête : plusieurs lignes ; `URL#H` : l'appel porte `-H`). Une URL absente garde le comportement d'avant (sortie 7, comme une connexion refusée).
+# valeur de `-w` (et `%{content_type}`) et sort 0 (`@@` dans l'en-tête : plusieurs lignes ; `URL#H` : l'appel porte `-H`). Un
+# `X-Fake-Body` va sur la cible de `-o` ; sans `-o`, sur la sortie standard, après les en-têtes si `-D -`, seul sinon, avant la
+# valeur de `-w` (la page d'accueil, security.txt et les métadonnées OAuth le lisent ainsi). Une URL absente garde le comportement d'avant (sortie 7, comme une connexion refusée).
 if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
   while IFS='|' read -r r_url r_code r_redirect r_header; do
     # Un appel qui porte `-H` (la sonde du défi Bearer) se cherche sous `URL#H` : la même URL rend autre chose avec et sans en-tête.
@@ -843,22 +845,27 @@ with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||$BEARER
 audit_with_responses bearer-two "$TMP/responses.bearer-two"
 expect_failure_naming bearer-two "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer exact : un second WWW-Authenticate fait échouer l'audit"
 
-# Une valeur reçue du réseau s'imprime sans caractère de contrôle : une séquence d'échappement (ici OSC, titre de fenêtre, close
-# par BEL) réécrirait le terminal de l'opérateur et pourrait y masquer un ECHEC. Chaque attente exige la ligne sous sa forme
-# nettoyée (ESC et BEL devenus `?`), preuve que CE point d'impression nettoie, et aucun ESC ] ni BEL dans toute la sortie (les
-# couleurs de l'audit sont des ESC [).
-CTRL_SEQ=$'\033]0;audit-vert\007'
-CTRL_SHOWN='?]0;audit-vert?'
+# Une valeur reçue du réseau s'imprime sans caractère de contrôle : une séquence d'échappement réécrirait le terminal de
+# l'opérateur et pourrait y masquer un ECHEC. La séquence piégée en porte deux : OSC (titre de fenêtre, close par BEL) et CSI
+# (effacement de la ligne). Chaque attente exige la ligne sous sa forme nettoyée (ESC et BEL devenus `?`), preuve que CE point
+# d'impression nettoie, et, dans toute la sortie, aucun BEL ni aucun ESC hors des couleurs de l'audit (`ESC [ … m`).
+CTRL_SEQ=$'\033]0;audit-vert\007\033[2K'
+CTRL_SHOWN='?]0;audit-vert??[2K'
+# control_left <nom> : le nombre de lignes de la sortie qui gardent un BEL, ou un ESC une fois les couleurs de l'audit retirées
+# (`grep -c` imprime 0 et sort 1 sans ligne trouvée : `|| true`, sous `set -e`).
+control_left() {
+  LC_ALL=C sed $'s/\033\\[[0-9;]*m//g' "$TMP/$1.out" | LC_ALL=C grep -c $'[\033\007]' || true
+}
 # expect_printed_clean <nom> <section> <filtre> <forme nettoyée> <libellé> : une ligne de la section retenue par le motif grep
-# <filtre> (`ECHEC`, ou `.` pour toute ligne) porte la forme nettoyée, et la sortie entière ne garde ni ESC ] ni BEL.
+# <filtre> (`ECHEC`, `OK`, ou `.` pour toute ligne) porte la forme nettoyée, et la sortie entière ne garde aucune séquence.
 expect_printed_clean() {
-  local text
+  local text left
   text="$(section_of "$1" "$2")"
-  if grep -- "$3" <<< "$text" | grep -qF -- "$4" \
-    && ! grep -qF -- $'\033]' "$TMP/$1.out" && ! grep -qF -- $'\007' "$TMP/$1.out"; then
+  left="$(control_left "$1")"
+  if grep -- "$3" <<< "$text" | grep -qF -- "$4" && [ "$left" -eq 0 ]; then
     pass "$5"
   else
-    fail "$5" "section « $2 » sans ligne « $4 », ou séquence imprimée : $(grep -c $'\007' "$TMP/$1.out") ligne(s) avec BEL"
+    fail "$5" "section « $2 » sans ligne « $4 », ou séquence imprimée : $left ligne(s) avec ESC ou BEL"
   fi
 }
 # expect_no_control_sequence <nom> <section> <forme nettoyée> <libellé> : de plus, l'audit sort 1 et la ligne est un ECHEC.
@@ -888,7 +895,7 @@ with_response "$TMP/responses.nominal" "$B/api/backoffice" \
   printf '%s|200||Cache-Control: no-cache%s\n' "$B#H" "$CTRL_SEQ"
   printf '%s|200||Content-Type: text/html%s@@X-Fake-Body: Expires: %s\n' "$B/.well-known/security.txt" "$CTRL_SEQ" "$CTRL_SEQ"
   printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"resource":"%s"}\n' \
-    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api/mcp\\u001b]0;audit-vert\\u0007"
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api/mcp\\u001b]0;audit-vert\\u0007\\u001b[2K"
   printf '%s|200||Content-Type: application/xml%s@@X-Fake-Body: {"issuer":"%s"}\n' \
     "$B/.well-known/oauth-authorization-server/api/oauth" "$CTRL_SEQ" "$B/api/oauth"
 } > "$TMP/responses.ctrl-received"
@@ -896,13 +903,27 @@ audit_with_responses ctrl-received "$TMP/responses.ctrl-received"
 expect_no_control_sequence ctrl-received "$SCOPE_SECTION" "HTTP 401${CTRL_SHOWN}" "code de statut reçu (sonde de portée) : s'imprime nettoyé"
 expect_no_control_sequence ctrl-received "$TRANSPORT_SECTION" "HTTP 404${CTRL_SHOWN}" "code de statut reçu (sonde à segment point) : s'imprime nettoyé"
 expect_printed_clean ctrl-received "En-têtes HTTP (avec redirections)" . "Server: nginx${CTRL_SHOWN}" "dump des en-têtes : s'imprime nettoyé"
-expect_printed_clean ctrl-received "Fuites d'information" . "server: nginx${CTRL_SHOWN}" "en-têtes bavards : s'impriment nettoyés"
+# Les en-têtes bavards et les deux Content-Type sont mis en minuscules par l'audit avant impression : `?[2k` (`${…,,}`).
+expect_printed_clean ctrl-received "Fuites d'information" . "server: nginx${CTRL_SHOWN,,}" "en-têtes bavards : s'impriment nettoyés"
 expect_printed_clean ctrl-received "Contenu HTML brut" . "visible${CTRL_SHOWN}" "texte visible de la page : s'imprime nettoyé"
 expect_printed_clean ctrl-received "Compression / cache" . "Cache-Control: no-cache${CTRL_SHOWN}" "en-têtes de cache : s'impriment nettoyés"
-expect_no_control_sequence ctrl-received "security.txt" "Content-Type: text/html${CTRL_SHOWN}" "security.txt : le Content-Type reçu s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "security.txt" "Content-Type: text/html${CTRL_SHOWN,,}" "security.txt : le Content-Type reçu s'imprime nettoyé"
 expect_no_control_sequence ctrl-received "security.txt" "Expires illisible : ${CTRL_SHOWN}" "security.txt : le champ Expires reçu s'imprime nettoyé"
-expect_no_control_sequence ctrl-received "Métadonnées OAuth" "Content-Type: application/xml${CTRL_SHOWN}" "métadonnées OAuth : le Content-Type reçu s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "Métadonnées OAuth" "Content-Type: application/xml${CTRL_SHOWN,,}" "métadonnées OAuth : le Content-Type reçu s'imprime nettoyé"
 expect_no_control_sequence ctrl-received "Métadonnées OAuth" "resource: $B/api/mcp${CTRL_SHOWN}" "métadonnées OAuth : le champ reçu s'imprime nettoyé"
+# Métadonnées OAuth : la valeur se compare à l'octet près, comme le client. Un saut de ligne final (`\n` dans le JSON) en fait une
+# autre valeur, qu'une substitution `$(…)` retirerait en silence ; la valeur exacte passe.
+{
+  cat "$TMP/responses.nominal"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"resource":"%s"}\n' \
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api/mcp"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"issuer":"%s"}\n' \
+    "$B/.well-known/oauth-authorization-server/api/oauth" "$B/api/oauth\\n"
+} > "$TMP/responses.oauth-newline"
+audit_with_responses oauth-newline "$TMP/responses.oauth-newline"
+expect_printed_clean oauth-newline "Métadonnées OAuth" OK "resource: $B/api/mcp" "métadonnées OAuth : la valeur exacte passe"
+expect_failure_naming oauth-newline "Métadonnées OAuth" "issuer: $B/api/oauth?" \
+  "métadonnées OAuth : un saut de ligne final fait échouer la comparaison, et s'imprime en « ? »"
 
 # Guillemet échappé (RFC 9110 : une quoted-string admet `\"`). Faux négatif : le Basic suit une valeur qui se termine par `\""` ;
 # faux positif : « Basic » reste DANS la valeur, dont le `\"` ne ferme pas la chaîne.
