@@ -41,6 +41,23 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     /** Liste fermée des objets Ingress de la préprod qui échappent à la Basic Auth. */
     private const array ESCAPING = ['cp-ghostotof-healthz', 'cp-ghostotof-oauth-metadata', self::INGRESS];
 
+    /**
+     * Liste d'autorisation FERMÉE de tous les chemins que les objets hors Basic
+     * Auth peuvent porter (healthz, métadonnées OAuth, chemins machine). Un
+     * chemin de plus doit être ajouté ici, donc relu, avec sa raison.
+     */
+    private const array ESCAPING_PATHS = [
+        '/healthz',
+        '/.well-known/oauth-protected-resource/api/mcp',
+        '/.well-known/oauth-authorization-server/api/oauth',
+        '/api/mcp',
+        '/api/oauth/revoke',
+        '/api/oauth/token',
+    ];
+
+    /** Préfixes qu'aucun objet hors Basic Auth ne peut porter (`/` seul est refusé en exact). */
+    private const array FORBIDDEN_PREFIXES = ['/api/me', '/api/backoffice', '/api/oauth/authorize', '/api/oauth/consent', '/api/login', '/fr', '/en'];
+
     /** Les chemins que le serveur appelle sans navigateur. */
     private const array MACHINE_PATHS = ['/api/mcp', '/api/oauth/revoke', '/api/oauth/token'];
 
@@ -57,9 +74,7 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     {
         $escaping = [];
         foreach ($this->renderedIngresses() as $name => $ingress) {
-            $annotated = isset($ingress['metadata']['annotations'][self::AUTH_ANNOTATION])
-                || isset($this->annotationsAddedByThePreprodOverlay($name)[self::AUTH_ANNOTATION]);
-            if (!$annotated) {
+            if (!$this->isBehindTheBasicAuth($name, $ingress)) {
                 $escaping[] = $name;
             }
         }
@@ -122,21 +137,43 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
 
     public function testTheConsentTheAuthorizationAndTheAccountRoutesStayBehindTheBasicAuth(): void
     {
-        $forbidden = ['/api/oauth/authorize', '/api/oauth/consent', '/api/me', '/api/backoffice', '/'];
+        $checked = 0;
         foreach ($this->renderedIngresses() as $name => $ingress) {
-            if (isset($ingress['metadata']['annotations'][self::AUTH_ANNOTATION]) || isset($this->annotationsAddedByThePreprodOverlay($name)[self::AUTH_ANNOTATION])) {
+            if ($this->isBehindTheBasicAuth($name, $ingress)) {
                 continue;
             }
             foreach (KubernetesManifests::entries($ingress['spec'] ?? [], 'rules') as $rule) {
                 foreach (KubernetesManifests::entries($rule['http'] ?? [], 'paths') as $path) {
                     $value = KubernetesManifests::text($path['path'] ?? null);
                     $where = \sprintf('%s : %s', $name, $value);
+                    ++$checked;
                     self::assertNotSame('Prefix', $path['pathType'] ?? null, $where.' : un Prefix hors Basic Auth ouvrirait tout ce qui le suit.');
-                    self::assertNotContains($value, $forbidden, $where.' doit rester derrière la Basic Auth.');
-                    self::assertDoesNotMatchRegularExpression('#^/(fr|en)(/|$)#', $value, $where.' : la SPA reste derrière la Basic Auth.');
+                    self::assertNotSame('/', $value, $where.' doit rester derrière la Basic Auth.');
+                    foreach (self::FORBIDDEN_PREFIXES as $prefix) {
+                        self::assertFalse(str_starts_with($value, $prefix), $where.' : le préfixe '.$prefix.' doit rester derrière la Basic Auth.');
+                    }
+                    self::assertContains($value, self::ESCAPING_PATHS, $where.' : chemin absent de la liste d\'autorisation fermée des objets hors Basic Auth.');
                 }
             }
         }
+        self::assertGreaterThan(0, $checked, 'Aucun chemin hors Basic Auth lu : le test ne verrait rien.');
+    }
+
+    /**
+     * Un objet est protégé seulement si `auth-type` vaut exactement `basic` ET
+     * qu'un `auth-secret` non vide est posé (sur l'objet ou par un patch de
+     * l'overlay) : une annotation présente mais vide ou d'une autre valeur ne
+     * protège rien.
+     *
+     * @param array<mixed> $ingress
+     */
+    private function isBehindTheBasicAuth(string $name, array $ingress): bool
+    {
+        $own = $ingress['metadata']['annotations'] ?? [];
+        $annotations = array_merge(\is_array($own) ? $own : [], $this->annotationsAddedByThePreprodOverlay($name));
+        $secret = $annotations['nginx.ingress.kubernetes.io/auth-secret'] ?? null;
+
+        return 'basic' === ($annotations[self::AUTH_ANNOTATION] ?? null) && \is_string($secret) && '' !== trim($secret);
     }
 
     /**
