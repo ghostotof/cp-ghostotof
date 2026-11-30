@@ -1005,7 +1005,10 @@ esac
 FAKE
 chmod +x "$TMP/pb-bin/curl"
 # Faux awk : `dump` et `head` n'existent pas encore quand curl part ; seuls `tr` puis `awk`, lancés en fin de fonction, peuvent les
-# recevoir. Il note, par nom, ce qui lui parvient (mode « exported »), puis passe la main au vrai awk.
+# recevoir. Il note, par nom, ce qui lui parvient (mode « exported »), puis passe la main au vrai awk, par son chemin relevé ici, avant
+# que `pb-bin` n'entre dans PATH (`PB_REAL_AWK`, passé par `pb_run`) : retirer la tête de PATH supposait `pb-bin` en premier, et un
+# PATH réordonné par la fonction aurait rappelé le faux awk lui-même. `PB_REAL_AWK` n'est pas l'un des noms qu'il note.
+PB_REAL_AWK="$(command -v awk)" || PB_REAL_AWK=''
 cat > "$TMP/pb-bin/awk" <<'FAKE'
 #!/usr/bin/env bash
 if [ "$PB_MODE" = exported ]; then
@@ -1017,12 +1020,14 @@ if [ "$PB_MODE" = exported ]; then
   [ -n "${has_body+x}" ] && seen="${seen:+$seen,}has_body"
   printf 'seen=%s LC_ALL=%s\n' "${seen:-none}" "${LC_ALL-absent}" > "$PB_AWK_SEEN"
 fi
-PATH="${PATH#*:}"
-exec awk "$@"
+[ -n "${PB_REAL_AWK:-}" ] || { echo 'faux awk : PB_REAL_AWK vide, vrai awk introuvable' >&2; exit 127; }
+exec "$PB_REAL_AWK" "$@"
 FAKE
 chmod +x "$TMP/pb-bin/awk"
 pb_run() { # <mode> : sortie de la fonction dans $TMP/pb.out, erreurs dans $TMP/pb.err, code dans $pb_rc
-  ( set -uo pipefail; export LC_ALL=C.UTF-8; PATH="$TMP/pb-bin:$PATH"; CURL_OPTS_ANONYMOUS=(); eval "$pb_fn"; PB_MODE="$1" PB_AWK_SEEN="$TMP/pb.awk-seen" probe_headers_body http://x/ ) > "$TMP/pb.out" 2> "$TMP/pb.err"
+  # `CURL_OPTS_ANONYMOUS` est lu par la fonction chargée par `eval`, que shellcheck ne voit pas.
+  # shellcheck disable=SC2034
+  ( set -uo pipefail; export LC_ALL=C.UTF-8; PATH="$TMP/pb-bin:$PATH"; CURL_OPTS_ANONYMOUS=(); eval "$pb_fn"; PB_MODE="$1" PB_AWK_SEEN="$TMP/pb.awk-seen" PB_REAL_AWK="$PB_REAL_AWK" probe_headers_body http://x/ ) > "$TMP/pb.out" 2> "$TMP/pb.err"
   pb_rc=$?
 }
 pb_run big-ascii

@@ -802,6 +802,9 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
             // `add` comme pour `replace` (le second échouait déjà, mais sur « cible existante »).
             // Une table vide (`{}`, lue `[]`) passe. Faux positif accepté, échec fermé : une table
             // non vide aux seules clés entières (`{"0": a}`, `array_is_list`) est refusée aussi.
+            // Limite acceptée : une liste vide (`annotations: []`) est lue `[]`, comme une table
+            // vide, et passe. Aucun chemin ne s'ouvre pour autant : kustomize échoue bruyamment sur
+            // un `add` d'une clé texte dans une liste, le rendu n'est jamais produit.
             self::assertTrue([] === $cursor || !array_is_list($cursor), $path.' : le champ table « '.$parentField.' » tient une liste ; relecture du patch requise.');
             if ('add' === $op) {
                 $cursor[$last] = $operation['value'];
