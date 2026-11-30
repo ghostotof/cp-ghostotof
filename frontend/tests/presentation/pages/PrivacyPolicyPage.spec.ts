@@ -179,8 +179,9 @@ const MCP_WORDING: Record<Locale, McpWording> = {
     oldRefusal: 'autorisation refusée',
     newRefusal: 'un code d\'autorisation ou un jeton de rafraîchissement refusés',
     notNamedClient: 'ChatGPT',
-    oldTransferSentences: [/ne transfère aucune donnée hors/],
-    transferFacts: ['aucune donnée personnelle', 'claude.ai', 'chatgpt.com'],
+    // « deux services » : la liste des appels hors UE n'est pas close (la veille technique en fait d'autres).
+    oldTransferSentences: [/ne transfère aucune donnée hors/, /deux services/],
+    transferFacts: ['aucune donnée personnelle', 'claude.ai', 'chatgpt.com', 'veille technique'],
   },
   en: {
     purposesHeading: /^Purposes/,
@@ -193,8 +194,8 @@ const MCP_WORDING: Record<Locale, McpWording> = {
     oldRefusal: 'an authorization refused',
     newRefusal: 'an authorization code or refresh token refused',
     notNamedClient: 'ChatGPT',
-    oldTransferSentences: [/transfers no data outside/],
-    transferFacts: ['no personal data', 'claude.ai', 'chatgpt.com'],
+    oldTransferSentences: [/transfers no data outside/, /two services/],
+    transferFacts: ['no personal data', 'claude.ai', 'chatgpt.com', 'tech watch'],
   },
 }
 
