@@ -42,7 +42,10 @@ const ANONYMOUS_TIER_TOOLS = [
 ]
 const BASE_TIER_TOOLS = ['get_anonymous_cv', 'list_case_studies']
 
-async function mountPage(locale: Locale = 'fr') {
+async function mountPage(
+  locale: Locale = 'fr',
+  repository: StaticPortfolioContentRepository = new StaticPortfolioContentRepository(),
+) {
   const i18n = createAppI18n()
   i18n.global.locale.value = locale
   const router = createRouter({
@@ -58,7 +61,7 @@ async function mountPage(locale: Locale = 'fr') {
   return mount(ConnectAssistantPage, {
     global: {
       plugins: [router, i18n],
-      provide: { [PORTFOLIO_CONTENT_REPOSITORY as symbol]: new StaticPortfolioContentRepository() },
+      provide: { [PORTFOLIO_CONTENT_REPOSITORY as symbol]: repository },
     },
   })
 }
@@ -196,6 +199,97 @@ describe('ConnectAssistantPage', () => {
 
     expect(writeText).toHaveBeenCalledWith(`claude mcp add --transport http cp-ghostotof ${SERVER_URL}`)
     expect(block.find('[role="status"]').text()).toBe(fr.common.copied)
+  })
+
+  /**
+   * Le bloc de connexion au palier de confiance (spec 0007, phase 2, #653) : un
+   * h2, puis un h3 par client, dont le nom est celui du guide de `clients.guides`
+   * que désigne `guideId`. Les textes se lisent dans le contenu, jamais recopiés.
+   */
+  describe('bloc de connexion au palier de confiance', () => {
+    const contentOf = (locale: Locale) => new StaticPortfolioContentRepository().getConnectAssistantContent(locale)
+    const nameOf = (locale: Locale, guideId: string) =>
+      contentOf(locale).clients.guides.find((guide) => guide.id === guideId)?.name
+
+    it('rend le bloc de connexion en h2, puis un h3 par client, sans saut de niveau', async () => {
+      const { connection } = contentOf('fr')
+      const section = (await mountPage('fr')).find('[data-testid="mcp-connection"]')
+      const headings = section.findAll('h2, h3')
+
+      expect(section.attributes('aria-labelledby')).toBe(section.find('h2').attributes('id'))
+      expect(headings[0]?.element.tagName).toBe('H2')
+      expect(headings[0]?.text()).toBe(connection.heading)
+      expect(headings.slice(1).map((heading) => heading.element.tagName)).toEqual(
+        connection.byClient.map(() => 'H3'),
+      )
+      expect(headings.slice(1).map((heading) => heading.text())).toEqual(
+        connection.byClient.map((entry) => nameOf('fr', entry.guideId)),
+      )
+      connection.paragraphs.forEach((paragraph) => expect(section.text()).toContain(paragraph.slice(0, 40)))
+    })
+
+    it('place le bloc après « ce qui n’est jamais servi » et avant la configuration des clients', async () => {
+      const wrapper = await mountPage('fr')
+      const headings = wrapper.findAll('h2').map((heading) => heading.text())
+      const { neverServed, connection, clients } = contentOf('fr')
+
+      expect(headings.indexOf(connection.heading)).toBe(headings.indexOf(neverServed.heading) + 1)
+      expect(headings.indexOf(clients.heading)).toBe(headings.indexOf(connection.heading) + 1)
+    })
+
+    it.each(SUPPORTED_LOCALES)(
+      'rend les étapes de chaque client en liste ordonnée, avec le nom du guide (%s)',
+      async (locale) => {
+        const { connection } = contentOf(locale)
+        const section = (await mountPage(locale)).find('[data-testid="mcp-connection"]')
+
+        for (const entry of connection.byClient) {
+          const block = section.find(`[data-testid="mcp-connection-${entry.guideId}"]`)
+
+          expect(block.find('h3').text()).toBe(nameOf(locale, entry.guideId))
+          expect(block.findAll('ol')).toHaveLength(1)
+          // Un code entre accents graves devient un <code>, comme aux étapes des guides.
+          expect(block.findAll('ol > li').map((item) => item.text())).toEqual(
+            entry.steps.map((step) => step.replaceAll('`', '')),
+          )
+          expect(block.findAll('ol code').map((code) => code.text())).toEqual(
+            entry.steps.flatMap((step) => [...step.matchAll(/`([^`]+)`/g)].map((match) => match[1])),
+          )
+        }
+      },
+    )
+
+    it('rend le bloc en anglais sous la locale en', async () => {
+      const { connection } = contentOf('en')
+      const section = (await mountPage('en')).find('[data-testid="mcp-connection"]')
+
+      expect(section.find('h2').text()).toBe(connection.heading)
+      expect(connection.heading).not.toBe(contentOf('fr').connection.heading)
+      expect(section.text()).toContain(connection.paragraphs[0]?.slice(0, 40))
+    })
+
+    it('ne rend pas une entrée dont le guide est inconnu, et garde le reste de la page', async () => {
+      const repository = new StaticPortfolioContentRepository()
+      const content = repository.getConnectAssistantContent('fr')
+      vi.spyOn(repository, 'getConnectAssistantContent').mockReturnValue({
+        ...content,
+        connection: {
+          ...content.connection,
+          byClient: [...content.connection.byClient, { guideId: 'inconnu' as never, steps: ['Étape orpheline'] }],
+        },
+      })
+      const section = (await mountPage('fr', repository)).find('[data-testid="mcp-connection"]')
+
+      expect(section.findAll('h3')).toHaveLength(content.connection.byClient.length)
+      expect(section.text()).not.toContain('Étape orpheline')
+    })
+
+    it.each(SUPPORTED_LOCALES)('ne présente aucune violation axe avec le bloc de connexion (%s)', async (locale) => {
+      const wrapper = await mountPage(locale)
+
+      expect(wrapper.find('[data-testid="mcp-connection"]').exists()).toBe(true)
+      await expectNoAccessibilityViolation(wrapper)
+    })
   })
 
   it('ne saute aucun niveau de titre (h1 → h2 → h3)', async () => {
