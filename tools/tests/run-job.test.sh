@@ -221,6 +221,16 @@ else
   fail "create-user-job.yaml : Job backend-create-user, plus aucun placeholder" "$(cat "$user/err" "$user/args")"
 fi
 
+mcpreg="$TMP/real-mcp-client-register"
+run "$mcpreg" preprod "$K8S_BASE/mcp-client-register-job.yaml" "$IMAGE" 300
+if [ "$(cat "$mcpreg/status")" = 0 ] \
+    && grep -qx -- '-n preprod delete job/backend-mcp-client-register --ignore-not-found' "$mcpreg/args" \
+    && ! grep -q '\${' "$mcpreg/applied.yaml"; then
+  pass "mcp-client-register-job.yaml : Job backend-mcp-client-register, plus aucun placeholder"
+else
+  fail "mcp-client-register-job.yaml : Job backend-mcp-client-register, plus aucun placeholder" "$(cat "$mcpreg/err" "$mcpreg/args")"
+fi
+
 # --- Fail-closed : refus en 2, rien n'atteint le cluster --------------------
 # Un placeholder sans valeur partirait littéral dans la spec du pod
 # (`InvalidImageName`, ou un nom de compte « ${CPG_USERNAME} »).

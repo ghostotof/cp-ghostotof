@@ -2142,6 +2142,42 @@ disparaît de lui-même au bout d'un jour (`ttlSecondsAfterFinished`), et ses lo
 l'acteur `console` de l'événement ne nomme personne, l'attribution de l'`apply` reste celle du
 kubeconfig qui l'a fait.
 
+### Enregistrer un client MCP pré-enregistré (issue #653)
+
+`app:mcp:client:register` crée un client OAuth MCP pré-enregistré (ADR 0006). **Jamais par
+`kubectl exec`** (frontière de `OperatorExecBoundaryTest`) : le Job
+`k8s/base/mcp-client-register-job.yaml` (hors `kustomization.yaml`, comme `create-user-job.yaml`)
+lance la commande dans son propre pod. Les paramètres du client ne passent par **aucun argument**
+de `kubectl` ni de `tools/run-job.sh` : ils sont écrits dans trois fichiers (`client-id`, `name`,
+`redirect-uris`, une redirection par ligne, 1 à 10), versés dans une ConfigMap temporaire
+`mcp-client-register` (`--from-file`), montée en lecture seule sous
+`/run/config/mcp-client-register/`. La préprod d'abord.
+
+```bash
+NS=preprod   # puis prod
+umask 077
+dir="$(mktemp -d)"
+# Valeurs d'exemple : à remplacer. Sans fin de ligne pour client-id et name.
+printf '%s' 'client.example' > "$dir/client-id"
+printf '%s' 'Client Example' > "$dir/name"
+printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"   # une URI par ligne
+kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir"
+rm -rf "$dir"
+
+# L'image qui tourne, pour que le Job exécute exactement le code déployé.
+IMAGE="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.containers[?(@.name=="php-fpm")].image}')"
+# Aucun autre placeholder que l'image. 300 s : sous les 360 s d'activeDeadlineSeconds du Job.
+tools/run-job.sh "$NS" k8s/base/mcp-client-register-job.yaml "$IMAGE" 300
+# Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire) :
+kubectl -n "$NS" logs job/backend-mcp-client-register
+# Dans tous les cas, succès ou échec :
+kubectl -n "$NS" delete configmap mcp-client-register
+```
+
+Le Job ne se rejoue pas (`backoffLimit: 0`) : un refus de la commande (identifiant pris, URI
+invalide) s'y lit dans les journaux, et l'on recommence depuis la création de la ConfigMap. Il
+disparaît de lui-même au bout d'un jour (`ttlSecondsAfterFinished`).
+
 ### Avant de changer `password_hashers` (issue #590)
 
 Le hasher des comptes est écrit en clair dans `backend/config/packages/security.yaml` :
@@ -2224,12 +2260,12 @@ Aucun pod de ce dépôt n'en a l'usage — vérifié plutôt que supposé :
 
 Le champ est posé au niveau du **pod spec** (`spec.template.spec`, et
 `spec.jobTemplate.spec.template.spec` pour les CronJob), pas sur le
-ServiceAccount `default` que ce dépôt ne gère pas. Les dix-sept objets concernés :
+ServiceAccount `default` que ce dépôt ne gère pas. Les dix-huit objets concernés :
 `backend`, `worker`, `frontend`, `postgres`, `rabbitmq`, `adminer`, les
 CronJob `watch-refresh`, `contact-failed-messages-purge` et `cache-items-prune`
-(issue #644), **et les huit Jobs
+(issue #644), **et les neuf Jobs
 hors kustomize** `migrate-job.yaml`, `seed-job.yaml`, `create-user-job.yaml`
-(issue #386), `messenger-probe-job.yaml` (issue #470), `postgres-hba-probe-job.yaml`
+(issue #386), `mcp-client-register-job.yaml` (issue #653), `messenger-probe-job.yaml` (issue #470), `postgres-hba-probe-job.yaml`
 (issue #596) et les trois Jobs de `failed` (issue #521). Ces Jobs ne passent par aucun transformateur, ils
 portent donc le champ directement. (`postgres-roles-job.yaml`, issue #575,
 était le huitième : l'issue #593 l'a retiré.)
@@ -2301,12 +2337,12 @@ coupées : quelques requêtes peuvent répondre 500 pendant la reprise.
 Dans l'ordre, avec un kubeconfig **d'administrateur**, sur la préprod, **avant**
 de fusionner la release :
 
-1. **Hors ligne.** Le rendu doit passer et les quinze pod specs porter le champ :
+1. **Hors ligne.** Le rendu doit passer et les seize pod specs porter le champ :
    ```bash
    kubectl kustomize k8s/overlays/preprod >/dev/null && echo rendu-ok
    kubectl kustomize k8s/overlays/preprod | grep -c 'automountServiceAccountToken: false'   # 8 attendu
    grep -c 'automountServiceAccountToken: false' k8s/base/migrate-job.yaml k8s/base/seed-job.yaml \
-     k8s/base/create-user-job.yaml k8s/base/messenger-probe-job.yaml \
+     k8s/base/create-user-job.yaml k8s/base/mcp-client-register-job.yaml k8s/base/messenger-probe-job.yaml \
      k8s/base/messenger-stop-workers-job.yaml k8s/base/messenger-failed-retry-job.yaml \
      k8s/base/messenger-failed-remove-job.yaml
    ```
