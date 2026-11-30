@@ -264,6 +264,7 @@ const fr: PortfolioLocaleContent = {
         "Le palier de confiance s'ouvre sur invitation de l'auteur du site. Votre client ouvre alors une page de connexion du site, puis une page de consentement qui nomme ce client et ce qu'il recevra.",
         "Vous révoquez la connexion à tout moment dans « Mes connexions MCP ». Une connexion inutilisée pendant 30 jours expire, et aucune ne dure plus de 90 jours : passé ce délai, il faut la rouvrir.",
       ],
+      clientHeadingPrefix: 'Depuis',
       byClient: [
         {
           guideId: 'claude-code',
@@ -281,10 +282,7 @@ const fr: PortfolioLocaleContent = {
         },
         {
           guideId: 'chatgpt',
-          steps: [
-            "Le palier de confiance n'y est pas encore ouvert.",
-            'Les paliers anonyme et de base restent servis, comme décrit plus haut.',
-          ],
+          note: "Le palier de confiance n'y est pas encore ouvert ; les paliers anonyme et de base restent servis, comme décrit plus haut.",
         },
         {
           guideId: 'phpstorm',

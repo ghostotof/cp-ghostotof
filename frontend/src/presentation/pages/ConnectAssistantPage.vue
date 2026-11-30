@@ -33,15 +33,28 @@ const currentLocale = useCurrentLocale()
  */
 const serverUrl = mcpServerUrl(window.location.origin)
 
+/** Un bloc de la connexion : le guide désigné, avec ses étapes ou son avis (jamais les deux). */
+interface ConnectionGuide {
+  readonly id: string
+  readonly name: string
+  readonly steps: readonly string[] | undefined
+  readonly note: string | undefined
+}
+
 /**
- * Les étapes de connexion de chaque client, avec le guide dont `guideId` donne le
- * nom. Un `guideId` sans guide n'est pas rendu : une entrée sans titre à poser,
- * mieux vaut l'omettre que casser la page ou afficher un h3 vide.
+ * Ce que la connexion dit de chaque client, avec le guide dont `guideId` donne le
+ * nom : des étapes (procédure) ou un avis (`note`, un état). Un `guideId` sans
+ * guide n'est pas rendu : une entrée sans titre à poser, mieux vaut l'omettre que
+ * casser la page ou afficher un h3 vide.
  */
-const connectionGuides = computed(() =>
-  content.value.connection.byClient.flatMap((entry) => {
+const connectionGuides = computed<ConnectionGuide[]>(() =>
+  content.value.connection.byClient.flatMap((entry): ConnectionGuide[] => {
     const guide = content.value.clients.guides.find((candidate) => candidate.id === entry.guideId)
-    return guide === undefined ? [] : [{ id: guide.id, name: guide.name, steps: entry.steps }]
+    if (guide === undefined) return []
+
+    return 'steps' in entry
+      ? [{ id: guide.id, name: guide.name, steps: entry.steps, note: undefined }]
+      : [{ id: guide.id, name: guide.name, steps: undefined, note: entry.note }]
   }),
 )
 </script>
@@ -196,9 +209,12 @@ const connectionGuides = computed(() =>
         :data-testid="`mcp-connection-${guide.id}`"
       >
         <h3 class="h6 fw-bold text-white mb-2">
-          {{ guide.name }}
+          {{ content.connection.clientHeadingPrefix }} {{ guide.name }}
         </h3>
-        <ol class="text-body-secondary mb-0">
+        <ol
+          v-if="guide.steps !== undefined"
+          class="text-body-secondary mb-0"
+        >
           <li
             v-for="(step, index) in guide.steps"
             :key="index"
@@ -209,6 +225,12 @@ const connectionGuides = computed(() =>
             />
           </li>
         </ol>
+        <p
+          v-else
+          class="text-body-secondary mb-0"
+        >
+          {{ guide.note }}
+        </p>
       </div>
     </section>
 

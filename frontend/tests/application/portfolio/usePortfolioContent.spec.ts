@@ -31,7 +31,7 @@ function createStubRepository(): PortfolioContentRepository {
       served: { heading: '', description: '', tiers: [], prompt: { heading: '', name: '', description: '', arguments: '' } },
       neverServed: { heading: '', items: [] },
       privacy: { text: '', linkLabel: '' },
-      connection: { heading: '', paragraphs: [], byClient: [] },
+      connection: { heading: '', paragraphs: [], clientHeadingPrefix: '', byClient: [] },
       clients: { heading: '', description: '', guides: [] },
     }),
   }

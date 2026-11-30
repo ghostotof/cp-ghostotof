@@ -264,6 +264,7 @@ const en: PortfolioLocaleContent = {
         'The trusted tier opens by invitation from the site’s author. Your client then opens a sign-in page of the site, followed by a consent page that names that client and what it will receive.',
         'You can revoke the connection at any time in “My MCP connections”. A connection left unused for 30 days expires, and none lasts longer than 90 days: after that, it has to be opened again.',
       ],
+      clientHeadingPrefix: 'From',
       byClient: [
         {
           guideId: 'claude-code',
@@ -281,10 +282,7 @@ const en: PortfolioLocaleContent = {
         },
         {
           guideId: 'chatgpt',
-          steps: [
-            'The trusted tier is not open there yet.',
-            'The anonymous and base tiers are still served, as described above.',
-          ],
+          note: 'The trusted tier is not open there yet; the anonymous and base tiers are still served, as described above.',
         },
         {
           guideId: 'phpstorm',

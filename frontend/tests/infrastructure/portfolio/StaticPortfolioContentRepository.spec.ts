@@ -136,7 +136,8 @@ describe('StaticPortfolioContentRepository', () => {
       expect(connection.byClient.map((entry) => entry.guideId)).toEqual(['claude-code', 'claude-apps', 'chatgpt', 'phpstorm'])
       for (const entry of connection.byClient) {
         expect(guideIds).toContain(entry.guideId)
-        expect(entry.steps.length).toBeGreaterThan(0)
+        // Une procédure (étapes) ou un avis (note) : jamais une entrée vide.
+        expect('steps' in entry ? entry.steps.length : entry.note.length).toBeGreaterThan(0)
       }
     })
 

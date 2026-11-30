@@ -50,6 +50,18 @@ export interface McpTier {
   readonly tools: readonly McpServedTool[]
 }
 
+/** Le guide de `clients.guides` qu'une entrée de la connexion décrit (même littéral des deux côtés). */
+export type McpConnectionGuideId = 'claude-code' | 'claude-apps' | 'chatgpt' | 'phpstorm'
+
+/**
+ * Ce que la connexion dit d'un client : une procédure (`steps`, rendue en liste
+ * ordonnée) ou un avis sur son état (`note`, rendu en paragraphe : « 1., 2. »
+ * annoncé pour un état n'a pas de sens). Le champ présent donne le rendu.
+ */
+export type McpConnectionEntry =
+  | { readonly guideId: McpConnectionGuideId; readonly steps: readonly string[] }
+  | { readonly guideId: McpConnectionGuideId; readonly note: string }
+
 export interface ConnectAssistantContent {
   readonly eyebrow: string
   readonly title: string
@@ -81,10 +93,13 @@ export interface ConnectAssistantContent {
   readonly connection: {
     readonly heading: string
     readonly paragraphs: readonly string[]
-    readonly byClient: readonly {
-      readonly guideId: 'claude-code' | 'claude-apps' | 'chatgpt' | 'phpstorm'
-      readonly steps: readonly string[]
-    }[]
+    /**
+     * Mot qui précède le nom du client dans le titre de son bloc (« Depuis Claude
+     * Code ») : ce nom est déjà le titre h3 du guide, sous « Configurer votre
+     * client », et la navigation par titres ne doit pas le montrer deux fois.
+     */
+    readonly clientHeadingPrefix: string
+    readonly byClient: readonly McpConnectionEntry[]
   }
   readonly clients: {
     readonly heading: string

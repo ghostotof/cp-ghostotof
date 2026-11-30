@@ -204,12 +204,16 @@ describe('ConnectAssistantPage', () => {
   /**
    * Le bloc de connexion au palier de confiance (spec 0007, phase 2, #653) : un
    * h2, puis un h3 par client, dont le nom est celui du guide de `clients.guides`
-   * que désigne `guideId`. Les textes se lisent dans le contenu, jamais recopiés.
+   * que désigne `guideId`, précédé de `clientHeadingPrefix` pour ne pas répéter le
+   * titre du guide. Les textes se lisent dans le contenu, jamais recopiés.
    */
   describe('bloc de connexion au palier de confiance', () => {
     const contentOf = (locale: Locale) => new StaticPortfolioContentRepository().getConnectAssistantContent(locale)
     const nameOf = (locale: Locale, guideId: string) =>
       contentOf(locale).clients.guides.find((guide) => guide.id === guideId)?.name
+    /** Le titre du bloc d'un client : le préfixe de la langue, puis le nom du guide. */
+    const headingOf = (locale: Locale, guideId: string) =>
+      `${contentOf(locale).connection.clientHeadingPrefix} ${nameOf(locale, guideId)}`
 
     it('rend le bloc de connexion en h2, puis un h3 par client, sans saut de niveau', async () => {
       const { connection } = contentOf('fr')
@@ -223,7 +227,7 @@ describe('ConnectAssistantPage', () => {
         connection.byClient.map(() => 'H3'),
       )
       expect(headings.slice(1).map((heading) => heading.text())).toEqual(
-        connection.byClient.map((entry) => nameOf('fr', entry.guideId)),
+        connection.byClient.map((entry) => headingOf('fr', entry.guideId)),
       )
       connection.paragraphs.forEach((paragraph) => expect(section.text()).toContain(paragraph.slice(0, 40)))
     })
@@ -238,15 +242,17 @@ describe('ConnectAssistantPage', () => {
     })
 
     it.each(SUPPORTED_LOCALES)(
-      'rend les étapes de chaque client en liste ordonnée, avec le nom du guide (%s)',
+      'rend les étapes de chaque client en liste ordonnée, avec le titre du bloc (%s)',
       async (locale) => {
         const { connection } = contentOf(locale)
         const section = (await mountPage(locale)).find('[data-testid="mcp-connection"]')
+        const withSteps = connection.byClient.filter((entry) => 'steps' in entry)
 
-        for (const entry of connection.byClient) {
+        expect(withSteps.length).toBeGreaterThan(0)
+        for (const entry of withSteps) {
           const block = section.find(`[data-testid="mcp-connection-${entry.guideId}"]`)
 
-          expect(block.find('h3').text()).toBe(nameOf(locale, entry.guideId))
+          expect(block.find('h3').text()).toBe(headingOf(locale, entry.guideId))
           expect(block.findAll('ol')).toHaveLength(1)
           // Un code entre accents graves devient un <code>, comme aux étapes des guides.
           expect(block.findAll('ol > li').map((item) => item.text())).toEqual(
@@ -258,6 +264,26 @@ describe('ConnectAssistantPage', () => {
         }
       },
     )
+
+    /** Un avis (l'état d'un client) n'est pas une procédure : « 1., 2. » serait annoncé pour rien. */
+    it.each(SUPPORTED_LOCALES)("rend l'avis ChatGPT en paragraphe, pas en liste d'étapes (%s)", async (locale) => {
+      const entry = contentOf(locale).connection.byClient.find((candidate) => candidate.guideId === 'chatgpt')
+      const block = (await mountPage(locale)).find('[data-testid="mcp-connection-chatgpt"]')
+
+      expect(entry && 'note' in entry).toBe(true)
+      expect(block.find('h3').text()).toBe(headingOf(locale, 'chatgpt'))
+      expect(block.find('ol').exists()).toBe(false)
+      expect(block.find('li').exists()).toBe(false)
+      expect(block.find('p').text()).toBe(entry && 'note' in entry ? entry.note : undefined)
+    })
+
+    /** La navigation par titres ne doit pas montrer deux fois « Claude Code », « ChatGPT »… */
+    it.each(SUPPORTED_LOCALES)('ne répète aucun titre h3 de la page (%s)', async (locale) => {
+      const titles = (await mountPage(locale)).findAll('h3').map((heading) => heading.text().trim())
+
+      expect(titles.length).toBeGreaterThan(0)
+      expect(new Set(titles).size).toBe(titles.length)
+    })
 
     it('rend le bloc en anglais sous la locale en', async () => {
       const { connection } = contentOf('en')
@@ -335,7 +361,7 @@ describe('ConnectAssistantPage', () => {
       'envoie vers la configuration du client, plus bas, pour le connecteur claude.ai (%s)',
       async (locale) => {
         const entry = contentOf(locale).connection.byClient.find((candidate) => candidate.guideId === 'claude-apps')
-        const firstStep = entry?.steps[0] ?? ''
+        const firstStep = entry !== undefined && 'steps' in entry ? (entry.steps[0] ?? '') : ''
 
         expect(firstStep).toContain(WORDING[locale].below)
         expect(firstStep).not.toContain(WORDING[locale].above)
