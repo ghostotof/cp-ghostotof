@@ -585,8 +585,20 @@ les deux documents de métadonnées OAuth de la connexion MCP,
 `/.well-known/oauth-protected-resource/api/mcp` et
 `/.well-known/oauth-authorization-server/api/oauth`
 (`k8s/base/ingress-oauth-metadata.yaml`, #647) — publics et statiques, qu'un
-client MCP lit sans savoir répondre à une Basic Auth. `/api/oauth/*` et
-`/api/mcp` restent derrière elle. Choisi plutôt qu'un allowlist par IP
+client MCP lit sans savoir répondre à une Basic Auth. Un troisième objet,
+`cp-ghostotof-mcp-oauth` (`k8s/overlays/preprod/ingress-mcp-oauth.yaml`, #653),
+en sort trois chemins `Exact` appelés par un serveur : `/api/mcp`,
+`/api/oauth/token` et `/api/oauth/revoke`. `/api/oauth/authorize` et la page de
+consentement, que le navigateur de la personne ouvre, restent derrière la Basic
+Auth. La liste fermée des chemins hors Basic Auth est gardée par
+`PreprodBasicAuthScopeTest` et sondée par `tools/audit-prod.sh` (sections 6quater
+et 6quinquies).
+
+**Règle C1 : la préprod ne contient que du contenu publiable.** `/api/mcp`,
+hors Basic Auth, y sert sans jeton le contenu anonyme et celui du palier de base.
+Jamais de donnée nominative réelle en préprod, ni de contenu non publiable au
+palier de base ; le nominatif n'y est servi qu'avec un compte de préprod (palier
+de confiance, connexion OAuth). Choisi plutôt qu'un allowlist par IP
 source (`whitelist-source-range`) : une IP mobile (4G/5G) vient du CGNAT de
 l'opérateur, partagée et changeante — impossible à allowlister sans soit
 laisser passer une partie du réseau de l'opérateur, soit devoir la mettre à
@@ -1829,6 +1841,11 @@ Points qui portent la sécurité de l'ensemble, à ne pas défaire :
 - **Rien de tout cela n'existe en prod** : ni Secret, ni variable, ni volume,
   ni même Xdebug (l'image de prod ne l'embarque pas). Vérifiable :
   `kubectl kustomize k8s/overlays/prod | grep -ic xdebug` doit répondre `0`.
+
+- **Hors Basic Auth sur trois chemins** (#653). `/api/mcp`, `/api/oauth/token` et
+  `/api/oauth/revoke` sortent de la Basic Auth (§2bis) : sur eux, le déclencheur
+  secret est la seule barrière devant Xdebug. Le volume du profiler reste borné
+  (`sizeLimit: 256Mi`, `backend-xdebug.yaml`) ; le manifeste n'est pas modifié.
 
 ### Créer le secret de déclenchement
 

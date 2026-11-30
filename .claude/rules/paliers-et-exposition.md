@@ -44,6 +44,9 @@ paths:
      half a credential, `login_throttling` or not.
    - The About page is **public in full, on purpose** (audit C3): what it publishes is decided at authoring
      time. Don't reintroduce a conditional filter there (see `AboutContentResource`'s docblock).
+   - **Preprod holds publishable content only** (rule C1, #653): `/api/mcp` is outside preprod's Basic Auth and
+     serves the anonymous and base-tier content without a token. Never real nominative data there, nor content
+     unpublishable at the base tier; nominative is served only to a preprod account (trusted tier, OAuth).
    Mechanics: `docs/adr/0003`, `docs/adr/0001` (amended, invitations), `.claude/rules/security-authentication.md`
    (base access), `.claude/rules/frontend.md` (its expiry on the frontend).
 

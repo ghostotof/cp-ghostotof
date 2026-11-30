@@ -20,9 +20,11 @@
 # sur l'ingress principal. Ces deux documents publics et statiques (aucune
 # donnée, aucun secret) n'en portent volontairement aucune, en préprod
 # comme en prod : un client MCP ne sait pas répondre à une Basic Auth. Même
-# motif que k8s/overlays/preprod/ingress-healthz.yaml. Les points OAuth
-# eux-mêmes (/api/oauth/*) et /api/mcp restent derrière la Basic Auth de la
-# préprod, par l'ingress principal.
+# motif que k8s/overlays/preprod/ingress-healthz.yaml. Les chemins « machine »
+# (/api/mcp, /api/oauth/token, /api/oauth/revoke) sortent eux aussi de la Basic
+# Auth, par un autre objet : k8s/overlays/preprod/ingress-mcp-oauth.yaml (#653).
+# /api/oauth/authorize et la page de consentement restent derrière la Basic Auth
+# de la préprod, par l'ingress principal.
 #
 # host est un placeholder patché par chaque overlay (celui de l'ingress
 # principal). Pas de bloc `tls` ni d'annotation cert-manager : nginx-ingress
