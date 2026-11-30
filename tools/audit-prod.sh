@@ -22,6 +22,11 @@ FAILURES=0   # compteur global, à déclarer en haut du script
 # que l'audit porte quoi que ce soit (CR14-3).
 audit_carries_basic_auth=0
 DOMAIN="${1:-cp-ghostotof.com}"
+# Le nom d'hôte DNS est insensible à la casse et le point final désigne le même hôte : normalisé (minuscules, points finaux
+# retirés) AVANT le `case` de la portée de la préprod et avant toute URL, `Preprod.…` ou `preprod.….` ne contournent pas la branche
+# `preprod.*`. (`${x,,}` : bash 4, déjà requis par `[[ -v … ]]` plus bas.)
+DOMAIN="${DOMAIN,,}"
+while [[ "$DOMAIN" == *. ]]; do DOMAIN="${DOMAIN%.}"; done
 BASE="https://${DOMAIN}"
 
 # Chaque appel de curl commence par `-q` (R169, Q6) : curl ne lit alors aucun `.curlrc` (sous `CURL_HOME`, `XDG_CONFIG_HOME` ou
@@ -414,10 +419,12 @@ fi
 #    trois chemins machine en sont exemptés (section suivante). Sondes ANONYMES : on prouve ce
 #    qu'un visiteur sans identifiant reçoit.
 # ---------------------------------------------------------------------------
-# probe_headers <url> : « <code> » sur la première ligne, puis les en-têtes de la réponse (CR retiré). Vide si curl échoue.
+# probe_headers <url> [option curl…] : « <code> » sur la première ligne, puis les en-têtes de la réponse (CR retiré). Vide si curl échoue.
+# Les options viennent après celles de l'audit, l'URL reste le dernier argument.
 probe_headers() {
-  local dump
-  dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -D - -o /dev/null "$1")" || return 0
+  local dump url="$1"
+  shift
+  dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" "$@" -D - -o /dev/null "$url")" || return 0
   printf '%s\n' "$dump" | tr -d '\r' | awk 'NR == 1 { print $2; next } { print }'
 }
 # has_basic_challenge : lit probe_headers sur l'entrée standard ; vrai si une ligne WWW-Authenticate annonce Basic (casse ignorée)
@@ -435,8 +442,9 @@ has_allow_method() {
 }
 # has_mcp_backend_marker : vrai si la réponse porte `Access-Control-Expose-Headers` listant `Mcp-Session-Id`, que le CORS du SDK MCP
 # (valeurs par défaut, le bundle n'y touche pas) pose sur toute réponse de /api/mcp, le 406 compris : aucun en-tête de nginx ni du frontend.
+# La valeur se lit par JETONS séparés par des virgules (blancs rognés, casse ignorée), comme has_allow_method : `X-Mcp-Session-Id-Proxy` n'est pas `Mcp-Session-Id`.
 has_mcp_backend_marker() {
-  grep -qiE '^access-control-expose-headers:.*mcp-session-id'
+  grep -iE '^access-control-expose-headers:' | sed -E 's/^[^:]*://' | tr ',' '\n' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g' | grep -qixF -- 'mcp-session-id'
 }
 
 check_preprod_basic_scope() {
@@ -514,6 +522,30 @@ check_mcp_oauth_transport() {
       FAILURES=$((FAILURES + 1))
     else
       printf '  \033[32mOK\033[0m      %s : aucun défi Basic, HTTP %s (réponse du backend)\n' "$path" "$code"
+    fi
+  done
+  # (d) segments point envoyés BRUTS (`--path-as-is` : sans lui curl les normalise avant l'envoi, la sonde ne prouverait rien) : aucun ne
+  #     doit atteindre le backend MCP. Mesuré en dev le 2026-11-30 : 404 JSON de l'application, sans le marqueur du SDK, sur les trois.
+  #     Jamais la réponse du SDK (le marqueur). Sinon : 404/400 ; ou un défi 401 qui n'est pas celui de /api/mcp (sans `resource_metadata`),
+  #     et sur la préprod (Basic Auth portée) ce défi doit être Basic, celui de l'Ingress.
+  local dot_path
+  for dot_path in /api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp; do
+    headers="$(probe_headers "${BASE}${dot_path}" --path-as-is)"
+    code="$(head -n 1 <<< "$headers")"
+    if [ -z "$headers" ]; then
+      printf '  \033[31mECHEC\033[0m   %s : aucune réponse (sonde brute)\n' "$dot_path"
+      FAILURES=$((FAILURES + 1))
+    elif has_mcp_backend_marker <<< "$headers"; then
+      printf '  \033[31mECHEC\033[0m   %s : HTTP %s avec le marqueur du backend MCP   <-- un segment point atteint /api/mcp !\n' "$dot_path" "$code"
+      FAILURES=$((FAILURES + 1))
+    elif [ "$code" = "404" ] || [ "$code" = "400" ]; then
+      printf '  \033[32mOK\033[0m      %s : HTTP %s (jamais la réponse du backend MCP)\n' "$dot_path" "$code"
+    elif [ "$code" = "401" ] && ! grep -qi 'resource_metadata' <<< "$headers" \
+      && { [ "$audit_carries_basic_auth" != 1 ] && grep -qi '^www-authenticate:' <<< "$headers" || has_basic_challenge <<< "$headers"; }; then
+      printf '  \033[32mOK\033[0m      %s : HTTP 401 (défi qui n'"'"'est pas celui de /api/mcp)\n' "$dot_path"
+    else
+      printf '  \033[31mECHEC\033[0m   %s : HTTP %s   <-- attendu 404/400 (ou, derrière l'"'"'Ingress, un défi qui n'"'"'est pas celui de /api/mcp) !\n' "$dot_path" "${code:-?}"
+      FAILURES=$((FAILURES + 1))
     fi
   done
   # (b) http:// -> 308 https://<même hôte><même chemin>.

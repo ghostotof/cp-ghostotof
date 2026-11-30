@@ -297,7 +297,9 @@ while IFS= read -r line; do
       | https://example.invalid/api/oauth/token/ | https://example.invalid/api/oauth/tokenx \
       | https://example.invalid/api/oauth/revoke/ | https://example.invalid/api/oauth/revokex | https://example.invalid/api/mcpx \
       | https://example.invalid/api/oauth | https://example.invalid/api/oauth/ \
-      | https://example.invalid/api/mcp | https://example.invalid/api/oauth/token | https://example.invalid/api/oauth/revoke) continue ;;
+      | https://example.invalid/api/mcp | https://example.invalid/api/oauth/token | https://example.invalid/api/oauth/revoke \
+      | https://example.invalid/api/backoffice/../mcp | https://example.invalid/api/backoffice/%2e%2e/mcp \
+      | https://example.invalid/api/x/..%2Fmcp) continue ;;
   esac
   [ -n "$line" ] && ! has_k <<< "$line" && without_k+="$line | "
 done <<< "$apex_calls"
@@ -428,7 +430,7 @@ audit_call_problems() {
       rank=$((index + 1))
       if [ "$skip" -eq 1 ]; then skip=0; continue; fi
       case "$word" in
-        -sS | -L) ;;
+        -sS | -L | --path-as-is) ;;
         --connect-timeout | --max-time | -K | --proto | --proto-redir | --noproxy | -D | -o | -w | -H) skip=1 ;;
         -*) printf 'option hors de la liste, argument n° %s : %s\n' "$rank" "${line//$'\x1f'/ }" ;;
         *)
@@ -631,6 +633,8 @@ TRANSPORT_SECTION='Chemins machine de la connexion MCP'
 # Les chemins de 6quater (liste fermée) : la SPA, le compte, puis les voisins immédiats des chemins `Exact` de l'Ingress.
 SCOPE_PATHS="/ /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections /api/login_check /api/backoffice \
 /api/mcp/ /api/oauth/token/ /api/oauth/tokenx /api/oauth/revoke/ /api/oauth/revokex /api/mcpx /api/oauth /api/oauth/"
+# Les trois chemins à segment point (envoyés bruts, `--path-as-is`) : aucun ne doit rendre la réponse du backend MCP.
+DOT_PATHS="/api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp"
 # Les trois chemins machine : mêmes sondes (a) et (b).
 MACHINE_PATHS="/api/mcp /api/oauth/token /api/oauth/revoke"
 nominal_responses() {
@@ -641,6 +645,10 @@ nominal_responses() {
   # Statuts mesurés en dev le 2026-11-30 (GET anonyme sans en-tête, nginx du dev sur :8080) : 406 sur /api/mcp, 405 + `Allow: POST` sur les deux POST.
   printf '%s|406||Content-Type: text/plain@@Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate\n' "$B/api/mcp"
   printf '%s|401||%s\n' "$B/api/mcp#H" "$BEARER_CHALLENGE"
+  # Segment point brut (mesuré en dev le 2026-11-30, `curl --path-as-is`) : 404 JSON du backend, sans le marqueur du SDK MCP.
+  for path in $DOT_PATHS; do
+    printf '%s|404||Content-Type: application/json\n' "$B$path"
+  done
   printf '%s|405||Allow: POST\n' "$B/api/oauth/token"
   printf '%s|405||Allow: POST\n' "$B/api/oauth/revoke"
   for path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth $MACHINE_PATHS; do
@@ -811,11 +819,87 @@ with_response "$TMP/responses.nominal" "$B/api/mcp" "$B/api/mcp|406||Content-Typ
 audit_with_responses mcp-nomarker "$TMP/responses.mcp-nomarker"
 expect_failure_naming mcp-nomarker "$TRANSPORT_SECTION" "/api/mcp" "chemins machine : un 406 sur /api/mcp sans le marqueur du backend (Mcp-Session-Id exposé) fait échouer l'audit"
 
+# /api/mcp : le marqueur se lit par JETONS entiers de la liste (comme Allow), sans égard à la casse.
+for expose in 'X-Mcp-Session-Id-Proxy' 'Mcp-Session-Id-Not' 'X-Mcp-Session-Id, Other'; do
+  with_response "$TMP/responses.nominal" "$B/api/mcp" "$B/api/mcp|406||Access-Control-Expose-Headers: $expose" > "$TMP/responses.mcp-token"
+  audit_with_responses mcp-token "$TMP/responses.mcp-token"
+  expect_failure_naming mcp-token "$TRANSPORT_SECTION" "/api/mcp" "chemins machine : « Expose-Headers: $expose » n'est pas le marqueur Mcp-Session-Id (jeton entier)"
+done
+for expose in 'WWW-Authenticate, Mcp-Session-Id' 'mcp-session-id' 'A,  MCP-SESSION-ID ,B'; do
+  with_response "$TMP/responses.nominal" "$B/api/mcp" "$B/api/mcp|406||Access-Control-Expose-Headers: $expose" > "$TMP/responses.mcp-token-ok"
+  audit_with_responses mcp-token-ok "$TMP/responses.mcp-token-ok"
+  expect_clean mcp-token-ok "$TRANSPORT_SECTION" "chemins machine : « Expose-Headers: $expose » est le marqueur Mcp-Session-Id"
+done
+
+# Segments point bruts (`--path-as-is`) : jamais la réponse du backend MCP, dans les deux environnements. Préprod : 404/400 ou
+# défi Basic ; prod : 404/400 ou défi qui n'est pas celui de /api/mcp (sans `resource_metadata`).
+for dot_path in $DOT_PATHS; do
+  mcp_marker='Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate'
+  for mode in avec sans; do
+    for wrong in "406||Content-Type: text/plain@@$mcp_marker" "404||$mcp_marker" "401||$BEARER_CHALLENGE" "200||Content-Type: text/html" "502||" "301||Location: /"; do
+      with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|$wrong" > "$TMP/responses.dot-bad"
+      audit_with_responses dot-bad "$TMP/responses.dot-bad" "$mode"
+      expect_failure_naming dot-bad "$TRANSPORT_SECTION" "$dot_path" "chemins machine ($mode Basic Auth) : $dot_path rendant « ${wrong%%|*} ${wrong##*|} » fait échouer l'audit"
+    done
+  done
+  # Une absence de réponse n'est pas une preuve.
+  grep -vF "$B$dot_path|" "$TMP/responses.nominal" > "$TMP/responses.dot-none"
+  audit_with_responses dot-none "$TMP/responses.dot-none"
+  expect_failure_naming dot-none "$TRANSPORT_SECTION" "$dot_path" "chemins machine : aucune réponse sur $dot_path fait échouer l'audit"
+  for good in "404||Content-Type: application/json" "400||" ; do
+    with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|$good" > "$TMP/responses.dot-good"
+    audit_with_responses dot-good "$TMP/responses.dot-good" avec
+    expect_clean dot-good "$TRANSPORT_SECTION" "chemins machine (préprod) : $dot_path rendant ${good%%|*} est admis"
+    audit_with_responses dot-good "$TMP/responses.dot-good" sans
+    expect_clean dot-good "$TRANSPORT_SECTION" "chemins machine (prod) : $dot_path rendant ${good%%|*} est admis"
+  done
+  with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|401||WWW-Authenticate: Basic realm=\"preprod\"" > "$TMP/responses.dot-basic"
+  audit_with_responses dot-basic "$TMP/responses.dot-basic" avec
+  expect_clean dot-basic "$TRANSPORT_SECTION" "chemins machine (préprod) : $dot_path derrière un défi Basic est admis"
+  with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|401||WWW-Authenticate: Bearer realm=\"x\"" > "$TMP/responses.dot-bearer"
+  audit_with_responses dot-bearer "$TMP/responses.dot-bearer" avec
+  expect_failure_naming dot-bearer "$TRANSPORT_SECTION" "$dot_path" "chemins machine (préprod) : $dot_path derrière un défi qui n'est pas Basic fait échouer l'audit"
+  audit_with_responses dot-bearer "$TMP/responses.dot-bearer" sans
+  expect_clean dot-bearer "$TRANSPORT_SECTION" "chemins machine (prod) : $dot_path derrière un défi qui n'est pas celui de /api/mcp est admis"
+  # La sonde part brute : sans `--path-as-is` curl normaliserait le segment point avant l'envoi.
+  dot_calls="$(probe_calls transport-ok "$B$dot_path")"
+  if [ "$(grep -c . <<< "$dot_calls")" -eq 1 ] && [[ "$dot_calls" == *" --path-as-is "* ]]; then
+    pass "chemins machine : la sonde de $dot_path part avec --path-as-is, en un appel"
+  else
+    fail "chemins machine : forme de la sonde de $dot_path" "appels : ${dot_calls:-aucun}"
+  fi
+done
+
 # 6quater n'est pas sautée en silence sur la préprod : sans la Basic Auth portée, un hôte `preprod.` fait ÉCHOUER la section ;
 # ailleurs (prod, hôte de test) rien ne change.
-copy_tools scope-skip reelle
-FAKE_CURL_RESPONSES="$TMP/responses.nominal" AUDIT_TEST_DOMAIN=preprod.example.invalid run_audit scope-skip
-expect_failure_naming scope-skip "$SCOPE_SECTION" "Basic Auth" "préprod sans Basic Auth portée : la section de portée échoue (pas de saut silencieux) et dit quoi poser"
+# Les réponses nominales sont celles du domaine de préprod DU TEST : toute autre sonde réussit, la branche est la seule source d'échec.
+sed -e 's#//example\.invalid#//preprod.example.invalid#g' "$TMP/responses.nominal" > "$TMP/responses.preprod"
+# Le domaine se normalise (minuscules, point final retiré) avant le `case` et les URL : `Preprod.…` et `preprod.….` sont la préprod.
+for preprod_spelling in preprod.example.invalid Preprod.example.invalid preprod.example.invalid. PREPROD.EXAMPLE.INVALID.; do
+  copy_tools scope-skip reelle
+  FAKE_CURL_RESPONSES="$TMP/responses.preprod" AUDIT_TEST_DOMAIN="$preprod_spelling" run_audit scope-skip
+  expect_failure_naming scope-skip "$SCOPE_SECTION" "Basic Auth" "préprod (« $preprod_spelling ») sans Basic Auth portée : la section de portée échoue (pas de saut silencieux) et dit quoi poser"
+  scope_echecs="$(section_of scope-skip "$SCOPE_SECTION" | grep -c 'ECHEC' || true)"
+  transport_echecs="$(section_of scope-skip "$TRANSPORT_SECTION" | grep -c 'ECHEC' || true)"
+  if [ "$scope_echecs" -eq 1 ] && [ "$transport_echecs" -eq 0 ] && grep -q 'OK' <<< "$(section_of scope-skip "$TRANSPORT_SECTION")"; then
+    pass "préprod (« $preprod_spelling ») : l'échec de la section de portée est le seul ; les sondes des chemins machine passent sur le domaine normalisé"
+  else
+    fail "préprod (« $preprod_spelling ») : une seule source d'échec" "section de portée : $scope_echecs ECHEC ; chemins machine : $transport_echecs ECHEC ; $(section_of scope-skip "$TRANSPORT_SECTION" | head -3)"
+  fi
+done
+# Le compteur : l'ECHEC imprimé ne suffit pas (l'audit sort 1 par d'autres échecs), la branche doit AUSSI compter. Même jeu de réponses,
+# un hôte qui n'est pas la préprod : un échec bloquant de moins, exactement celui de la branche.
+sed -e 's#//example\.invalid#//autre.example.invalid#g' "$TMP/responses.nominal" > "$TMP/responses.autre"
+copy_tools scope-count reelle
+FAKE_CURL_RESPONSES="$TMP/responses.autre" AUDIT_TEST_DOMAIN=autre.example.invalid run_audit scope-count
+other_count="$(sed -n 's/^Échecs bloquants : //p' "$TMP/scope-count.out")"
+FAKE_CURL_RESPONSES="$TMP/responses.preprod" AUDIT_TEST_DOMAIN=preprod.example.invalid run_audit scope-skip
+preprod_count="$(sed -n 's/^Échecs bloquants : //p' "$TMP/scope-skip.out")"
+if [ -n "$other_count" ] && [ -n "$preprod_count" ] && [ "$preprod_count" -eq $((other_count + 1)) ]; then
+  pass "préprod sans Basic Auth : la branche compte exactement un échec bloquant de plus qu'un hôte ordinaire ($preprod_count contre $other_count)"
+else
+  fail "préprod sans Basic Auth : l'échec est compté" "préprod : ${preprod_count:-?} ; hôte ordinaire : ${other_count:-?}"
+fi
 if [ -z "$(section_of scope-prod "$SCOPE_SECTION")" ]; then
   pass "hôte non préprod sans Basic Auth : la section de portée reste muette (rien ne change)"
 else
@@ -840,7 +924,7 @@ for run in scope-ok scope-prod transport-ok transport-prod; do
 done
 for probe_url in "$B/" "$B/fr/oauth/consent" "$B/api/oauth/authorize" "$B/api/oauth/consent" "$B/api/me/mcp-connections" "$B/api/login_check" "$B/api/backoffice" "$B/api/mcp/" "$B/api/oauth/token/" "$B/api/oauth/tokenx" "$B/api/mcp" \
   "$B/api/oauth/revoke/" "$B/api/oauth/revokex" "$B/api/mcpx" "$B/api/oauth" "$B/api/oauth/" \
-  "$B/api/oauth/token" "$B/api/oauth/revoke" "$H/.well-known/oauth-protected-resource/api/mcp" \
+  "$B/api/oauth/token" "$B/api/oauth/revoke" "$B/api/backoffice/../mcp" "$B/api/backoffice/%2e%2e/mcp" "$B/api/x/..%2Fmcp" "$H/.well-known/oauth-protected-resource/api/mcp" \
   "$H/.well-known/oauth-authorization-server/api/oauth" "$H/api/oauth/token" "$H/api/mcp" "$H/api/oauth/revoke"; do
   probes_seen="$(probe_calls scope-ok "$probe_url")"
   if [ -z "$probes_seen" ]; then

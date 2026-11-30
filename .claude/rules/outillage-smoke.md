@@ -251,7 +251,13 @@ the Basic identifier would leave in clear on the `http://` probes.
   `/api/mcp` has no `Allow`: its marker is `Access-Control-Expose-Headers` listing `Mcp-Session-Id`, set by the MCP SDK's CORS on every
   SDK response, the 406 included (measured in dev 2026-11-30; SDK defaults the bundle leaves alone, same vendor in the prod image; no
   nginx header, no `X-Powered-By`, `expose_php = Off` in prod). **Limit**: it comes from the SDK's code, not an nginx conf, so a
-  406 from another upstream carrying it would pass, and an SDK or `mcp.yaml` change that drops it turns the probe red: read, do not bypass;
+  406 from another upstream carrying it would pass, and an SDK or `mcp.yaml` change that drops it turns the probe red: read, do not bypass.
+  The header's value is read as comma-separated **whole tokens** (blanks trimmed, case ignored, like `Allow`): `X-Mcp-Session-Id-Proxy` is not the marker;
+  (d) three raw dot-segment paths, sent with `curl --path-as-is` (without it curl normalizes the segment before sending and the probe proves
+  nothing): `/api/backoffice/../mcp`, `/api/backoffice/%2e%2e/mcp`, `/api/x/..%2Fmcp`. Measured in dev 2026-11-30: 404 JSON from the
+  application, no SDK marker, on all three. Never the marker; else 404/400, or a 401 whose challenge is not `/api/mcp`'s (no
+  `resource_metadata`) and, with the Basic Auth carried (preprod), is Basic. The audit normalizes the domain (lowercase, trailing dots
+  removed) before the `preprod.*` `case` and every URL, so `Preprod.…` or `preprod.….` cannot dodge the scope section;
   (b) `http://` on the two `/.well-known/` documents and on the three machine paths (`/api/mcp`, `/api/oauth/token`, `/api/oauth/revoke`) answers `308` to `https://` + the same host and path (the Ingress has no `tls`; one probe,
   `-w '%{http_code} %{redirect_url}'`); (c) `GET /api/mcp` with `Authorization: Bearer invalid` returns exactly one `WWW-Authenticate` line,
   `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp", scope="nominative:read", error="invalid_token"`.
