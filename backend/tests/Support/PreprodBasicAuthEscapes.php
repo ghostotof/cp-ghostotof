@@ -33,6 +33,18 @@ final class PreprodBasicAuthEscapes
     ];
 
     /**
+     * Le nom de la route Symfony qui sert chaque chemin de `ROUTES`, relevé de
+     * `debug:router`. `/healthz` n'y figure pas : nginx le sert, pas Symfony.
+     */
+    public const array SYMFONY_ROUTE_NAMES = [
+        '/.well-known/oauth-protected-resource/api/mcp' => 'oauth_protected_resource_metadata',
+        '/.well-known/oauth-authorization-server/api/oauth' => 'oauth_authorization_server_metadata',
+        '/api/mcp' => '_mcp_endpoint_portfolio',
+        '/api/oauth/revoke' => 'oauth_revoke',
+        '/api/oauth/token' => 'oauth_token',
+    ];
+
+    /**
      * Tous les chemins hors Basic Auth, triés.
      *
      * @return list<string>
@@ -51,27 +63,12 @@ final class PreprodBasicAuthEscapes
     }
 
     /**
-     * Chaque segment littéral de ces chemins, sans doublon : ce qu'une variable
-     * de route doit pouvoir valoir pour qu'une remontée `..` retombe sur l'un
-     * d'eux. Calculés, jamais recopiés : un chemin de plus ajoute ses segments.
+     * Normalisation d'ingress-nginx : décodage `%XX`, fusion des `/`, segments point (RFC 3986 §5.2.4).
      *
-     * @return list<string>
+     * Écart assumé, du côté sûr : une remontée au-delà de la racine reste à la
+     * racine ici, là où nginx répond 400. Un chemin que nginx refuse n'atteint
+     * jamais Symfony ; le lire comme la racine ne peut que signaler plus, pas moins.
      */
-    public static function literalSegments(): array
-    {
-        $segments = [];
-        foreach (self::paths() as $path) {
-            foreach (explode('/', $path) as $segment) {
-                if ('' !== $segment) {
-                    $segments[$segment] = true;
-                }
-            }
-        }
-
-        return array_map(strval(...), array_keys($segments));
-    }
-
-    /** Normalisation d'ingress-nginx : décodage `%XX`, fusion des `/`, segments point (RFC 3986 §5.2.4). */
     public static function nginxNormalize(string $raw): string
     {
         // nginx décode TOUTE séquence %XX, une seule fois, avant de fusionner et de résoudre.
