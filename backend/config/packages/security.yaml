@@ -12,8 +12,9 @@ security:
     # compte supprimé répondrait `Username could not be found.`. `account_status`
     # garde la `UserNotFoundException` masquée et ne démasque que les
     # `AccountStatusException` : le compte supprimé y répondrait encore la même
-    # chose (mesuré : le premier test ci-dessous reste vert sous `account_status`, rouge
-    # sous `all`), mais un refus d'état du compte y rendrait son propre message.
+    # chose (mesuré : le test de réponse nommé ci-dessous reste vert sous
+    # `account_status`, rouge sous `all`), mais un refus d'état du compte y
+    # rendrait son propre message.
     # Pour tous les environnements, jamais pour un seul : un environnement qui
     # répondrait autrement n'éprouverait pas celui de la production.
     # SessionBeforePasswordChangeTest::testTheRefusalAnswersExactlyWhatADeletedAccountAnswers
