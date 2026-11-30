@@ -75,15 +75,31 @@ case " $* " in
   *" get deploy backend "*) printf '%s' "${FAKE_IMAGE-registry.example/backend:1}" ;;
   *" create configmap "*)
     : > "$FAKE_DIR/create-started"
+    all="$*"
+    # Gestionnaire de champs passé au create (--field-manager=…), s'il y en a un.
+    manager=""
+    case "$all" in *"--field-manager="*) manager="${all##*--field-manager=}"; manager="${manager%% *}" ;; esac
+    # Côté serveur, la ConfigMap existe dès que le create est accepté, avant le
+    # retour de kubectl : uid et gestionnaires, tels que `get` les lira.
+    [ "${FAKE_CREATE_EXIT:-0}" -ne 0 ] || printf '%s %s' "${FAKE_CM_UID:-uid-nous}" "$manager" > "$FAKE_DIR/cm-live"
     [ -z "${FAKE_CREATE_SLEEP:-}" ] || sleep "$FAKE_CREATE_SLEEP"
     [ "${FAKE_CREATE_EXIT:-0}" -eq 0 ] || { printf '%s\n' "${FAKE_CREATE_ERR:-}" >&2; exit "$FAKE_CREATE_EXIT"; }
-    all="$*"
+    # -o jsonpath={.metadata.uid} : l'uid de l'objet créé, sur stdout.
+    case "$all" in *"jsonpath={.metadata.uid}"*) printf '%s' "${FAKE_CM_UID:-uid-nous}" ;; esac
     dir="${all##*--from-file=}"
+    dir="${dir%% *}"
     ls "$dir" | tr '\n' ' ' > "$FAKE_DIR/cm-files"
     printf '%s' "$dir" > "$FAKE_DIR/cm-dir"
     # Ce qui part vraiment dans la ConfigMap : taille de name, client-id lien ou non.
     wc -c < "$dir/name" | tr -d ' ' > "$FAKE_DIR/cm-name-size"
     if [ -L "$dir/client-id" ]; then echo link; else echo file; fi > "$FAKE_DIR/cm-clientid-kind" ;;
+  *" get configmap mcp-client-register "*)
+    # FAKE_CM_LIVE : la ConfigMap vue par `get` (« uid gestionnaire… »), par
+    # exemple celle d'un autre opérateur ; sinon celle que le create a posée.
+    if [ -n "${FAKE_CM_LIVE+x}" ]; then printf '%s' "$FAKE_CM_LIVE"
+    elif [ -e "$FAKE_DIR/cm-live" ]; then cat "$FAKE_DIR/cm-live"; fi
+    [ "${FAKE_CM_GET_EXIT:-0}" -eq 0 ] || { echo "Unable to connect to the server" >&2; exit "$FAKE_CM_GET_EXIT"; } ;;
+  *" delete configmap "*) rm -f "$FAKE_DIR/cm-live" ;;
   *" logs "*)
     : > "$FAKE_DIR/logs-started"
     [ -z "${FAKE_LOGS_SLEEP:-}" ] || sleep "$FAKE_LOGS_SLEEP"
@@ -193,14 +209,42 @@ check "Forbidden (statut 1) : arrêt, aucun delete, ni create, ni run-job" stopp
 run_case preprod "$VALUES" FAKE_IMAGE=
 check "IMAGE vide : arrêt avant create, aucune suppression" stopped_untouched
 
+# Série 7, S6-A : jamais de décision sur le texte d'erreur. Le nettoyage ne
+# supprime que la ConfigMap que ce script a créée (son uid, ou, si le create a
+# été interrompu, son gestionnaire de champs unique).
 run_case preprod "$VALUES" FAKE_CREATE_EXIT=1 FAKE_CREATE_ERR='error: connection reset'
-create_failed() { [ "$status" -ne 0 ] && [ "$(count 'delete configmap')" -eq 2 ] && [ "$(count RUNJOB)" -eq 0 ]; }
-check "create en échec (autre nature) : suppression préalable puis nettoyage (--ignore-not-found), pas de run-job" create_failed
+create_failed() { [ "$status" -eq 1 ] && [ "$(count 'delete configmap')" -eq 1 ] && [ "$(count RUNJOB)" -eq 0 ]; }
+check "create en échec (rien de créé) : seule la suppression préalable, pas de run-job" create_failed
 
-# AlreadyExists : la ConfigMap est celle d'un autre opérateur, jamais supprimée par nous.
-run_case preprod "$VALUES" FAKE_CREATE_EXIT=1 FAKE_CREATE_ERR='Error from server (AlreadyExists): configmaps "mcp-client-register" already exists'
+# Conflit, avec le message que kubectl 1.35 écrit vraiment (sans « AlreadyExists ») :
+# la ConfigMap est celle d'un autre opérateur, jamais supprimée par nous.
+run_case preprod "$VALUES" FAKE_CREATE_EXIT=1 FAKE_CM_LIVE='uid-autre kubectl-create' \
+  FAKE_CREATE_ERR='error: failed to create configmap: configmaps "mcp-client-register" already exists'
 create_exists() { [ "$status" -eq 1 ] && [ "$(count 'delete configmap')" -eq 1 ] && [ "$(count RUNJOB)" -eq 0 ]; }
-check "create AlreadyExists : un seul delete (préalable), la ConfigMap de l'autre est gardée" create_exists
+check "create en conflit (message réel de kubectl) : un seul delete (préalable), la ConfigMap de l'autre est gardée" create_exists
+
+# Notre ConfigMap remplacée par celle d'un autre pendant le Job : uid différent, gardée.
+run_case preprod "$VALUES" FAKE_CM_LIVE='uid-autre kubectl-create'
+cm_not_ours_kept() {
+  [ "$status" -eq 0 ] && [ "$(count 'delete configmap')" -eq 1 ] && grep -qF 'laissée en place' "$TMP/out"
+}
+check "ConfigMap remplacée (autre uid) : le nettoyage ne la supprime pas, et le dit" cm_not_ours_kept
+
+# Lecture de la ConfigMap impossible au nettoyage : rien n'est supprimé, commande manuelle donnée.
+run_case preprod "$VALUES" FAKE_CM_GET_EXIT=1
+cm_unreadable_kept() {
+  [ "$status" -eq 0 ] && [ "$(count 'delete configmap')" -eq 1 ] \
+    && grep -qF 'kubectl --context fake-ctx -n preprod delete configmap mcp-client-register' "$TMP/out"
+}
+check "ConfigMap illisible au nettoyage : gardée, commande manuelle épinglée" cm_unreadable_kept
+
+# Le create porte un gestionnaire de champs propre à ce lancement, et lit l'uid créé.
+run_case preprod "$VALUES"
+create_marked() {
+  calls | grep -F 'create configmap' | grep -qE -- '--field-manager=mcp-client-register-[0-9a-f]{16}( |$)' \
+    && calls | grep -F 'create configmap' | grep -qF -- 'jsonpath={.metadata.uid}'
+}
+check "create : gestionnaire de champs unique et uid lu" create_marked
 
 run_case preprod "$VALUES" FAKE_RUNJOB_EXIT=3
 runjob_failed() { [ "$status" -eq 3 ] && [ "$(count 'delete configmap')" -eq 2 ]; }

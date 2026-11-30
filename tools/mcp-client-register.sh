@@ -31,11 +31,14 @@
 #      erreur (Forbidden, API injoignable) arrête sans rien supprimer ; un
 #      Job Complete ou Failed ne lit plus rien ;
 #   3. image du déploiement `backend` lue ; vide, arrêt AVANT toute écriture ;
-#   4. suppression d'une ConfigMap restée d'un essai, puis création ; le
-#      `cm=1` est posé AVANT le `create` (un signal reçu pendant celui-ci ne
-#      laisse pas la ConfigMap) et le nettoyage supprime avec
-#      --ignore-not-found ; un `create` refusé en AlreadyExists remet `cm=0` :
-#      cette ConfigMap est celle d'un autre opérateur, jamais supprimée ;
+#   4. suppression d'une ConfigMap restée d'un essai, puis création, sous un
+#      gestionnaire de champs (`--field-manager`) propre à ce lancement, l'uid
+#      créé lu sur la sortie du `create` ; le `cm=1` est posé AVANT le
+#      `create` (un signal reçu pendant celui-ci ne laisse pas la ConfigMap).
+#      Le nettoyage ne supprime la ConfigMap que si c'est la nôtre : même uid,
+#      ou, uid inconnu (create interrompu ou en échec), notre gestionnaire
+#      parmi les siens. Jamais de décision sur le texte d'une erreur : un
+#      `create` en conflit laisse la ConfigMap de l'autre opérateur en place ;
 #   5. tools/run-job.sh (300 s, sous les 360 s d'activeDeadlineSeconds) ;
 #   6. à la sortie, quelle qu'elle soit : répertoire effacé, ConfigMap
 #      supprimée si c'est nous qui l'avons créée. Sur INT ou TERM une fois le
@@ -130,14 +133,53 @@ kc() { kubectl --context "$context" "$@"; }
 # (et `trap '' INT TERM` est hérité : un second Ctrl-C n'y peut rien).
 kq() { kc --request-timeout=20s "$@"; }
 
-cm=0       # 1 une fois la ConfigMap créée par ce script : elle seule est à supprimer
+cm=0       # 1 dès que ce script tente le `create` : le nettoyage vérifie alors à qui est la ConfigMap
+cm_uid=""  # uid de la ConfigMap créée, lu sur la sortie du `create` quand il aboutit
 started=0  # 1 tant que le Job de run-job.sh existe peut-être (0 dès son retour)
+# Gestionnaire de champs propre à ce lancement (managedFields de l'objet créé) :
+# il désigne notre ConfigMap même quand un signal coupe le `create` avant que
+# son uid ne nous parvienne. Jamais de décision sur le texte d'une erreur
+# (kubectl 1.35 écrit un conflit « failed to create configmap: … already
+# exists », sans le mot AlreadyExists).
+owner="mcp-client-register-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+[[ "$owner" =~ ^mcp-client-register-[0-9a-f]{16}$ ]] || refuse "aléa illisible (/dev/urandom) : rien n'est écrit."
+manual_delete="kubectl --context $context -n $NS delete configmap mcp-client-register"
+
+# Supprime la ConfigMap si, et seulement si, c'est celle que ce script a créée :
+# même uid que celle que le `create` a rendue, ou, si cet uid n'est pas connu
+# (create interrompu ou en échec), notre gestionnaire de champs parmi les siens.
+# Absente : rien à faire. Illisible ou à un autre : laissée, et dit.
+# Limite : entre cette lecture et le delete (par nom), une autre ConfigMap
+# pourrait prendre la place de la nôtre ; kubectl n'offre pas de précondition
+# d'uid au delete.
+# shellcheck disable=SC2317  # appelée par trap, shellcheck ne le voit pas
+release_configmap() {
+  local live uid managers
+  if ! live="$(kq -n "$NS" get configmap mcp-client-register --ignore-not-found --show-managed-fields \
+    -o 'jsonpath={.metadata.uid} {.metadata.managedFields[*].manager}' 2> /dev/null)"; then
+    echo "mcp-client-register.sh : lecture de la ConfigMap impossible ; laissée en place. Si c'est la nôtre, une fois le Job parti : $manual_delete" >&2
+    return 0
+  fi
+  [ -n "$live" ] || return 0
+  uid="${live%% *}"
+  managers=" ${live#* } "
+  if [ -n "$cm_uid" ]; then
+    [ "$uid" = "$cm_uid" ] || {
+      echo "mcp-client-register.sh : la ConfigMap n'est plus celle que ce script a créée (autre uid) : laissée en place." >&2
+      return 0
+    }
+  elif [[ "$managers" != *" $owner "* ]]; then
+    echo "mcp-client-register.sh : la ConfigMap n'a pas été créée par ce lancement : laissée en place." >&2
+    return 0
+  fi
+  kq -n "$NS" delete configmap mcp-client-register --ignore-not-found || true
+}
 
 # shellcheck disable=SC2317  # appelées par trap, shellcheck ne le voit pas
 cleanup() {
   local rc=$?
   rm -rf "${dir:?}"
-  [ "$cm" -eq 0 ] || kq -n "$NS" delete configmap mcp-client-register --ignore-not-found || true
+  [ "$cm" -eq 0 ] || release_configmap
   exit "$rc"
 }
 # Arrête le Job avant que la ConfigMap ne disparaisse (voir l'en-tête).
@@ -154,7 +196,7 @@ on_signal() {
       --cascade=foreground --wait=true --timeout=90s; then
       # Un pod peut vivre encore : supprimer la ConfigMap le laisserait en FailedMount.
       cm=0
-      echo "mcp-client-register.sh : l'arrêt du Job a échoué ; ConfigMap laissée en place. Une fois le Job parti : kubectl --context $context -n $NS delete configmap mcp-client-register" >&2
+      echo "mcp-client-register.sh : l'arrêt du Job a échoué ; ConfigMap laissée en place. Une fois le Job parti : $manual_delete" >&2
     fi
     echo "mcp-client-register.sh : interrompu ; l'issue est incertaine. Vérifier dans le backoffice si le client a été enregistré avant de relancer." >&2
   fi
@@ -195,23 +237,19 @@ IMAGE="$(kc -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.contai
 
 # Seuls les trois fichiers attendus (copiés et contrôlés plus haut) partent dans la ConfigMap.
 
-# Une ConfigMap restée d'un essai précédent ferait échouer le `create`
-# (AlreadyExists) : le Job enregistrerait l'ancien client.
+# Une ConfigMap restée d'un essai précédent ferait échouer le `create` (conflit) :
+# le Job enregistrerait l'ancien client.
 kc -n "$NS" delete configmap mcp-client-register --ignore-not-found || exit 1
 # Drapeau posé AVANT le `create` : un signal reçu après la création côté serveur
-# mais avant le retour de kubectl ne laisse pas la ConfigMap sur le cluster ;
-# le nettoyage supprime avec --ignore-not-found. Mais un `create` refusé en
-# AlreadyExists (un autre opérateur l'a créée entre-temps) désarme le nettoyage :
-# cette ConfigMap n'est pas la nôtre.
+# mais avant le retour de kubectl ne laisse pas la ConfigMap sur le cluster.
+# Le nettoyage ne supprime que la nôtre (release_configmap) : un `create` en
+# conflit (un autre opérateur l'a créée entre-temps) ne touche jamais la sienne.
 cm=1
-if ! kc -n "$NS" create configmap mcp-client-register --from-file="$dir/values" 2> "$dir/kubectl.err"; then
+if ! cm_uid="$(kc -n "$NS" create configmap mcp-client-register --field-manager="$owner" \
+  -o 'jsonpath={.metadata.uid}' --from-file="$dir/values" 2> "$dir/kubectl.err")" || [ -z "$cm_uid" ]; then
+  cm_uid=""
   cat "$dir/kubectl.err" >&2
-  if grep -q 'AlreadyExists' "$dir/kubectl.err"; then
-    cm=0
-    echo "ConfigMap déjà créée par un autre opérateur : laissée en place, le Job n'est pas lancé." >&2
-  else
-    echo "ConfigMap non créée : le Job n'est pas lancé." >&2
-  fi
+  echo "ConfigMap non créée : le Job n'est pas lancé (une ConfigMap d'un autre opérateur reste en place)." >&2
   exit 1
 fi
 rm -rf "${dir:?}/values"  # les fichiers n'ont plus d'usage une fois la ConfigMap créée
