@@ -65,9 +65,12 @@ final class PreprodBasicAuthEscapes
     /**
      * Normalisation d'ingress-nginx : décodage `%XX`, fusion des `/`, segments point (RFC 3986 §5.2.4).
      *
-     * Écart assumé, du côté sûr : une remontée au-delà de la racine reste à la
-     * racine ici, là où nginx répond 400. Un chemin que nginx refuse n'atteint
-     * jamais Symfony ; le lire comme la racine ne peut que signaler plus, pas moins.
+     * Écart assumé : une remontée au-delà de la racine reste à la racine ici, là
+     * où nginx répond 400. Ce n'est pas seulement du côté sûr, c'est NÉCESSAIRE :
+     * `Request::prepareBaseUrl` retire `/index.php` du chemin, donc pour
+     * `/index.php/../api/mcp` nginx lit `/api/mcp` (sorti de la Basic Auth) quand
+     * Symfony route `/../api/mcp`. Sans la bascule à la racine, une route
+     * `/{a}/api/mcp` ne serait pas signalée (`testTheSimulationFlagsTheIndexPhpClimb…`).
      */
     public static function nginxNormalize(string $raw): string
     {

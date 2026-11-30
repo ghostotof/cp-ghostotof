@@ -38,8 +38,7 @@ use Throwable;
  *     Basic Auth, une recherche en profondeur énumère TOUS les chemins (décodés)
  *     sous le répertoire statique de la route, de longueur bornée, sur un
  *     alphabet de segments : vide, `.`, `..`, une valeur que chaque exigence
- *     accepte, le gabarit rempli, les morceaux statiques de la route, les
- *     segments du chemin visé. Ceux que nginx lit ce chemin sont déclinés dans
+ *     accepte, le gabarit rempli, les segments du chemin visé. Ceux que nginx lit ce chemin sont déclinés dans
  *     toutes les graphies uniformes (`.`, `%2e`, `%2E` ; `..`, `%2e%2e`,
  *     `%2E%2E`, `.%2e`, `%2e.` ; séparateurs `/`, `%2F`, `%2f`) et soumis au
  *     vrai `UrlMatcher`, la route seule. La borne, l'alphabet et l'élagage sont
@@ -52,6 +51,10 @@ use Throwable;
  * `config/routes/framework.yaml`). La recherche est bornée par la profondeur de la route (voir `rawPathsReadAs`) ;
  * la simulation joue l'hôte et le schéma de la préprod, et toute
  * route qui demande autre chose (hôte, schéma, condition) fait échouer le test.
+ * Barre finale en trop : en prod, `RedirectableCompiledUrlMatcher` rend un 301 sur un
+ * chemin avec une barre finale en trop. Ce 301 ne sert aucun contenu, et sa cible reste
+ * soumise aux mêmes Ingress (donc à la même Basic Auth) : le garde n'a rien à simuler.
+ * Ce garde vérifie en revanche les routes avec les sept méthodes de HTTP_METHODS.
  * La liste des chemins sortis vient de {@see PreprodBasicAuthEscapes}, lue aussi
  * par `PreprodBasicAuthScopeTest` : une seule source.
  */
@@ -71,7 +74,8 @@ final class RouteRawPathParityTest extends KernelTestCase
     /**
      * Segments de la route après son répertoire statique : au-delà, la simulation
      * échoue et demande une relecture plutôt que de se dégrader. La plus profonde
-     * des routes lues en compte 1 ; 6 laisse de la marge sans faire exploser les essais.
+     * des routes lues en compte 2 à ce jour (`debug:router`, 2026-11-30, p. ex. `/api/backoffice/users/{id}/roles`) ;
+     * 6 laisse de la marge sans faire exploser les essais.
      */
     private const int MAX_TEMPLATE_SEGMENTS = 6;
 
@@ -92,6 +96,12 @@ final class RouteRawPathParityTest extends KernelTestCase
 
     /** Chemins bruts soumis au routeur par la dernière simulation (remis à zéro à chaque simulation). */
     private int $cases = 0;
+
+    /**
+     * Méthodes jouées sur chaque chemin hors Basic Auth, quelles que soient celles que
+     * déclare la route attendue : une autre route peut servir le même chemin pour une autre méthode.
+     */
+    private const array HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
     /** Segments point : jamais admis par une exigence. */
     private const array DOT_PROBES = ['.', '..', '%2e%2e', '%2E%2E'];
@@ -126,16 +136,9 @@ final class RouteRawPathParityTest extends KernelTestCase
         self::assertSame(['/healthz'], array_values(array_diff(PreprodBasicAuthEscapes::paths(), $served)), '/healthz est servi par nginx ; tout autre chemin hors Basic Auth doit nommer sa route Symfony.');
 
         foreach (PreprodBasicAuthEscapes::SYMFONY_ROUTE_NAMES as $path => $expected) {
-            $route = $collection->get($expected);
-            self::assertInstanceOf(Route::class, $route, $path.' : la route « '.$expected.' » n\'existe pas.');
-            // Chaque méthode déclarée, ou les cinq usuelles si la route n'en déclare
-            // aucune : une autre route ne doit servir ce chemin pour aucune d'elles.
-            foreach ([] !== $route->getMethods() ? $route->getMethods() : ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
-                $context = new RequestContext('', $method, self::PREPROD_HOST, 'https');
-                $match = new UrlMatcher($collection, $context)->match($path);
-                self::assertSame($expected, $match['_route'], $path.' ('.$method.') : servi par une autre route que celle prévue.');
-            }
+            self::assertInstanceOf(Route::class, $collection->get($expected), $path.' : la route « '.$expected.' » n\'existe pas.');
         }
+        self::assertSame([], $this->pathsServedByAnotherRoute($collection, PreprodBasicAuthEscapes::SYMFONY_ROUTE_NAMES));
     }
 
     public function testTheGuardSeesTheRoutesAndTheirRequirements(): void
@@ -199,7 +202,7 @@ final class RouteRawPathParityTest extends KernelTestCase
     public function testTheSimulationAcceptsRoutesThatCannotReachAnEscapedPath(): void
     {
         $collection = new RouteCollection();
-        $collection->add('mcp', new Route('/api/mcp'));
+        $collection->add('_mcp_endpoint_portfolio', new Route('/api/mcp'));
         $collection->add('numeric', new Route('/api/backoffice/{id}/mcp', requirements: ['id' => '\d+']));
         $collection->add('leaf', new Route('/api/backoffice/things/{id}'));
 
@@ -372,6 +375,106 @@ final class RouteRawPathParityTest extends KernelTestCase
         self::fail('Une route plus profonde que la borne doit faire échouer la simulation, jamais la dégrader en silence.');
     }
 
+    public function testTheSimulationFailsClosedOnADotOrEmptySegmentOfARoutePath(): void
+    {
+        // nginx lit le chemin brut de ces routes comme un chemin échappé ; la simulation
+        // n'élague pas un segment `.`, `..` ou vide du répertoire : elle échoue (S5-1).
+        foreach ([
+            'climbThenVariable' => '/api/x/../{a}',
+            'climbThenMcp' => '/api/x/../mcp',
+            'dotThenVariable' => '/api/./{a}',
+            'wellKnownDot' => '/.well-known/./{a}',
+            'emptySegment' => '/api//{a}',
+            'trailingClimb' => '/api/{a}/..',
+        ] as $name => $path) {
+            $collection = new RouteCollection();
+            $collection->add($name, new Route($path));
+            try {
+                $this->normalizationOffences($collection);
+            } catch (AssertionFailedError $failure) {
+                self::assertStringContainsString($name, $failure->getMessage());
+                self::assertStringContainsString('relecture', $failure->getMessage());
+
+                continue;
+            }
+            self::fail($name.' ('.$path.') : un segment `.`, `..` ou vide dans le chemin d\'une route doit faire échouer la simulation.');
+        }
+    }
+
+    public function testTheSimulationFailsClearlyOnAPercentInARoutePath(): void
+    {
+        $collection = new RouteCollection();
+        $collection->add('percent', new Route('/api/x%2F{a}'));
+
+        try {
+            $this->normalizationOffences($collection);
+        } catch (AssertionFailedError $failure) {
+            self::assertStringContainsString('percent', $failure->getMessage());
+            self::assertStringContainsString('« % »', $failure->getMessage());
+            self::assertStringContainsString('relecture', $failure->getMessage());
+
+            return;
+        }
+        self::fail('Un `%` dans le chemin d\'une route doit faire échouer la simulation, avec un message qui le nomme.');
+    }
+
+    public function testAnotherRouteOnTheSamePathWithAnotherMethodIsFlagged(): void
+    {
+        $collection = new RouteCollection();
+        $collection->add('oauth_token', new Route('/api/oauth/token', methods: ['POST']));
+        $collection->add('evil_same_path', new Route('/api/oauth/token', methods: ['GET']));
+
+        $served = $this->pathsServedByAnotherRoute($collection, ['/api/oauth/token' => 'oauth_token']);
+        // HEAD est servi par la route GET (comportement d'UrlMatcher) : les deux sont signalés.
+        self::assertSame([
+            '/api/oauth/token (GET) : servi par « evil_same_path » et non par « oauth_token »',
+            '/api/oauth/token (HEAD) : servi par « evil_same_path » et non par « oauth_token »',
+        ], $served);
+
+        // Et la simulation ne saute plus le chemin d'une route qui n'est pas la route attendue.
+        $offences = $this->normalizationOffences($collection);
+        self::assertArrayHasKey('evil_same_path', $offences);
+        self::assertArrayNotHasKey('oauth_token', $offences);
+    }
+
+    public function testEveryHttpMethodIsPlayedWhateverTheExpectedRouteDeclares(): void
+    {
+        $collection = new RouteCollection();
+        $collection->add('oauth_token', new Route('/api/oauth/token', methods: ['POST']));
+        $collection->add('evil_options', new Route('/api/oauth/token', methods: ['OPTIONS']));
+        $collection->add('evil_head', new Route('/api/oauth/token', methods: ['HEAD']));
+
+        $served = $this->pathsServedByAnotherRoute($collection, ['/api/oauth/token' => 'oauth_token']);
+
+        self::assertContains('/api/oauth/token (OPTIONS) : servi par « evil_options » et non par « oauth_token »', $served);
+        self::assertContains('/api/oauth/token (HEAD) : servi par « evil_head » et non par « oauth_token »', $served);
+    }
+
+    public function testTheSimulationFlagsTheIndexPhpClimbThatSymfonyReadsAsARootClimb(): void
+    {
+        // `Request::prepareBaseUrl` retire `/index.php` : pour `/index.php/../api/mcp`, nginx
+        // lit `/api/mcp` (sorti de la Basic Auth) et Symfony route `/../api/mcp`. Seule la
+        // bascule à la racine de `nginxNormalize` (`..` sous la racine reste à la racine)
+        // fait lire `/../api/mcp` comme `/api/mcp` : elle est NÉCESSAIRE pour voir ce vecteur.
+        self::assertSame('/api/mcp', PreprodBasicAuthEscapes::nginxNormalize('/index.php/../api/mcp'));
+        self::assertSame('/api/mcp', PreprodBasicAuthEscapes::nginxNormalize('/../api/mcp'));
+
+        $collection = new RouteCollection();
+        $collection->add('rootVariable', new Route('/{a}/api/mcp'));
+
+        self::assertContains('/../api/mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['rootVariable'] ?? []);
+    }
+
+    public function testTheSimulationFlagsAMixedSegmentThatOnlyTheFilledTemplateReaches(): void
+    {
+        $collection = new RouteCollection();
+        // `/api/v1/../mcp` : le segment `v1` n'existe que comme gabarit rempli (`v{n}` avec n = 1),
+        // ni valeur de variable, ni morceau statique, ni segment du chemin visé.
+        $collection->add('mixed', new Route('/api/v{n}/{b}/{c}', requirements: ['n' => '\d+']));
+
+        self::assertContains('/api/v1/../mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['mixed'] ?? []);
+    }
+
     public function testNginxDecodesEveryPercentSequenceBeforeResolvingSegments(): void
     {
         self::assertSame('/api/mcp', PreprodBasicAuthEscapes::nginxNormalize('/ap%69/mcp'));
@@ -440,6 +543,36 @@ final class RouteRawPathParityTest extends KernelTestCase
         $this->requirementMatches('(', 'x');
     }
 
+    /**
+     * Chaque chemin de $expected est-il servi par sa route, et par elle seule ?
+     * Chaque chemin est joué avec TOUTES les méthodes de HTTP_METHODS, pas
+     * seulement celles de la route attendue : une autre route sur le même chemin
+     * avec une autre méthode servirait ce chemin sans que la route attendue le voie.
+     * Tout refus (méthode, absence) vaut sûr ; seule une AUTRE route fautive.
+     *
+     * @param array<string, string> $expected chemin => nom de la route attendue
+     *
+     * @return list<string>
+     */
+    private function pathsServedByAnotherRoute(RouteCollection $collection, array $expected): array
+    {
+        $offences = [];
+        foreach ($expected as $path => $name) {
+            foreach (self::HTTP_METHODS as $method) {
+                try {
+                    $match = new UrlMatcher($collection, new RequestContext('', $method, self::PREPROD_HOST, 'https'))->match($path);
+                } catch (MethodNotAllowedException|ResourceNotFoundException) {
+                    continue; // un refus ne sert rien : sûr
+                }
+                if ($name !== $match['_route']) {
+                    $offences[] = \sprintf('%s (%s) : servi par « %s » et non par « %s »', $path, $method, $match['_route'], $name);
+                }
+            }
+        }
+
+        return $offences;
+    }
+
     private function routes(): RouteCollection
     {
         self::bootKernel();
@@ -486,8 +619,12 @@ final class RouteRawPathParityTest extends KernelTestCase
             $matcher = new UrlMatcher($own, new RequestContext('', 'GET', self::PREPROD_HOST, 'https'));
 
             foreach (PreprodBasicAuthEscapes::paths() as $escaped) {
-                if ($escaped === $route->getPath()) {
-                    continue; // le chemin même de la route : c'est elle qui le sert
+                // Le chemin même de la route est sauté pour la route attendue seulement : c'est
+                // elle qui le sert. Une AUTRE route sur ce chemin (autre méthode) est examinée.
+                // `/healthz` n'a pas de route Symfony attendue : sémantique inchangée, sauté.
+                $expected = PreprodBasicAuthEscapes::SYMFONY_ROUTE_NAMES[$escaped] ?? null;
+                if ($escaped === $route->getPath() && (null === $expected || $expected === $name)) {
+                    continue;
                 }
                 foreach ($this->rawPathsReadAs($name, $route, $matcher, $escaped) as $raw) {
                     ++$this->cases;
@@ -524,8 +661,7 @@ final class RouteRawPathParityTest extends KernelTestCase
      * accepte) ou le segment du gabarit rempli de ces valeurs. L'alphabet est donc :
      *  - le segment vide, `.`, `..` ;
      *  - ces représentants ;
-     *  - les segments de $escaped ;
-     *  - les morceaux statiques de la route et les segments de son répertoire.
+     *  - les segments de $escaped.
      * Le gabarit rempli est soumis à la route. S'il n'est pas reconnu, le
      * représentant ne prouve rien et le test échoue (relecture).
      *
@@ -574,16 +710,16 @@ final class RouteRawPathParityTest extends KernelTestCase
 
         $escapedSegments = explode('/', trim($escaped, '/'));
         $directorySegments = '/' === $directory ? [] : explode('/', trim($directory, '/'));
-        $statics = [];
-        foreach ($segments as $segment) {
-            $pieces = preg_split('/\{!?\w+\}/', $segment);
-            foreach (false === $pieces ? [] : $pieces as $piece) {
-                if ('' !== $piece) {
-                    $statics[] = $piece;
-                }
-            }
-        }
-        $alphabet = array_values(array_unique(['', '.', '..', ...array_values($values), ...$filled, ...$escapedSegments, ...$statics, ...$directorySegments]));
+        // Ni les morceaux statiques de la route, ni les segments de son répertoire ne
+        // sont dans l'alphabet (mutations retirées, redondantes). Un segment statique
+        // entier occupe une position fixe d'une route étroite (`[$segment]`), il n'a pas
+        // à être proposé ailleurs ; un morceau d'un segment mixte (`v` de `v{n}`) n'est
+        // jamais un segment seul. Un segment du répertoire n'a pas à être reposé : la pile
+        // de départ le contient déjà, et un segment ordinaire que nginx dépile vaut son
+        // représentant (valeur de variable), qui existe pour toute route large ; un segment
+        // que nginx conserve vaut celui de $escaped. Les mutations retirant ces deux
+        // sources survivaient, séparément comme ensemble : aucun test n'en dépendait.
+        $alphabet = array_values(array_unique(['', '.', '..', ...array_values($values), ...$filled, ...$escapedSegments]));
 
         // Route étroite : une position par segment du gabarit, un segment statique
         // n'admet que lui-même. Route large : la borne longue, tout l'alphabet.
@@ -753,6 +889,17 @@ final class RouteRawPathParityTest extends KernelTestCase
      */
     private function assertTheSimulationCovers(string $name, Route $route): void
     {
+        // Un segment `.`, `..` ou vide du répertoire statique n'est pas simulé (la recherche part
+        // d'une pile propre) : nginx le lit, lui, comme un chemin déjà normalisé. Échec fermé.
+        $pathSegments = explode('/', substr($route->getPath(), 1));
+        foreach ($pathSegments as $segment) {
+            if (\in_array($segment, ['', '.', '..'], true)) {
+                self::fail(\sprintf('La route « %s » a un segment `.`, `..` ou vide dans son chemin « %s » : la simulation ne le joue pas, relecture.', $name, $route->getPath()));
+            }
+        }
+        if (str_contains($route->getPath(), '%')) {
+            self::fail(\sprintf('La route « %s » contient « %% » dans son chemin « %s » : la simulation compare des chemins décodés, relecture.', $name, $route->getPath()));
+        }
         if ('' !== $route->getHost() && self::PREPROD_HOST !== $route->getHost()) {
             self::fail(\sprintf('La route « %s » porte l\'hôte « %s » : la simulation ne joue que %s.', $name, $route->getHost(), self::PREPROD_HOST));
         }
