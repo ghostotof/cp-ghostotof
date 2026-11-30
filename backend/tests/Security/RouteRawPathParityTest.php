@@ -38,7 +38,9 @@ use Throwable;
  *     Basic Auth, une recherche en profondeur énumère TOUS les chemins (décodés)
  *     sous le répertoire statique de la route, de longueur bornée, sur un
  *     alphabet de segments : vide, `.`, `..`, une valeur que chaque exigence
- *     accepte, le gabarit rempli, les segments du chemin visé. Ceux que nginx lit ce chemin sont déclinés dans
+ *     accepte, le gabarit rempli, les segments du chemin visé (et, pour une
+ *     route large, les segments du répertoire et les morceaux statiques du
+ *     gabarit). Ceux que nginx lit ce chemin sont déclinés dans
  *     toutes les graphies uniformes (`.`, `%2e`, `%2E` ; `..`, `%2e%2e`,
  *     `%2E%2E`, `.%2e`, `%2e.` ; séparateurs `/`, `%2F`, `%2f`) et soumis au
  *     vrai `UrlMatcher`, la route seule. La borne, l'alphabet et l'élagage sont
@@ -352,6 +354,28 @@ final class RouteRawPathParityTest extends KernelTestCase
         $collection->add('empty', new Route('/api/{a}/mcp', requirements: ['a' => '[^/]*']));
 
         self::assertContains('/api//mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['empty'] ?? []);
+    }
+
+    public function testTheSimulationFlagsAWideRouteThatClimbsBackThroughItsOwnDirectory(): void
+    {
+        // La seule valeur fautive repose un segment du répertoire (`admin`) après un `..` :
+        // sans les segments du répertoire dans l'alphabet d'une route large, rien ne la
+        // construit, et la route passait pour sûre (S6-E).
+        $collection = new RouteCollection();
+        $collection->add('wideDir', new Route('/api/admin/{p}', requirements: ['p' => 'x|\.\./admin/\.\./mcp']));
+
+        self::assertContains('/api/admin/../admin/../mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['wideDir'] ?? []);
+    }
+
+    public function testTheSimulationFlagsAWideRouteThatClimbsBackThroughAStaticPieceOfItsTemplate(): void
+    {
+        // La valeur fautive repose `z`, morceau statique du segment mixte `z{a}`, après un `..` :
+        // aucun représentant ne vaut `z` (le gabarit rempli donne `zx`). Sans les morceaux
+        // statiques dans l'alphabet d'une route large, la route passait pour sûre (S6-E).
+        $collection = new RouteCollection();
+        $collection->add('widePiece', new Route('/api/z{a}/{p}', requirements: ['a' => 'x', 'p' => 'x|\.\./z/\.\./mcp']));
+
+        self::assertContains('/api/zx/../z/../mcp est routé ici mais nginx le lit /api/mcp', $this->normalizationOffences($collection)['widePiece'] ?? []);
     }
 
     public function testTheSimulationFlagsAWideVariableAfterASingleDotSegment(): void
@@ -722,6 +746,28 @@ final class RouteRawPathParityTest extends KernelTestCase
     }
 
     /**
+     * Les morceaux statiques des segments du gabarit : un segment sans variable
+     * entier, ou ce qui entoure les variables d'un segment mixte (`v` de `v{n}`).
+     *
+     * @param list<string> $segments
+     *
+     * @return list<string>
+     */
+    private function staticPieces(array $segments): array
+    {
+        $pieces = [];
+        foreach ($segments as $segment) {
+            foreach (preg_split('/\{!?\w+\}/', $segment) ?: [] as $piece) {
+                if ('' !== $piece) {
+                    $pieces[] = $piece;
+                }
+            }
+        }
+
+        return $pieces;
+    }
+
+    /**
      * Les chemins bruts que nginx normalise en $escaped et que la route pourrait
      * reconnaître : recherche en profondeur EXHAUSTIVE sous une borne écrite.
      *
@@ -744,7 +790,9 @@ final class RouteRawPathParityTest extends KernelTestCase
      * accepte) ou le segment du gabarit rempli de ces valeurs. L'alphabet est donc :
      *  - le segment vide, `.`, `..` ;
      *  - ces représentants ;
-     *  - les segments de $escaped.
+     *  - les segments de $escaped ;
+     *  - pour une route large seulement, les segments du répertoire statique et
+     *    les morceaux statiques du gabarit (`staticPieces`).
      * Le gabarit rempli est soumis à la route. S'il n'est pas reconnu, le
      * représentant ne prouve rien et le test échoue (relecture).
      *
@@ -761,7 +809,13 @@ final class RouteRawPathParityTest extends KernelTestCase
      * jamais une route réelle, `testEveryRequirementOfTheBackendIsReviewed` la
      * refuse). Longueur au plus n + segments de $escaped + profondeur du
      * répertoire, tout l'alphabet à chaque position. La recherche est exhaustive
-     * sur l'alphabet sous cette borne, sans la preuve du représentant.
+     * sur l'alphabet sous cette borne, sans la preuve du représentant : une
+     * valeur fautive peut reposer un segment du répertoire après un `..`
+     * (`/api/admin/{p}` acceptant `../admin/../mcp`) ou un morceau statique du
+     * gabarit (`z` de `z{a}`), qu'aucun représentant ne construit ; d'où ces
+     * deux sources dans l'alphabet. Toute autre lettre dont une telle valeur
+     * aurait besoin échappe à la recherche : c'est pourquoi une route large
+     * réelle est refusée en amont.
      *
      * Au-delà de MAX_TEMPLATE_SEGMENTS, le test échoue (relecture) : la recherche
      * n'est jamais réduite en silence.
@@ -793,20 +847,21 @@ final class RouteRawPathParityTest extends KernelTestCase
 
         $escapedSegments = explode('/', trim($escaped, '/'));
         $directorySegments = '/' === $directory ? [] : explode('/', trim($directory, '/'));
-        // Ni les morceaux statiques de la route, ni les segments de son répertoire ne
-        // sont dans l'alphabet (mutations retirées, redondantes). Un segment statique
-        // entier occupe une position fixe d'une route étroite (`[$segment]`), il n'a pas
-        // à être proposé ailleurs ; un morceau d'un segment mixte (`v` de `v{n}`) n'est
-        // jamais un segment seul. Un segment du répertoire n'a pas à être reposé : la pile
-        // de départ le contient déjà, et un segment ordinaire que nginx dépile vaut son
-        // représentant (valeur de variable), qui existe pour toute route large ; un segment
-        // que nginx conserve vaut celui de $escaped. Les mutations retirant ces deux
-        // sources survivaient, séparément comme ensemble : aucun test n'en dépendait.
-        $alphabet = array_values(array_unique(['', '.', '..', ...array_values($values), ...$filled, ...$escapedSegments]));
+        $alphabet = ['', '.', '..', ...array_values($values), ...$filled, ...$escapedSegments];
+        $narrow = $this->isNarrow($route);
+        if (!$narrow) {
+            // Route large : sans la preuve du représentant, une valeur fautive peut reposer
+            // un segment du répertoire après un `..` (`/api/admin/{p}` acceptant
+            // `../admin/../mcp`) ou un morceau statique du gabarit (`v` de `{a}v`), qu'aucun
+            // représentant ne construit. Les deux entrent dans l'alphabet (S6-E). Une route
+            // étroite n'en a pas besoin : chaque segment ordinaire dépilé vaut son représentant.
+            $alphabet = [...$alphabet, ...$directorySegments, ...$this->staticPieces($segments)];
+        }
+        $alphabet = array_values(array_unique($alphabet));
 
         // Route étroite : une position par segment du gabarit, un segment statique
         // n'admet que lui-même. Route large : la borne longue, tout l'alphabet.
-        $choices = $this->isNarrow($route)
+        $choices = $narrow
             ? array_map(static fn (string $segment): array => str_contains($segment, '{') ? $alphabet : [$segment], $segments)
             : array_fill(0, \count($segments) + \count($escapedSegments) + \count($directorySegments), $alphabet);
 
