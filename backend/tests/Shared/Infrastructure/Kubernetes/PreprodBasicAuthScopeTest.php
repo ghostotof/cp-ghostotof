@@ -522,16 +522,18 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     #[DataProvider('numericOrDashStepsUnderAnEmptyNonListField')]
     public function testANumericOrDashStepUnderANonEmptyIntegerKeyedTableFails(string $step): void
     {
-        // `annotations: {"0": "a"}` se lit `[0 => 'a']` en PHP, que `array_is_list` prend pour une liste.
+        // `annotations: {"0": a}` se lit `[0 => 'a']` en PHP, que `array_is_list` prend pour une liste.
         // `annotations` n'est pas dans LIST_FIELDS : c'est une table, et un index ou `-` dessous est refusé (S5-13).
-        $ingress = $this->validIngress('cp-ghostotof');
-        $ingress['metadata']['annotations'] = [0 => 'a'];
+        // Le YAML est écrit à la main : `Yaml::dump([0 => 'a'])` écrirait une séquence `- a`, pas une table.
+        $yaml = $this->dump($this->validIngress('cp-ghostotof'));
+        self::assertSame(1, substr_count($yaml, "  annotations:\n    a: b\n"), 'Annotations du manifeste de départ introuvables.');
+        $yaml = str_replace("  annotations:\n    a: b\n", "  annotations: {\"0\": a}\n", $yaml);
         [$base, $overlay] = $this->tree(
-            ['ingress.yaml' => $this->dump($ingress)],
+            ['ingress.yaml' => $yaml],
             $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/metadata/annotations/'.$step, 'value' => 'x']])]),
         );
 
-        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « '.$step.' » sous une table non vide aux clés entières ne se traite pas en liste.', 'relecture');
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « '.$step.' » sous une table non vide aux clés entières ne se traite pas en liste.', 'liste ou table, impossible à décider sans deviner');
     }
 
     public function testANonNumericStepUnderAnEmptyListFieldFails(): void
