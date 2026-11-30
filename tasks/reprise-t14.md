@@ -4,7 +4,7 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : relecture de la série 1 (Tasks 3, 1, 2) — `/code-review medium` sur `diff 08589274...HEAD`
+- **État au 2026-11-30** : étape **07, relecture de la série 3** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : relecture de la série 1 (Tasks 3, 1, 2) — `/code-review medium` sur `diff 08589274...HEAD`
   + `agent-skills:security-auditor` (Basic Auth, exposition) ; puis Tasks 4A, 4B, 5, 6A, 6B.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -32,7 +32,17 @@
   liste, 308 sur les trois chemins, marqueur `Access-Control-Expose-Headers: Mcp-Session-Id` sur le 406, préprod sans Basic
   Auth en échec), `7090af2c` (Job sous `set -eu`, CR/BOM/blancs neutralisés, fichier absent → arrêt ; README : garde
   « Job actif », note Xdebug exacte — cookie seul —, C1 sans état de brouillon, commande `jq` de l'opérateur).
-  **Prochaine action** : relire la série 2 (`/code-review medium` sur `diff 0e176b5a...7090af2c` +
+  Relue (`diff 0e176b5a...7090af2c`, `/code-review medium` + auditeur sécurité : 0 critique, 0 haut, 1 moyen R1) :
+  corrigée par la série 3.
+- **Série de corrections 3, faite** (point fixe `5cddbd15`, contrôlée par le fil principal : 60 tests verts sur les trois
+  gardes, `run-job`, `audit-prod`, `smoke-http` verts) : `f3b44b2b` (`PreprodBasicAuthEscapes` source unique des chemins
+  hors Basic Auth, sondes `%2e%2e` et segments littéraux, produit complet ou paires, contexte du routeur de préprod ;
+  `PreprodBasicAuthScopeTest` : `List`, classe, hôte, `defaultBackend`, RFC 6902), `bb891c7f` (audit : sondes
+  `--path-as-is` du segment point, domaine en minuscules sans point final, marqueur en jeton entier, cas comparatif des
+  échecs), `6e92e872` (Job : aucune URI, `client-id`/`name` vides → arrêt ; README : `jq` avec jokers, `defaultBackend`,
+  colonnes et les 8 lignes attendues exactes ; garde « Job actif » : NotFound seul, sous-shell `umask`, `trap`, course
+  entre opérateurs en limite acceptée ; premier agent arrêté par saturation, procédure `create-user` restaurée).
+  **Prochaine action** : relire la série 3 (`/code-review medium` sur `diff 5cddbd15...6e92e872` +
   `agent-skills:security-auditor`), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes, PR vers la
   mère, fusion quand tout est vert.
 
