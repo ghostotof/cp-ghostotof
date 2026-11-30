@@ -58,7 +58,8 @@ spec:
           image: ${BACKEND_IMAGE}
           imagePullPolicy: Always
           # Une redirection par ligne dans `redirect-uris` : chacune devient un
-          # `--redirect-uri=…` distinct. Aucun `eval` : les valeurs restent des
+          # `--redirect-uri=…` distinct ; un CR final (fichier CRLF) est retiré et
+          # une ligne vide sautée. Aucun `eval` : les valeurs restent des
           # arguments, jamais du code shell.
           command:
             - sh
@@ -66,6 +67,8 @@ spec:
             - |
               set --
               while IFS= read -r uri || [ -n "$uri" ]; do
+                uri=$(printf '%s' "$uri" | tr -d '\r')
+                case "$uri" in '') continue;; esac
                 set -- "$@" --redirect-uri="$uri"
               done < /run/config/mcp-client-register/redirect-uris
               exec php bin/console app:mcp:client:register --no-interaction \

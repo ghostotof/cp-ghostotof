@@ -27,7 +27,18 @@ final class McpClientRegisterJobManifestTest extends TestCase
     /** Hors de `kustomization.yaml` : un `apply -k` ne doit jamais enregistrer de client. */
     public function testItIsNotListedByAnyKustomization(): void
     {
-        self::assertStringNotContainsString(self::MANIFEST, KubernetesManifests::base()->source('kustomization.yaml'));
+        $kustomizations = [
+            'base' => KubernetesManifests::base(),
+            'preprod' => KubernetesManifests::overlay('preprod'),
+            'prod' => KubernetesManifests::overlay('prod'),
+        ];
+        foreach ($kustomizations as $name => $manifests) {
+            self::assertStringNotContainsString(
+                self::MANIFEST,
+                $manifests->source('kustomization.yaml'),
+                \sprintf('La kustomization « %s » ne doit pas lister le Job d\'enregistrement.', $name),
+            );
+        }
     }
 
     public function testItRunsOnceAndCleansItself(): void
@@ -56,6 +67,25 @@ final class McpClientRegisterJobManifestTest extends TestCase
             'allowPrivilegeEscalation' => false,
             'capabilities' => ['drop' => ['ALL']],
         ], $this->container()['securityContext'] ?? null);
+    }
+
+    /** Pod et initContainer durcis comme les autres Jobs du backend. */
+    public function testThePodAndTheInitContainerAreHardened(): void
+    {
+        $spec = $this->podSpec();
+        self::assertSame(
+            ['fsGroup' => 10001, 'seccompProfile' => ['type' => 'RuntimeDefault']],
+            $spec['securityContext'] ?? null,
+        );
+
+        $init = KubernetesManifests::firstWith($spec, 'initContainers', 'name', 'seed-cache-system');
+        self::assertNotNull($init);
+        $context = $init['securityContext'] ?? null;
+        self::assertIsArray($context);
+        self::assertTrue($context['runAsNonRoot'] ?? null);
+        self::assertTrue($context['readOnlyRootFilesystem'] ?? null);
+        self::assertFalse($context['allowPrivilegeEscalation'] ?? null);
+        self::assertSame(['drop' => ['ALL']], $context['capabilities'] ?? null);
     }
 
     public function testItSeedsTheSystemCacheFirst(): void
@@ -102,10 +132,68 @@ final class McpClientRegisterJobManifestTest extends TestCase
             self::assertStringContainsString(self::MOUNT.'/'.$key, $command);
         }
         self::assertStringNotContainsString('eval', $command);
+        // La commande se termine par l'appel de la console, options du client comprises.
+        self::assertMatchesRegularExpression(
+            '~exec php bin/console app:mcp:client:register --no-interaction \\\\\n'
+            .'\s+--client-id="\$\(cat '.preg_quote(self::MOUNT, '~').'/client-id\)" \\\\\n'
+            .'\s+--name="\$\(cat '.preg_quote(self::MOUNT, '~').'/name\)" "\$@"\s*$~',
+            $command,
+        );
 
         // Seul le placeholder de l'image est substitué par tools/run-job.sh.
         preg_match_all('/\$\{([A-Z_]+)\}/', KubernetesManifests::base()->source(self::MANIFEST), $matches);
         self::assertSame(['BACKEND_IMAGE'], array_values(array_unique($matches[1])));
+    }
+
+    /**
+     * Un fichier `redirect-uris` écrit sous Windows (CRLF) ou avec des lignes
+     * vides ne doit produire ni `\r` collé à l'URI ni `--redirect-uri=` vide.
+     * La commande est exécutée telle quelle par `sh`, la console remplacée par
+     * un `printf` qui rend chaque argument entre crochets.
+     */
+    public function testBlankAndCarriageReturnLinesOfTheRedirectUrisAreNeutralised(): void
+    {
+        $dir = sys_get_temp_dir().'/mcp-register-'.bin2hex(random_bytes(6));
+        self::assertTrue(mkdir($dir, 0700));
+        try {
+            file_put_contents($dir.'/client-id', 'client.example');
+            file_put_contents($dir.'/name', 'Client Example');
+            file_put_contents($dir.'/redirect-uris', "https://a.example/cb\r\n\r\n\nhttps://b.example/cb\r\nhttps://c.example/cb");
+
+            // `command` est ['sh', '-c', <script>] : le script est le troisième élément.
+            $command = $this->container()['command'] ?? null;
+            self::assertIsArray($command);
+            self::assertSame(['sh', '-c'], \array_slice($command, 0, 2));
+            $script = KubernetesManifests::text($command[2] ?? null);
+            $script = str_replace(
+                ['exec php bin/console', self::MOUNT],
+                ["exec printf '[%s]\\n'", $dir],
+                $script,
+            );
+            self::assertStringContainsString($dir, $script);
+            self::assertStringContainsString("printf '[%s]", $script);
+
+            $output = [];
+            $status = 0;
+            exec('sh -c '.escapeshellarg($script).' 2>&1', $output, $status);
+
+            self::assertSame(0, $status, implode("\n", $output));
+            self::assertSame([
+                '[app:mcp:client:register]',
+                '[--no-interaction]',
+                '[--client-id=client.example]',
+                '[--name=Client Example]',
+                '[--redirect-uri=https://a.example/cb]',
+                '[--redirect-uri=https://b.example/cb]',
+                '[--redirect-uri=https://c.example/cb]',
+            ], $output);
+        } finally {
+            $files = glob($dir.'/*');
+            foreach (false === $files ? [] : $files as $file) {
+                unlink($file);
+            }
+            rmdir($dir);
+        }
     }
 
     /**

@@ -2161,17 +2161,26 @@ dir="$(mktemp -d)"
 printf '%s' 'client.example' > "$dir/client-id"
 printf '%s' 'Client Example' > "$dir/name"
 printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"   # une URI par ligne
-kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir"
-rm -rf "$dir"
+# Une ConfigMap restée d'un essai précédent ferait échouer le `create` (AlreadyExists) : le Job
+# enregistrerait alors l'ancien client. On la supprime d'abord, et le Job ne part que si le
+# `create` a réussi (pas d'`exit` : la procédure se colle dans un terminal interactif).
+kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found \
+  && kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir"
+created=$?
+rm -rf "$dir"   # dans tous les cas : les fichiers n'ont plus d'usage une fois la ConfigMap créée
 
-# L'image qui tourne, pour que le Job exécute exactement le code déployé.
-IMAGE="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.containers[?(@.name=="php-fpm")].image}')"
-# Aucun autre placeholder que l'image. 300 s : sous les 360 s d'activeDeadlineSeconds du Job.
-tools/run-job.sh "$NS" k8s/base/mcp-client-register-job.yaml "$IMAGE" 300
-# Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire) :
-kubectl -n "$NS" logs job/backend-mcp-client-register
+if [ "$created" -eq 0 ]; then
+  # L'image qui tourne, pour que le Job exécute exactement le code déployé.
+  IMAGE="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.containers[?(@.name=="php-fpm")].image}')"
+  # Aucun autre placeholder que l'image. 300 s : sous les 360 s d'activeDeadlineSeconds du Job.
+  tools/run-job.sh "$NS" k8s/base/mcp-client-register-job.yaml "$IMAGE" 300
+  # Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire) :
+  kubectl -n "$NS" logs job/backend-mcp-client-register
+else
+  echo "ConfigMap non créée : le Job n'est pas lancé." >&2
+fi
 # Dans tous les cas, succès ou échec :
-kubectl -n "$NS" delete configmap mcp-client-register
+kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found
 ```
 
 Le Job ne se rejoue pas (`backoffLimit: 0`) : un refus de la commande (identifiant pris, URI
@@ -2337,12 +2346,13 @@ coupées : quelques requêtes peuvent répondre 500 pendant la reprise.
 Dans l'ordre, avec un kubeconfig **d'administrateur**, sur la préprod, **avant**
 de fusionner la release :
 
-1. **Hors ligne.** Le rendu doit passer et les seize pod specs porter le champ :
+1. **Hors ligne.** Le rendu doit passer et les dix-huit pod specs porter le champ :
    ```bash
    kubectl kustomize k8s/overlays/preprod >/dev/null && echo rendu-ok
-   kubectl kustomize k8s/overlays/preprod | grep -c 'automountServiceAccountToken: false'   # 8 attendu
+   kubectl kustomize k8s/overlays/preprod | grep -c 'automountServiceAccountToken: false'   # 9 attendu
    grep -c 'automountServiceAccountToken: false' k8s/base/migrate-job.yaml k8s/base/seed-job.yaml \
      k8s/base/create-user-job.yaml k8s/base/mcp-client-register-job.yaml k8s/base/messenger-probe-job.yaml \
+     k8s/base/postgres-hba-probe-job.yaml \
      k8s/base/messenger-stop-workers-job.yaml k8s/base/messenger-failed-retry-job.yaml \
      k8s/base/messenger-failed-remove-job.yaml
    ```
