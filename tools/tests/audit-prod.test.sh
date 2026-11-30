@@ -54,7 +54,7 @@ printf '%s\x1f' "$@" >> "$FAKE_CALLS.argv"
 printf '\n' >> "$FAKE_CALLS.argv"
 # FAKE_CURL_RESPONSES : un fichier de lignes `URL|CODE|REDIRECT|EN-TÊTE`. Pour une URL listée (la dernière du appel), le faux écrit
 # `HTTP/2 CODE` puis l'en-tête sur la cible de `-D` (`-` : la sortie standard), remplace `%{http_code}` et `%{redirect_url}` dans la
-# valeur de `-w` et sort 0 (`@@` dans l'en-tête : plusieurs lignes ; `URL#H` : l'appel porte `-H`). Une URL absente garde le comportement d'avant (sortie 7, comme une connexion refusée).
+# valeur de `-w` (et `%{content_type}`) et sort 0 (`@@` dans l'en-tête : plusieurs lignes ; `URL#H` : l'appel porte `-H`). Une URL absente garde le comportement d'avant (sortie 7, comme une connexion refusée).
 if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
   while IFS='|' read -r r_url r_code r_redirect r_header; do
     # Un appel qui porte `-H` (la sonde du défi Bearer) se cherche sous `URL#H` : la même URL rend autre chose avec et sans en-tête.
@@ -98,8 +98,14 @@ if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
       [ "$has_big" = 1 ] && { printf '\r\n'; head -c "$big_n" /dev/zero | tr '\0' x; }
     elif [ -n "$dump_target" ]; then printf '%s' "$dump" > "$dump_target"; fi
     if [ "$has_fake_body" = 1 ] && [ -n "$body_target" ] && [ "$body_target" != /dev/null ]; then printf '%s\n' "$fake_body" > "$body_target"; fi
+    # Sans `-o` ni `-D -`, curl écrit le corps seul sur la sortie standard, avant la valeur de `-w` (la page d'accueil brute, le corps
+    # de security.txt, les métadonnées OAuth).
+    if [ "$has_fake_body" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then printf '%s\n' "$fake_body"; fi
+    # `%{content_type}` : la valeur du dernier en-tête Content-Type de la réponse, vide sans lui, comme curl.
+    r_type="$(printf '%s\n' "${r_header//$'\r'/}" | sed -n 's/^[Cc]ontent-[Tt]ype:[[:space:]]*//p' | tail -1)"
     write_format="${write_format//%\{http_code\}/$r_code}"
     write_format="${write_format//%\{redirect_url\}/$r_redirect}"
+    write_format="${write_format//%\{content_type\}/$r_type}"
     [ -z "$write_format" ] || printf '%b' "$write_format"
     exit 0
   done < "$FAKE_CURL_RESPONSES"
@@ -837,29 +843,66 @@ with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||$BEARER
 audit_with_responses bearer-two "$TMP/responses.bearer-two"
 expect_failure_naming bearer-two "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer exact : un second WWW-Authenticate fait échouer l'audit"
 
-# Une valeur reçue du réseau (cible d'une redirection, défi WWW-Authenticate) s'imprime sans caractères de contrôle : une
-# séquence d'échappement (ici OSC, titre de fenêtre, close par BEL) réécrirait le terminal de l'opérateur et pourrait y
-# masquer un ECHEC. Trois points d'impression : la section « Redirections », la sonde (b) et la sonde (c).
+# Une valeur reçue du réseau s'imprime sans caractère de contrôle : une séquence d'échappement (ici OSC, titre de fenêtre, close
+# par BEL) réécrirait le terminal de l'opérateur et pourrait y masquer un ECHEC. Chaque attente exige la ligne sous sa forme
+# nettoyée (ESC et BEL devenus `?`), preuve que CE point d'impression nettoie, et aucun ESC ] ni BEL dans toute la sortie (les
+# couleurs de l'audit sont des ESC [).
 CTRL_SEQ=$'\033]0;audit-vert\007'
-expect_no_control_sequence() {
+CTRL_SHOWN='?]0;audit-vert?'
+# expect_printed_clean <nom> <section> <filtre> <forme nettoyée> <libellé> : une ligne de la section retenue par le motif grep
+# <filtre> (`ECHEC`, ou `.` pour toute ligne) porte la forme nettoyée, et la sortie entière ne garde ni ESC ] ni BEL.
+expect_printed_clean() {
   local text
-  text="$(section_of "$1" "$TRANSPORT_SECTION")"
-  if [ "$rc" -eq 1 ] && grep 'ECHEC' <<< "$text" | grep -qF -- "$2" \
+  text="$(section_of "$1" "$2")"
+  if grep -- "$3" <<< "$text" | grep -qF -- "$4" \
     && ! grep -qF -- $'\033]' "$TMP/$1.out" && ! grep -qF -- $'\007' "$TMP/$1.out"; then
-    pass "$3"
+    pass "$5"
   else
-    fail "$3" "rc=$rc ; séquence de contrôle imprimée ou ECHEC absent : $(grep -c $'\007' "$TMP/$1.out") BEL"
+    fail "$5" "section « $2 » sans ligne « $4 », ou séquence imprimée : $(grep -c $'\007' "$TMP/$1.out") ligne(s) avec BEL"
   fi
+}
+# expect_no_control_sequence <nom> <section> <forme nettoyée> <libellé> : de plus, l'audit sort 1 et la ligne est un ECHEC.
+expect_no_control_sequence() {
+  if [ "$rc" -eq 1 ]; then expect_printed_clean "$1" "$2" ECHEC "$3" "$4"; else fail "$4" "rc=$rc, 1 attendu"; fi
 }
 {
   with_response "$TMP/responses.nominal" "$H/api/mcp" "$H/api/mcp|308|https://ailleurs.invalid/${CTRL_SEQ}|"
   printf '%s|301|%s|\n' "$H" "https://ailleurs.invalid/${CTRL_SEQ}"
 } > "$TMP/responses.ctrl-redirect"
 audit_with_responses ctrl-redirect "$TMP/responses.ctrl-redirect"
-expect_no_control_sequence ctrl-redirect "ailleurs.invalid" "redirection : la cible reçue s'imprime sans caractère de contrôle (sonde (b) et « Redirections »)"
+expect_no_control_sequence ctrl-redirect "$TRANSPORT_SECTION" "ailleurs.invalid/${CTRL_SHOWN}" \
+  "redirection : la cible reçue s'imprime nettoyée (sonde (b))"
+expect_printed_clean ctrl-redirect "Redirections" . "ailleurs.invalid/${CTRL_SHOWN}" \
+  "redirection : la cible reçue s'imprime nettoyée (section « Redirections »)"
 with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||WWW-Authenticate: Bearer ${CTRL_SEQ}" > "$TMP/responses.ctrl-bearer"
 audit_with_responses ctrl-bearer "$TMP/responses.ctrl-bearer"
-expect_no_control_sequence ctrl-bearer "/api/mcp" "défi Bearer : la valeur reçue s'imprime sans caractère de contrôle"
+expect_no_control_sequence ctrl-bearer "$TRANSPORT_SECTION" "Bearer ${CTRL_SHOWN}" "défi Bearer : la valeur reçue s'imprime nettoyée"
+# Les autres points d'impression d'une valeur reçue, en un seul audit : le code de statut lu dans la ligne de statut brute (curl
+# 8.14 accepte `HTTP/1.1 401<ESC>]0;t<BEL> x`, mesuré le 2026-11-30), les dumps d'en-têtes, le texte de la page, security.txt et
+# les métadonnées OAuth (le corps JSON porte la séquence en `\u001b`, que jq décode).
+with_response "$TMP/responses.nominal" "$B/api/backoffice" \
+  "$B/api/backoffice|401${CTRL_SEQ}||WWW-Authenticate: Basic realm=\"preprod\"" > "$TMP/responses.ctrl-scope"
+{
+  with_response "$TMP/responses.ctrl-scope" "$B/api/./mcp" "$B/api/./mcp|404${CTRL_SEQ}||Content-Type: application/json"
+  printf '%s|200||Server: nginx%s@@Cache-Control: no-cache@@X-Fake-Body: <p>visible%s</p>\n' "$B" "$CTRL_SEQ" "$CTRL_SEQ"
+  printf '%s|200||Cache-Control: no-cache%s\n' "$B#H" "$CTRL_SEQ"
+  printf '%s|200||Content-Type: text/html%s@@X-Fake-Body: Expires: %s\n' "$B/.well-known/security.txt" "$CTRL_SEQ" "$CTRL_SEQ"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"resource":"%s"}\n' \
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api/mcp\\u001b]0;audit-vert\\u0007"
+  printf '%s|200||Content-Type: application/xml%s@@X-Fake-Body: {"issuer":"%s"}\n' \
+    "$B/.well-known/oauth-authorization-server/api/oauth" "$CTRL_SEQ" "$B/api/oauth"
+} > "$TMP/responses.ctrl-received"
+audit_with_responses ctrl-received "$TMP/responses.ctrl-received"
+expect_no_control_sequence ctrl-received "$SCOPE_SECTION" "HTTP 401${CTRL_SHOWN}" "code de statut reçu (sonde de portée) : s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "$TRANSPORT_SECTION" "HTTP 404${CTRL_SHOWN}" "code de statut reçu (sonde à segment point) : s'imprime nettoyé"
+expect_printed_clean ctrl-received "En-têtes HTTP (avec redirections)" . "Server: nginx${CTRL_SHOWN}" "dump des en-têtes : s'imprime nettoyé"
+expect_printed_clean ctrl-received "Fuites d'information" . "server: nginx${CTRL_SHOWN}" "en-têtes bavards : s'impriment nettoyés"
+expect_printed_clean ctrl-received "Contenu HTML brut" . "visible${CTRL_SHOWN}" "texte visible de la page : s'imprime nettoyé"
+expect_printed_clean ctrl-received "Compression / cache" . "Cache-Control: no-cache${CTRL_SHOWN}" "en-têtes de cache : s'impriment nettoyés"
+expect_no_control_sequence ctrl-received "security.txt" "Content-Type: text/html${CTRL_SHOWN}" "security.txt : le Content-Type reçu s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "security.txt" "Expires illisible : ${CTRL_SHOWN}" "security.txt : le champ Expires reçu s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "Métadonnées OAuth" "Content-Type: application/xml${CTRL_SHOWN}" "métadonnées OAuth : le Content-Type reçu s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "Métadonnées OAuth" "resource: $B/api/mcp${CTRL_SHOWN}" "métadonnées OAuth : le champ reçu s'imprime nettoyé"
 
 # Guillemet échappé (RFC 9110 : une quoted-string admet `\"`). Faux négatif : le Basic suit une valeur qui se termine par `\""` ;
 # faux positif : « Basic » reste DANS la valeur, dont le `\"` ne ferme pas la chaîne.

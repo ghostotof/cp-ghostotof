@@ -275,7 +275,16 @@ the Basic identifier would leave in clear on the `http://` probes.
 - **D-B (decision of the plan): the audit compares the challenge's exact form**, it does not search for a name or a client.
   The document URL is this site's own `${BASE}`, so a challenge pointing elsewhere fails. Measured in dev before writing it: a
   `GET` (and a `POST`) gives that challenge, so the probe stays a `GET` and needs no `-X` in `audit_call_problems`' list.
+- **A value received from the network is printed through `printable` (one value) or `printable_lines` (a header dump, the page's
+  text)** (#653): every byte outside printable ASCII becomes `?`, a dump loses its carriage returns — an escape sequence would
+  rewrite the operator's terminal and could hide an ECHEC. Only the display is cleaned, comparisons judge the raw value; the one
+  exception is the status code of `probe_headers` and `probe_headers_body`, cleaned at extraction (curl 8.14 accepts
+  `HTTP/1.1 401<ESC>]0;t<BEL> x`, measured), which changes no outcome: it is only compared to numbers. Not cleaned: a `-w` value
+  (`%{http_code}`, `%{size_download}`: digits), `openssl` and `dig` output (they escape what they print, measured for a certificate
+  subject: ESC prints `\1B`). A new print of a received value goes through one of the two; the `ctrl-*` cases of the test require the
+  cleaned form at each print site and no ESC `]` nor BEL in the whole output. Accepted cost: a non-ASCII letter prints one `?` per byte.
 - The test's fake `curl` reads `FAKE_CURL_RESPONSES` (lines `URL|CODE|REDIRECT|HEADER`: `HTTP/2 CODE` and the header go to
-  `-D`'s target, `-w`'s `%{http_code}` and `%{redirect_url}` are filled, exit 0; an unlisted URL keeps the exit 7; `@@` in the header
+  `-D`'s target, `-w`'s `%{http_code}`, `%{redirect_url}` and `%{content_type}` are filled, an `X-Fake-Body` goes to stdout before
+  `-w`'s value when the call has neither `-o` nor `-D -`, exit 0; an unlisted URL keeps the exit 7; `@@` in the header
   is a line break, and a call carrying `-H` (one or several: the `#H` is added once) is looked up under `URL#H`, since `/api/mcp` answers differently with and without it). The
   « every `https://` call carries `-K` » case exempts these probes by a **closed list of URLs**, not a prefix.

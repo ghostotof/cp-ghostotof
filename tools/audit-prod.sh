@@ -114,8 +114,14 @@ section() { printf '\n\033[1;36m=== %s ===\033[0m\n' "$1"; }
 # printable <valeur> : la valeur à imprimer, chaque octet hors de l'ASCII imprimable remplacé par `?`. Une valeur reçue du
 # réseau (cible d'une redirection, défi WWW-Authenticate, Content-Type) peut porter une séquence d'échappement qui réécrirait
 # le terminal de l'opérateur, jusqu'à masquer un ECHEC ; le `?` montre qu'un octet a été retiré, sans l'exécuter. Les C1 encodés
-# en UTF-8 (U+0080 à U+009F) tombent avec le reste. Seul l'affichage est nettoyé : les comparaisons jugent la valeur brute.
+# en UTF-8 (U+0080 à U+009F) tombent avec le reste, et avec eux tout caractère hors de l'ASCII : une lettre accentuée s'imprime en
+# autant de `?` que d'octets (« é » donne `??`), la lisibilité cède à la sûreté. Seul l'affichage est nettoyé : les comparaisons
+# jugent la valeur brute.
 printable() { printf '%s' "$1" | LC_ALL=C tr -c '\040-\176' '?'; }
+# printable_lines : printable pour un texte de plusieurs lignes lu sur l'entrée standard (un dump d'en-têtes, le texte d'une page) :
+# les sauts de ligne gardés, les retours chariot retirés (la fin de ligne HTTP, ou un retour en début de ligne qui ferait réécrire ce
+# qui précède), tout autre octet hors de l'ASCII imprimable remplacé par `?`.
+printable_lines() { LC_ALL=C tr -d '\r' | LC_ALL=C tr -c '\040-\176\n' '?'; }
 
 # ---------------------------------------------------------------------------
 # 1. DNS : où pointe réellement le domaine ?
@@ -136,7 +142,7 @@ dig "${DIG_TIMEOUT[@]}" +short "$DOMAIN" TXT | head -5 # SPF / vérifications di
 # ---------------------------------------------------------------------------
 section "En-têtes HTTP (avec redirections)"
 HEADERS_RAW="$(curl -q -sS "${CURL_OPTS[@]}" -D - -o /dev/null -L "$BASE")"
-echo "$HEADERS_RAW"
+printable_lines <<< "$HEADERS_RAW"
 
 # ---------------------------------------------------------------------------
 # 3. Redirections : HTTP -> HTTPS et www -> apex (ou l'inverse).
@@ -227,7 +233,7 @@ fi
 
 # En-têtes qui en disent trop sur la stack (à masquer côté nginx/Symfony)
 section "Fuites d'information (server_tokens, X-Powered-By...)"
-grep -E '^(server|x-powered-by|x-aspnet|x-generator|x-debug-token)' <<< "$HEADERS" || echo "  rien de bavard, bien"
+grep -E '^(server|x-powered-by|x-aspnet|x-generator|x-debug-token)' <<< "$HEADERS" | printable_lines || echo "  rien de bavard, bien"
 
 # ---------------------------------------------------------------------------
 # 5. Certificat TLS : échéance, nom couvert, chaîne de confiance.
@@ -292,9 +298,9 @@ fi
 # simplement. Le paramètre charset éventuel est ignoré par ce test.
 case "$SECURITY_TXT_TYPE" in
   text/plain*)
-    printf '  \033[32mOK\033[0m      Content-Type: %s\n' "$SECURITY_TXT_TYPE" ;;
+    printf '  \033[32mOK\033[0m      Content-Type: %s\n' "$(printable "$SECURITY_TXT_TYPE")" ;;
   *)
-    printf '  \033[31mECHEC\033[0m   Content-Type: %s   <-- text/plain attendu !\n' "${SECURITY_TXT_TYPE:-absent}"
+    printf '  \033[31mECHEC\033[0m   Content-Type: %s   <-- text/plain attendu !\n' "$(printable "${SECURITY_TXT_TYPE:-absent}")"
     FAILURES=$((FAILURES + 1)) ;;
 esac
 
@@ -321,13 +327,13 @@ if [ -z "$SECURITY_TXT_EXPIRES" ]; then
 elif ! SECURITY_TXT_EXPIRES_TS="$(date -u -d "$SECURITY_TXT_EXPIRES" +%s 2>/dev/null)"; then
   # Une date que `date` ne sait pas lire n'est pas une date valide au sens de
   # la RFC (horodatage ISO 8601) : échec franc plutôt que saut silencieux.
-  printf '  \033[31mECHEC\033[0m   Expires illisible : %s   <-- horodatage ISO 8601 attendu !\n' "$SECURITY_TXT_EXPIRES"
+  printf '  \033[31mECHEC\033[0m   Expires illisible : %s   <-- horodatage ISO 8601 attendu !\n' "$(printable "$SECURITY_TXT_EXPIRES")"
   FAILURES=$((FAILURES + 1))
 elif [ "$SECURITY_TXT_EXPIRES_TS" -le "$(date -u +%s)" ]; then
-  printf '  \033[31mECHEC\033[0m   Expires dépassé : %s   <-- fichier à renouveler !\n' "$SECURITY_TXT_EXPIRES"
+  printf '  \033[31mECHEC\033[0m   Expires dépassé : %s   <-- fichier à renouveler !\n' "$(printable "$SECURITY_TXT_EXPIRES")"
   FAILURES=$((FAILURES + 1))
 else
-  printf '  \033[32mOK\033[0m      Expires: %s (encore %s jours)\n' "$SECURITY_TXT_EXPIRES" \
+  printf '  \033[32mOK\033[0m      Expires: %s (encore %s jours)\n' "$(printable "$SECURITY_TXT_EXPIRES")" \
     "$(( (SECURITY_TXT_EXPIRES_TS - $(date -u +%s)) / 86400 ))"
 fi
 
@@ -405,9 +411,9 @@ check_oauth_metadata() {
   fi
   # Comparaison de chaînes, à l'octet près, comme le client.
   if [ "$value" = "$expected" ]; then
-    printf '  \033[32mOK\033[0m      %s: %s\n' "$field" "$value"
+    printf '  \033[32mOK\033[0m      %s: %s\n' "$field" "$(printable "$value")"
   else
-    printf '  \033[31mECHEC\033[0m   %s: %s   <-- attendu exactement %s !\n' "$field" "$value" "$expected"
+    printf '  \033[31mECHEC\033[0m   %s: %s   <-- attendu exactement %s !\n' "$field" "$(printable "$value")" "$expected"
     FAILURES=$((FAILURES + 1))
   fi
 }
@@ -431,12 +437,15 @@ fi
 #    qu'un visiteur sans identifiant reçoit.
 # ---------------------------------------------------------------------------
 # probe_headers <url> [option curl…] : « <code> » sur la première ligne, puis les en-têtes de la réponse (CR retiré). Vide si curl échoue.
-# Les options viennent après celles de l'audit, l'URL reste le dernier argument.
+# Les options viennent après celles de l'audit, l'URL reste le dernier argument. Le code est lu dans la ligne de statut brute, que curl
+# accepte avec une séquence d'échappement collée au nombre (`HTTP/1.1 401<ESC>]0;t<BEL> x`, curl 8.14, mesuré le 2026-11-30) : il est
+# nettoyé dès l'extraction (octet hors de l'ASCII imprimable devenu `?`), car tout appelant l'imprime. Ses comparaisons n'y perdent
+# rien : elles le confrontent à des nombres, qu'un code portant un `?` ne peut pas imiter, comme il ne le pouvait pas avant.
 probe_headers() {
   local dump url="$1"
   shift
   dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" "$@" -D - -o /dev/null "$url")" || return 0
-  printf '%s\n' "$dump" | tr -d '\r' | awk 'NR == 1 { print $2; next } { print }'
+  printf '%s\n' "$dump" | tr -d '\r' | LC_ALL=C awk 'NR == 1 { c = $2; gsub(/[^ -~]/, "?", c); print c; next } { print }'
 }
 # probe_headers_body <url> [option curl…] : comme probe_headers (un seul appel curl, `-D -`), mais le corps n'est pas jeté. Sortie : le code,
 # les en-têtes (CR retirés des seuls en-têtes), puis, si la réponse a une ligne vide, une ligne `\036BODY` et le corps EXACT suivi d'un `x`
@@ -463,7 +472,7 @@ probe_headers_body() {
     printf 'illisible\n'
     return 0
   fi
-  printf '%s' "$head" | tr -d '\r' | awk 'NR == 1 { print $2; next } { print }'
+  printf '%s' "$head" | tr -d '\r' | awk 'NR == 1 { c = $2; gsub(/[^ -~]/, "?", c); print c; next } { print }'
   [ "$has_body" = 0 ] || printf '\036BODY\n%sx' "$body"
 }
 # has_healthz_signature <corps> : lit les en-têtes (probe_headers) sur l'entrée standard ; vrai si la réponse a la signature EXACTE de
@@ -729,14 +738,14 @@ BODY="$(curl -q -sS "${CURL_OPTS[@]}" -L "$BASE")"
 echo "Taille du HTML : $(wc -c <<< "$BODY") octets"
 echo "Balises <script> : $(grep -o '<script' <<< "$BODY" | wc -l)"
 echo "Texte visible approximatif :"
-sed -e 's/<[^>]*>//g' <<< "$BODY" | tr -s '[:space:]' ' ' | cut -c1-300
+sed -e 's/<[^>]*>//g' <<< "$BODY" | tr -s '[:space:]' ' ' | cut -c1-300 | printable_lines
 
 # ---------------------------------------------------------------------------
 # 9. Compression et cache des assets : perf.
 # ---------------------------------------------------------------------------
 section "Compression / cache"
 curl -q -sS "${CURL_OPTS[@]}" -D - -o /dev/null -H 'Accept-Encoding: gzip, br' -L "$BASE" \
-  | grep -iE '^(content-encoding|cache-control|etag|last-modified|vary)' || echo "  aucun en-tête de cache/compression"
+  | grep -iE '^(content-encoding|cache-control|etag|last-modified|vary)' | printable_lines || echo "  aucun en-tête de cache/compression"
 
 echo -e "\nTerminé."
 
