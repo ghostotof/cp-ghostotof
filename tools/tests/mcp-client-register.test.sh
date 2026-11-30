@@ -74,10 +74,20 @@ printf '%s\n' "$*" >> "$FAKE_DIR/calls"
 # par SIGPIPE, même ignoré. Un bash ne peut pas rétablir un signal ignoré à son
 # entrée : l'attente et l'écriture passent donc par python3, qui le peut, et dont
 # le statut (143, 141) devient celui du faux kubectl.
+# pause <secondes> [<marqueur>] : le marqueur est posé une fois l'attente armée,
+# TERM rétabli (sous FAKE_GO, par python3 lui-même). Un signal envoyé dès le
+# marqueur « …-started », posé par bash avant python3, pouvait tomber avant ce
+# rétablissement : ignoré (hérité), l'attente aboutissait, le cas échouait selon
+# la charge (série 12, reproduit en retardant python3 d'une demi-seconde).
 pause() {
   if [ -n "${FAKE_GO:-}" ]; then
-    python3 -I -c 'import signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_DFL); time.sleep(float(sys.argv[1]))' "$1"
+    python3 -I -c 'import os, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+if sys.argv[2]:
+    open(os.path.join(os.environ["FAKE_DIR"], sys.argv[2]), "w").close()
+time.sleep(float(sys.argv[1]))' "$1" "${2:-}"
   else
+    [ -z "${2:-}" ] || : > "$FAKE_DIR/$2"
     sleep "$1"
   fi
 }
@@ -111,7 +121,7 @@ case " $* " in
     fi ;;
   *" delete job "*)
     : > "$FAKE_DIR/delete-job-started"
-    [ -z "${FAKE_DELETE_SLEEP:-}" ] || pause "$FAKE_DELETE_SLEEP" || exit $?
+    [ -z "${FAKE_DELETE_SLEEP:-}" ] || pause "$FAKE_DELETE_SLEEP" delete-job-armed || exit $?
     [ "${FAKE_DELETE_JOB_EXIT:-0}" -eq 0 ] || { echo "Error from server (Forbidden): jobs.batch refusé" >&2; exit "$FAKE_DELETE_JOB_EXIT"; }
     go_warn 'Warning: client-side throttling' || exit $?
     go_print 'job.batch "backend-mcp-client-register" deleted' || exit $?
@@ -153,7 +163,7 @@ case " $* " in
     # Lecture du nettoyage (release_configmap) : marqueur, puis attente
     # éventuelle (FAKE_CM_GET_SLEEP), pour qu'un signal la trouve en cours.
     : > "$FAKE_DIR/cm-get-started"
-    [ -z "${FAKE_CM_GET_SLEEP:-}" ] || pause "$FAKE_CM_GET_SLEEP" || exit $?
+    [ -z "${FAKE_CM_GET_SLEEP:-}" ] || pause "$FAKE_CM_GET_SLEEP" cm-get-armed || exit $?
     # FAKE_CM_LIVE : la ConfigMap vue par `get` (« uid gestionnaire… »), par
     # exemple celle d'un autre opérateur ; sinon celle que le create a posée.
     if [ -n "${FAKE_CM_LIVE+x}" ]; then printf '%s' "$FAKE_CM_LIVE"
@@ -167,7 +177,7 @@ case " $* " in
     case " $* " in
       *" --request-timeout=20s "*)
         : > "$FAKE_DIR/cm-delete-started"
-        [ -z "${FAKE_CM_DELETE_SLEEP:-}" ] || pause "$FAKE_CM_DELETE_SLEEP" || exit $? ;;
+        [ -z "${FAKE_CM_DELETE_SLEEP:-}" ] || pause "$FAKE_CM_DELETE_SLEEP" cm-delete-armed || exit $? ;;
     esac
     rm -f "$FAKE_DIR/cm-live"
     go_warn 'Warning: client-side throttling' || exit $?
@@ -802,40 +812,41 @@ check "signal non piégé pendant run-job : ConfigMap laissée, commande manuell
 # --- Série 9 (S8-1) : Ctrl-C pendant le nettoyage --------------------------------
 # Run réussi ; le Ctrl-C tombe pendant la lecture, puis pendant la suppression,
 # de la ConfigMap par le nettoyage. Il ne doit pas la laisser en place sans un mot :
-# le nettoyage ignore INT, TERM et HUP, et va au bout.
+# le nettoyage ignore INT, TERM et HUP, et va au bout. Marqueurs « …-armed » : le
+# signal tombe pendant l'attente du kubectl, TERM rétabli (voir pause).
 cm_released_anyway() {
   local get del
   get="$(grep -nF 'get configmap' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
   del="$(grep -nF 'delete configmap' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
   [ -n "$get" ] && [ -n "$del" ] && [ "$get" -lt "$del" ] && [ ! -e "$FAKE_DIR/cm-live" ]
 }
-signal_run cm-get-started FAKE_GO=1 FAKE_CM_GET_SLEEP=2
+signal_run cm-get-armed FAKE_GO=1 FAKE_CM_GET_SLEEP=2
 check "Ctrl-C pendant la lecture de la ConfigMap au nettoyage : elle est quand même supprimée" cm_released_anyway
 check "Ctrl-C pendant la lecture de la ConfigMap au nettoyage : statut du lancement (0)" test "$status" = 0
-signal_run cm-delete-started FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
+signal_run cm-delete-armed FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
 check "Ctrl-C pendant la suppression de la ConfigMap au nettoyage : elle a quand même lieu" cm_released_anyway
 # Série 10 : HUP suit le chemin du Ctrl-C (kubectl le garde ignoré). TERM, non :
 # Go le rétablit, le kubectl en cours meurt ; la ConfigMap reste, jamais sans un
 # mot (la commande qui la supprime sur stderr).
-signal_run -s HUP cm-get-started FAKE_GO=1 FAKE_CM_GET_SLEEP=2
+signal_run -s HUP cm-get-armed FAKE_GO=1 FAKE_CM_GET_SLEEP=2
 check "SIGHUP pendant la lecture de la ConfigMap au nettoyage : elle est quand même supprimée" cm_released_anyway
-signal_run -s HUP cm-delete-started FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
+signal_run -s HUP cm-delete-armed FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
 check "SIGHUP pendant la suppression de la ConfigMap au nettoyage : elle a quand même lieu" cm_released_anyway
 cm_kept_with_word() { # <motif du message attendu>
   [ -e "$FAKE_DIR/cm-live" ] && grep -qF -- "$1" "$FAKE_DIR/stderr" \
     && grep -qF -- "-n preprod delete configmap mcp-client-register" "$FAKE_DIR/stderr"
 }
-signal_run -s TERM cm-get-started FAKE_GO=1 FAKE_CM_GET_SLEEP=2
+signal_run -s TERM cm-get-armed FAKE_GO=1 FAKE_CM_GET_SLEEP=2
 check "SIGTERM pendant la lecture de la ConfigMap au nettoyage : laissée, avec la commande" \
   cm_kept_with_word "lecture de la ConfigMap impossible"
 check "SIGTERM pendant la lecture de la ConfigMap au nettoyage : statut du lancement (0)" test "$status" = 0
-signal_run -s TERM cm-delete-started FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
+signal_run -s TERM cm-delete-armed FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
 check "SIGTERM pendant la suppression de la ConfigMap au nettoyage : laissée, avec la commande" \
   cm_kept_with_word "suppression de la ConfigMap non confirmée"
 check "SIGTERM pendant la suppression de la ConfigMap au nettoyage : statut du lancement (0)" test "$status" = 0
 # Série 11 : un second TERM au groupe pendant l'arrêt du Job tue son kubectl (Go
 # rétablit TERM) : l'arrêt échoue, la ConfigMap reste, avec la commande.
-signal_run -s TERM -r delete-job-started started FAKE_GO=1 FAKE_RUNJOB_SLEEP=30 FAKE_DELETE_SLEEP=5
+signal_run -s TERM -r delete-job-armed started FAKE_GO=1 FAKE_RUNJOB_SLEEP=30 FAKE_DELETE_SLEEP=5
 check "second SIGTERM pendant l'arrêt du Job : ConfigMap laissée, commande manuelle" \
   cm_kept_with_word "ConfigMap laissée en place"
 check "second SIGTERM pendant l'arrêt du Job : aucune suppression de ConfigMap après lui" cm_after_job_delete
@@ -845,7 +856,11 @@ check "second SIGTERM pendant l'arrêt du Job : statut 143" test "$status" = 143
 # Lancé par un chemin relatif (tools/…), `cd tools/..` consulterait CDPATH : un
 # répertoire leurre contenant tools/ deviendrait la racine (et cd en écrirait le
 # chemin sur stdout, donc dans ROOT). run-job.sh et le manifeste restent ceux de
-# la racine du script.
+# la racine du script. Depuis la série 11, `readlink -f` rend le chemin absolu :
+# CDPATH ne s'y applique plus, et ce cas ne fixe pas la ligne `CDPATH=''`
+# (défensive). Il reste la garde de bout en bout du lancement relatif sous un
+# CDPATH exporté : retirer à la fois `readlink -f` et `CDPATH=''` le fait échouer
+# (mesuré) ; `readlink -f` seul, c'est le cas du lien vers le script qui échoue.
 mkdir -p "$TMP/leurre/tools"
 reset_case
 status=0

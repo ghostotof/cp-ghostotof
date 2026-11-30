@@ -87,9 +87,11 @@
 #      sans un mot (message et commande de suppression sur stderr). Le stderr
 #      des kubectl d'arrêt et de libération est relu par le script, puis
 #      relayé : un avertissement de kubectl dans un tube sans lecteur le
-#      tuerait (SIGPIPE, que Go ne garde pas ignoré). Une sortie pendant le
-#      lancement sans que le Job soit établi arrêté (signal non piégé comme SIGQUIT, `set -e`)
-#      laisse la ConfigMap (message et commande de suppression sur stderr).
+#      tuerait (SIGPIPE, que Go ne garde pas ignoré) ; relayé à la fin de
+#      l'appel, donc jusqu'à 100 s après l'annonce de l'arrêt. Une sortie
+#      pendant le lancement sans que le Job soit établi arrêté (signal non
+#      piégé comme SIGQUIT, `set -e`) laisse la ConfigMap (message et commande
+#      de suppression sur stderr).
 #      Statut 130 (INT), 143 (TERM) ou 129 (HUP).
 #
 # Limite acceptée : la garde lit puis agit, sans verrou ; deux opérateurs
@@ -121,13 +123,17 @@ esac
 # Lancé par un lien vers lui (~/bin/mcp-client-register.sh), dirname sur le chemin
 # donné remonterait au dossier du lien ; par un tools/ en lien, un `..` logique
 # remonterait au dossier du lien aussi : ni run-job.sh ni le manifeste n'y sont.
-# Échec ou chemin vide : refus, jamais une racine devinée.
+# Échec ou chemin vide : refus, jamais une racine devinée. `readlink -f` existe
+# dans GNU coreutils, BusyBox et macOS 12.3 et suivants ; ailleurs (macOS plus
+# ancien, BSD sans lui), la commande échoue et le script refuse de partir.
 self="$(readlink -f -- "${BASH_SOURCE[0]}")" || refuse "chemin du script introuvable."
 [ -n "$self" ] || refuse "chemin du script introuvable."
-# `CDPATH=''` : le chemin est absolu, un CDPATH exporté ne s'y applique pas ; vidé
-# quand même, au cas où ce chemin redeviendrait relatif (`cd tools/..` consulterait
-# CDPATH, et cd en écrirait le chemin sur stdout, donc dans ROOT). Vide plutôt que
-# nu (`CDPATH= cd`, même effet) : shellcheck y voit une affectation ratée (SC1007).
+# `CDPATH=''` : défensif. Le chemin est absolu, un CDPATH exporté ne s'y applique
+# pas ; vidé quand même, au cas où ce chemin redeviendrait relatif (`cd tools/..`
+# consulterait CDPATH, et cd en écrirait le chemin sur stdout, donc dans ROOT). Le
+# cas CDPATH du test garde le lancement relatif de bout en bout, pas cette ligne.
+# Vide plutôt que nu (`CDPATH= cd`, même effet) : shellcheck y voit une
+# affectation ratée (SC1007).
 # `cd -P` puis `pwd -P` : chemin physique, `..` compris.
 ROOT="$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd -P)"
 JOB=backend-mcp-client-register
@@ -326,9 +332,11 @@ on_signal() {
   # tué par le même Ctrl-C) ; le premier message lèverait SIGPIPE, qui lancerait
   # le nettoyage avant l'arrêt du Job. Ignoré, l'écriture échoue seulement (EPIPE)
   # — pour bash : kubectl (Go) meurt de SIGPIPE même ignoré, d'où le stdout de
-  # l'arrêt vers /dev/null et son stderr relu par le script, puis relayé. Go ne
-  # garde pas non plus TERM ignoré : un second TERM
-  # au groupe tue l'arrêt en cours, qui échoue (ConfigMap laissée, avec la commande).
+  # l'arrêt vers /dev/null et son stderr relu par le script, puis relayé une fois
+  # l'appel fini (jusqu'à 100 s après l'annonce ; un message de kubectl arrive
+  # donc en retard, jamais perdu tant que stderr reste lisible). Go ne garde pas
+  # non plus TERM ignoré : un second TERM au groupe tue l'arrêt en cours, qui
+  # échoue (ConfigMap laissée, avec la commande).
   trap '' INT TERM HUP PIPE
   # Au mieux, sans `set -e` : après une coupure du terminal, toute écriture sur
   # stderr échoue (EIO), et le premier message ferait sortir avant l'arrêt du
