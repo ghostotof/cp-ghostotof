@@ -4,7 +4,7 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **05, série de corrections 8** (relecture de la série 7 close, voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
+- **État au 2026-11-30** : étape **05, série de corrections 9** (relecture de la série 8 close, voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
   ci-dessous.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -120,24 +120,35 @@
     fournisseur `numericOrDashStepsUnderAnEmptyNonListField` ; `RedirectableUrlMatcher` non simulé ; corps lent < 64 Kio
     retarde la sonde de 15 s au plus ; un 404 avec U+001E dans un en-tête échoue (échec fermé voulu).
   **Relecture de la série 7 close** (point fixe de la suivante : `ce6da77c`).
-- **Série de corrections 8, en cours** : H1 **fait** (`c8e90376`..`c25c63d9`, 8 commits, 74 `ok`, `run-job.test.sh`
+- **Série de corrections 8, close** : H1 **fait** (`c8e90376`..`c25c63d9`, 8 commits, 74 `ok`, `run-job.test.sh`
   vert, vérifié par le fil principal). Questions ouvertes de H1 (comportement gardé) : SIGTERM au seul PID pendant
   `run-job.sh` supprime un Job réussi et dit « incertaine » (`on_signal` doit-il relire le Job ?) ; la piste (a) peut
   supprimer un Job terminé et ajouter ~100 s au signal ; fonctions exportées sous un nom de commande non corrigées
   (`declare -Fx` conseillé). H2 **fait** (`408d79e4` `local -x` réduit à `LC_ALL` + faux awk témoin, `65b9804e` protocole
   de `probe_headers_body` dans `outillage-smoke.md`, `376366b5` S7-7 : garde « tient une liste » en add et replace ;
   `make back-test` et `back-quality` verts selon H2, tests shell revérifiés par le fil principal). Laissé : SC2034
-  préexistant sur `CURL_OPTS_ANONYMOUS` dans `pb_run`. **Relecture de la série 8 lancée** (`/code-review medium
-  diff ce6da77c...HEAD` + auditeur opus). Détail d'origine : H1 (opus, cran gardé de G1) `tools/mcp-client-register.sh`, son test,
+  préexistant sur `CURL_OPTS_ANONYMOUS` dans `pb_run`. **Série 8 relue** (`/code-review medium diff
+  ce6da77c...HEAD` + auditeur opus) : 0 critique, 0 haut. Corrigés en série 9 : S8-2 (SIGHUP pendant `run-job.sh` :
+  `cleanup` supprimait la ConfigMap sans arrêter le Job, prouvé), S8-1 (Ctrl-C pendant le nettoyage), S8-7 (`CDPATH`
+  exporté fausse `ROOT`), faux awk de `audit-prod.test.sh` qui retire la première entrée du PATH, limite `annotations:
+  []` de la garde PHP à écrire. Laissés écrits : S8-3 (Ctrl-C entre `cm=0` et `started=0`), S8-4 (message préventif à
+  tort entre `cm=1` et le `create`), S8-5 (caractères de contrôle dans le nom de contexte), S8-6 (rc -2/-15 pendant la
+  copie), S8-8 (`delete job` peut viser le Job d'un autre opérateur, cf. C8), S8-9 (écart Symfony Yaml / yaml.v3) ;
+  nits `timeout` sans `-k` et `$NS` non quoté (validé `preprod|prod`). Détail d'origine : H1 (opus, cran gardé de G1) `tools/mcp-client-register.sh`, son test,
   `k8s/README.md` : l'important (`started`/`cm` après échec de `run-job.sh`), S7-1, S7-2, S7-3, S7-4 (message si
   interrompu), S7-5 + `env -u BASH_ENV` et promesse réduite à kubectl, S7-6 (README : SIGTERM au groupe), contexte cité
   dans `manual_delete`. H2 (sonnet) `tools/audit-prod.sh` (`local -x` réduit à `LC_ALL`), son test,
   `.claude/rules/outillage-smoke.md` (protocole de `probe_headers_body`), `PreprodBasicAuthScopeTest` (S7-7).
   Laissés écrits : managedFields en `-o jsonpath` non vérifié sur kubectl 1.35 (échec fermé : ConfigMap laissée) ;
   découpe CRLFCRLF seule (échec fermé) ; exception de `match()` sans message (échec fermé) ; 1xx/103 préexistant.
-  **Prochaine action** : H1 puis H2, relire la série 8 (`/code-review medium diff ce6da77c...HEAD` + auditeur opus),
-  puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes (point fixe `08589274`), PR vers la mère,
-  fusion quand tout est vert.
+- **Série de corrections 9, lancée** : I1 (opus, cran de H1) `tools/mcp-client-register.sh`, son test, `k8s/README.md`
+  §signaux : trap HUP (129), `cleanup` ne libère pas la ConfigMap tant que `started≠0` (message `$manual_delete`),
+  `started=0` après un arrêt réussi, `trap '' INT TERM HUP` en tête de `cleanup`, `CDPATH=` pour `ROOT`, gestionnaires
+  robustes à un stderr en échec, en-tête et README corrigés (statut 129, la coupure du terminal n'est plus « laissée »).
+  I2 (fil principal) : faux awk par chemin absolu, commentaire `annotations: []` dans `PreprodBasicAuthScopeTest`.
+  **Prochaine action** : I1, I2, relire la série 9 (`/code-review medium diff <note>...HEAD`, sans auditeur : ni auth,
+  ni session, ni CSRF, ni cookies), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes (point
+  fixe `08589274`), PR vers la mère, fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
 
@@ -204,4 +215,6 @@
   l'absence de champ, pas requête par requête. Questions pour l'utilisateur : garde « Job actif » plutôt que « Job
   existant » (rejeu après échec) ; pas de statut publié/brouillon prévu au backoffice ?
 - Audit série 1, I3 : ingress-nginx n'est plus maintenu → ticket de migration à proposer à la clôture.
+- Relecture série 8 : S8-3, S8-4, S8-5, S8-6, S8-8, S8-9 et les nits `timeout -k` / `$NS` (détail dans la série 8
+  ci-dessus) ; faux positif `{"0": a}` de la garde « table » accepté (échec fermé).
 - ADR 0006 l. 533-534 périmé (« lève Basic Auth sur les seuls chemins MCP et OAuth ») : à corriger par la Task 6A.
