@@ -142,6 +142,62 @@ const MCP_FACTS: Record<Locale, McpFacts> = {
   },
 }
 
+/**
+ * Ce que la politique affirme sur les connexions MCP, d'après le registre (§3.4, §6, §8) :
+ * le sujet de ces cas est la formulation, ils gardent donc des littéraux courts (#653).
+ */
+interface McpWording {
+  /** Section des finalités et sa ligne « Adresse IP ». */
+  purposesHeading: RegExp
+  purposeMcp: string
+  ipAddressCase: string
+  /** Section des destinataires. */
+  recipientsHeading: RegExp
+  recipientsMcp: string
+  /** Causes de révocation et suppression d'un client. */
+  supersededCause: string
+  clientRemoval: string
+  /** Refus consignés au journal : l'ancien énoncé, le nouveau. */
+  oldRefusal: string
+  newRefusal: string
+  /** Premier paragraphe de la section MCP : le client qu'il ne doit plus nommer. */
+  notNamedClient: string
+  /** Section des transferts : ce qu'elle ne dit plus, ce qu'elle dit. */
+  oldTransferSentences: RegExp[]
+  transferFacts: string[]
+}
+
+const MCP_WORDING: Record<Locale, McpWording> = {
+  fr: {
+    purposesHeading: /^Finalités/,
+    purposeMcp: 'connecter votre client MCP',
+    ipAddressCase: 'connexion d\'un client MCP',
+    recipientsHeading: /^Destinataires$/,
+    recipientsMcp: 'client MCP',
+    supersededCause: 'un nouvel accord au même client',
+    clientRemoval: 'le retrait d\'un client par l\'éditeur',
+    oldRefusal: 'autorisation refusée',
+    newRefusal: 'un code d\'autorisation ou un jeton de rafraîchissement refusés',
+    notNamedClient: 'ChatGPT',
+    oldTransferSentences: [/ne transfère aucune donnée hors/],
+    transferFacts: ['aucune donnée personnelle', 'claude.ai', 'chatgpt.com'],
+  },
+  en: {
+    purposesHeading: /^Purposes/,
+    purposeMcp: 'connect your MCP client',
+    ipAddressCase: 'MCP client connection',
+    recipientsHeading: /^Recipients$/,
+    recipientsMcp: 'MCP client',
+    supersededCause: 'a new grant to the same client',
+    clientRemoval: 'the publisher removing a client',
+    oldRefusal: 'an authorization refused',
+    newRefusal: 'an authorization code or refresh token refused',
+    notNamedClient: 'ChatGPT',
+    oldTransferSentences: [/transfers no data outside/],
+    transferFacts: ['no personal data', 'claude.ai', 'chatgpt.com'],
+  },
+}
+
 /** Le texte rendu de la section dont le h2 porte ce titre (ses paragraphes et sa liste). */
 function renderedSectionText(wrapper: ReturnType<typeof mountPrivacyPolicyPage>, heading: string): string {
   const h2 = wrapper.findAll('h2').find((candidate) => candidate.text() === heading)
@@ -153,6 +209,15 @@ function renderedSectionText(wrapper: ReturnType<typeof mountPrivacyPolicyPage>,
 describe.each(['fr', 'en'] as const)('PrivacyPolicyPage, connexions MCP (%s)', (locale) => {
   const facts = MCP_FACTS[locale]
   const privacyPolicy = new StaticPortfolioContentRepository().getPrivacyPolicyContent(locale)
+  const wording = MCP_WORDING[locale]
+
+  /** Le titre de la section que ce motif désigne, une seule dans le catalogue. */
+  function headingMatching(pattern: RegExp): string {
+    const headings = privacyPolicy.sections.map((section) => section.heading).filter((h) => pattern.test(h))
+    expect(headings).toHaveLength(1)
+
+    return headings[0]
+  }
 
   /** La section des connexions MCP, repérée par son sigle dans le catalogue. */
   function mcpHeading(): string {
@@ -194,8 +259,14 @@ describe.each(['fr', 'en'] as const)('PrivacyPolicyPage, connexions MCP (%s)', (
     const text = renderedSectionText(mountPrivacyPolicyPage(locale), transfersHeading())
 
     expect(text).not.toMatch(facts.noTransferSentence)
+    for (const sentence of wording.oldTransferSentences) {
+      expect(text).not.toMatch(sentence)
+    }
     for (const recipient of facts.recipients) {
       expect(text).toMatch(recipient)
+    }
+    for (const fact of wording.transferFacts) {
+      expect(text).toContain(fact)
     }
   })
 
@@ -205,5 +276,47 @@ describe.each(['fr', 'en'] as const)('PrivacyPolicyPage, connexions MCP (%s)', (
     for (const fact of facts.auditLog) {
       expect(text).toMatch(fact)
     }
+  })
+
+  it('cite le remplacement par un nouvel accord parmi les causes de révocation', () => {
+    const text = renderedSectionText(mountPrivacyPolicyPage(locale), mcpHeading())
+
+    expect(text).toContain(wording.supersededCause)
+  })
+
+  it("dit que le retrait d'un client supprime ses connexions", () => {
+    const text = renderedSectionText(mountPrivacyPolicyPage(locale), mcpHeading())
+
+    expect(text).toContain(wording.clientRemoval)
+  })
+
+  it('ne présente pas un refus de consentement comme audité', () => {
+    const text = renderedSectionText(mountPrivacyPolicyPage(locale), mcpHeading())
+
+    expect(text).not.toContain(wording.oldRefusal)
+    expect(text).toContain(wording.newRefusal)
+  })
+
+  it('nomme le client MCP parmi les destinataires', () => {
+    const text = renderedSectionText(mountPrivacyPolicyPage(locale), headingMatching(wording.recipientsHeading))
+
+    expect(text).toContain(wording.recipientsMcp)
+  })
+
+  it('range la connexion MCP parmi les finalités', () => {
+    const wrapper = mountPrivacyPolicyPage(locale)
+    const purposes = renderedSectionText(wrapper, headingMatching(wording.purposesHeading))
+    const collected = privacyPolicy.sections.flatMap((section) => section.list ?? [])
+    const ipAddressLine = collected.find((line) => line.startsWith(locale === 'fr' ? 'Adresse IP' : 'IP address'))
+
+    expect(purposes).toContain(wording.purposeMcp)
+    expect(ipAddressLine).toContain(wording.ipAddressCase)
+  })
+
+  it('ne cite pas ChatGPT parmi les clients du palier de confiance', () => {
+    const section = privacyPolicy.sections.find((candidate) => candidate.heading === mcpHeading())
+
+    expect(section?.paragraphs[0]).toBeDefined()
+    expect(section?.paragraphs[0]).not.toContain(wording.notNamedClient)
   })
 })

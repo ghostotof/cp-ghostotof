@@ -292,6 +292,57 @@ describe('ConnectAssistantPage', () => {
     })
   })
 
+  /**
+   * Formulation de la page (#653, série 13) : ces cas ont pour sujet ce que la page
+   * affirme, d'après le registre des traitements ; ils gardent donc des littéraux
+   * courts, par langue, plutôt que de lire le catalogue.
+   */
+  describe('formulation des paliers, du journal et du renvoi', () => {
+    const contentOf = (locale: Locale) => new StaticPortfolioContentRepository().getConnectAssistantContent(locale)
+    const WORDING: Record<Locale, { tiers: string; reading: string; below: string; above: string }> = {
+      fr: {
+        tiers: 'Pour les paliers anonyme et de base',
+        reading: 'chaque lecture du corpus nominatif',
+        below: 'plus bas',
+        above: 'plus haut',
+      },
+      en: {
+        tiers: 'For the anonymous and base tiers',
+        reading: 'each reading of the nominative corpus',
+        below: 'below',
+        above: 'above',
+      },
+    }
+
+    it.each(SUPPORTED_LOCALES)("n'annonce plus « ni compte ni jeton » pour tous les paliers (%s)", async (locale) => {
+      const { introduction } = contentOf(locale)
+      const rendered = (await mountPage(locale)).find('h1').element.parentElement?.textContent ?? ''
+
+      expect(introduction[1]).toContain(WORDING[locale].tiers)
+      expect(rendered).toContain(WORDING[locale].tiers)
+    })
+
+    it.each(SUPPORTED_LOCALES)(
+      'inscrit chaque lecture du corpus nominatif au journal, dans la note de confidentialité (%s)',
+      async (locale) => {
+        const { privacy } = contentOf(locale)
+
+        expect(privacy.text).toContain(WORDING[locale].reading)
+      },
+    )
+
+    it.each(SUPPORTED_LOCALES)(
+      'envoie vers la configuration du client, plus bas, pour le connecteur claude.ai (%s)',
+      async (locale) => {
+        const entry = contentOf(locale).connection.byClient.find((candidate) => candidate.guideId === 'claude-apps')
+        const firstStep = entry?.steps[0] ?? ''
+
+        expect(firstStep).toContain(WORDING[locale].below)
+        expect(firstStep).not.toContain(WORDING[locale].above)
+      },
+    )
+  })
+
   it('ne saute aucun niveau de titre (h1 → h2 → h3)', async () => {
     const levels = (await mountPage()).findAll('h1, h2, h3, h4').map((heading) => Number(heading.element.tagName[1]))
 

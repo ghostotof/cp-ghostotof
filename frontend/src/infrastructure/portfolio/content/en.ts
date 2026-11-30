@@ -112,7 +112,7 @@ const en: PortfolioLocaleContent = {
           'Contact form: name, email address and message you voluntarily enter.',
           'Invited account: if the publisher grants you named access, your email address (to which the invitation is sent), a username derived from that address, and the password you choose, stored as a hash. No public sign-up is offered, no shared account.',
           'Instant access: no account is created and no data about you is recorded; access relies on an anonymous token valid for 15 minutes.',
-          "IP address: used to rate-limit abuse (contact form, login, instant access, password setup) and recorded in the server's technical and security logs.",
+          "IP address: used to rate-limit abuse (contact form, login, instant access, password setup, MCP client connection) and recorded in the server's technical and security logs.",
           "MCP server (the site's access for an AI assistant): for each call, the technical log keeps the method, the tool or prompt called, the outcome and its error code, the duration, the name and version your software declares, and your truncated IP address: the last number of an IPv4 address and everything after the first three groups of an IPv6 address are erased. It then designates a network — often a subscriber's, a household or a company — rather than a device. The text your assistant sends to the server — a job description, for instance — is never kept: it only passes through the database, for the time it takes to answer you.",
           'Browser local storage (localStorage): your language preference and, where applicable, the expiry time of your instant access. These values are never sent to the server.',
         ],
@@ -134,6 +134,7 @@ const en: PortfolioLocaleContent = {
           'Measuring use of the MCP server and spotting abusive use — legitimate interest.',
           "Inviting you to hold named access — the publisher's legitimate interest in granting individual access rather than a shared credential.",
           'Letting you authenticate or use instant access — performance of the requested service.',
+          'Letting you connect your MCP client to the trusted tier — performance of the requested service; the audit log of those connections — legitimate interest (security of processing).',
         ],
       },
       {
@@ -156,21 +157,21 @@ const en: PortfolioLocaleContent = {
       {
         heading: 'MCP connections',
         paragraphs: [
-          'If the publisher grants you named access (the trusted tier), you can grant your own MCP client — Claude, ChatGPT, a code editor… — a connection that opens, on your behalf, the reading of the site’s nominative corpus (the nominative CV, the CV without identity, the case studies). It exists only with your explicit agreement, given on a consent page, and you revoke it at any time in “My MCP connections”.',
+          'If the publisher grants you named access (the trusted tier), you can grant your own MCP client — Claude, a code editor… — a connection that opens, on your behalf, the reading of the site’s nominative corpus (the nominative CV, the CV without identity, the case studies). It exists only with your explicit agreement, given on a consent page, and you revoke it at any time in “My MCP connections”.',
         ],
         list: [
-          'Data recorded for each connection: the identifier of your account (a technical identifier, not your email address), the client (its public identifier and its name), the scope granted (reading of the nominative corpus), the dates of grant, of the first exchange of the authorization code, of last use and of revocation, and the cause of the revocation (you, the client, a password change, the loss of trusted access, a suspected token theft, expiry).',
+          'Data recorded for each connection: the identifier of your account (a technical identifier, not your email address), the client (its public identifier and its name), the scope granted (reading of the nominative corpus), the dates of grant, of the first exchange of the authorization code, of last use and of revocation, and the cause of the revocation (you, the client, a new grant to the same client that replaces the previous one, a password change, the loss of trusted access, a suspected token theft, expiry).',
           'Authorization codes, access tokens and refresh tokens: only their fingerprint is kept, never their value.',
           'Legal basis: performance of the requested service (Article 6(1)(b) GDPR) — the connection exists only with your agreement.',
           'Validity periods: authorization code, 10 minutes; access token, 1 hour; refresh token, 30 days (replaced at each use); connection, expires after 30 days without use and at most 90 days after being granted; abandoned authorization (code never exchanged), 1 hour.',
-          'After a connection ends: dead codes and tokens are deleted by a daily purge; the row of a revoked or expired connection (account, client, dates, cause) is kept for 6 months, then deleted. Deleting your account also deletes its connections.',
-          'Audit log: the grant, the revocation, the refusals (a token refused, an authorization refused) and every reading of the nominative corpus are recorded in the security audit log, with the date, the identifiers of the account, the connection and the client, and the IP address — never the content exchanged. That log is made of server log lines, with no copy in the database, bounded by the host’s log rotation; legitimate interest (security of processing).',
+          'After a connection ends: dead codes and tokens are deleted by a daily purge; the row of a revoked or expired connection (account, client, dates, cause) is kept for 6 months, then deleted. Deleting your account also deletes its connections, and the publisher removing a client deletes every connection to that client, without waiting for those 6 months.',
+          'Audit log: the grant, the revocation, the refusals (an access token refused, an authorization code or refresh token refused, a client’s document refused) and every reading of the nominative corpus are recorded in the security audit log, with the date and, depending on the event, the identifiers of the account, the connection and the client, and the IP address — never the content exchanged. That log is made of server log lines, with no copy in the database, bounded by the host’s log rotation; legitimate interest (security of processing).',
         ],
       },
       {
         heading: 'Recipients',
         paragraphs: [
-          "Contact form data is sent to the publisher's mailbox, via the email delivery provider used in production (Scaleway, France), which also delivers account invitations; that mailbox is hosted in France (OVHcloud). An invited account's email address is visible to the publisher only. When you choose a password, an anonymous fragment of its hash (5 characters) is checked against a database of compromised passwords (Have I Been Pwned); neither the password nor your identity is transmitted. No data is sold, rented, or shared with third parties for commercial purposes.",
+          "Contact form data is sent to the publisher's mailbox, via the email delivery provider used in production (Scaleway, France), which also delivers account invitations; that mailbox is hosted in France (OVHcloud). An invited account's email address is visible to the publisher only. When you choose a password, an anonymous fragment of its hash (5 characters) is checked against a database of compromised passwords (Have I Been Pwned); neither the password nor your identity is transmitted. If you connect an MCP client to the trusted tier, that client and the AI provider behind it, which you choose, receive the tokens of your connection and the nominative corpus you request (see “MCP connections” and “Transfers outside the European Union”). No data is sold, rented, or shared with third parties for commercial purposes.",
         ],
       },
       {
@@ -183,7 +184,7 @@ const en: PortfolioLocaleContent = {
       {
         heading: 'Transfers outside the European Union',
         paragraphs: [
-          'The site itself transfers no data outside the European Union: hosting, the database, email delivery and the publisher’s mailbox are all located in France. The five-character fragment of a password hash sent to Have I Been Pwned designates no one and is not personal data.',
+          'The site itself transfers no personal data outside the European Union: hosting, the database, email delivery and the publisher’s mailbox are all located in France. It calls two services that may be established outside the European Union, without sending them any personal data: Have I Been Pwned, which receives the five-character fragment of a password hash, which designates no one; and the allowed domains of declared MCP clients (claude.ai, chatgpt.com), where the server reads a client’s public document, without your IP address, your account or any token.',
           'What you decide yourself is different: the MCP client you connect, and the AI provider behind it (Anthropic, OpenAI or another, which you choose, not the publisher), receive the tokens of your connection and, on each call of the nominative tool, the nominative corpus you request — the publisher’s identity and career data, not yours. That provider may be established outside the European Union; it answers for it under its own responsibility and its own terms, which the publisher does not control. You are free not to connect any MCP client, or to revoke the connection at any time.',
         ],
       },
@@ -195,7 +196,7 @@ const en: PortfolioLocaleContent = {
     title: 'Connect your assistant',
     introduction: [
       'Your AI assistant — Claude, ChatGPT, the one in your editor — can query this portfolio directly, through the MCP protocol (Model Context Protocol). Add the site’s server to your MCP client, then ask your questions: your assistant reads the content at its source instead of guessing it.',
-      'No account, no token: the server connects as is. The site calls no model; your assistant, at your AI provider, reads the answers.',
+      'For the anonymous and base tiers, no account, no token: the server connects as is; the trusted tier needs a connection, described below. The site calls no model; your assistant, at your AI provider, reads the answers.',
     ],
     serverUrl: {
       heading: 'Server URL',
@@ -254,7 +255,7 @@ const en: PortfolioLocaleContent = {
       ],
     },
     privacy: {
-      text: 'Each call is written to the site’s technical log with a truncated IP address and the name your software declares, never with the text your assistant sends. Opening, refusing the use of, and revoking a connection are written to the audit log of connections, which does not hold your assistant’s text either. The details are in the privacy policy.',
+      text: 'Each call is written to the site’s technical log with a truncated IP address and the name your software declares, never with the text your assistant sends. Opening, refusing the use of, and revoking a connection, as well as each reading of the nominative corpus, are written to the audit log of connections, which does not hold your assistant’s text either. The details are in the privacy policy.',
       linkLabel: 'Read the privacy policy',
     },
     connection: {
@@ -274,7 +275,7 @@ const en: PortfolioLocaleContent = {
         {
           guideId: 'claude-apps',
           steps: [
-            'Click “Connect” on the custom connector you added above.',
+            'Add the custom connector as shown below, in “Set up your client”, then click “Connect”.',
             'Sign in, then give your consent in the window that opens.',
           ],
         },

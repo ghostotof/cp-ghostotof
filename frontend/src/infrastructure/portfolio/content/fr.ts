@@ -112,7 +112,7 @@ const fr: PortfolioLocaleContent = {
           'Formulaire de contact : nom, adresse email et message que vous saisissez volontairement.',
           "Compte sur invitation : si l'éditeur vous accorde un accès nominatif, votre adresse email (à laquelle l'invitation est envoyée), un nom d'utilisateur dérivé de cette adresse et le mot de passe que vous choisissez, conservé sous forme hachée. Aucune inscription publique n'est proposée, aucun compte partagé.",
           "Accès instantané : aucun compte n'est créé et aucune donnée vous concernant n'est enregistrée ; l'accès repose sur un jeton anonyme valable 15 minutes.",
-          "Adresse IP : utilisée pour limiter les abus (formulaire de contact, connexion, accès instantané, définition du mot de passe) et consignée dans les journaux techniques et de sécurité du serveur.",
+          "Adresse IP : utilisée pour limiter les abus (formulaire de contact, connexion, accès instantané, définition du mot de passe, connexion d'un client MCP) et consignée dans les journaux techniques et de sécurité du serveur.",
           "Serveur MCP (l'accès du site pour un assistant IA) : pour chaque appel, le journal technique garde la méthode, l'outil ou le prompt appelé, l'issue et son code d'erreur, la durée, le nom et la version que votre logiciel déclare, et votre adresse IP tronquée : le dernier nombre d'une adresse IPv4 et tout ce qui suit les trois premiers groupes d'une adresse IPv6 sont effacés. Elle désigne alors un réseau — souvent celui d'un abonné, un foyer ou une entreprise — et non plus un appareil. Le texte que votre assistant transmet au serveur — la description d'un poste, par exemple — n'est jamais conservé : il ne fait que transiter par la base de données, le temps de vous répondre.",
           "Stockage local du navigateur (localStorage) : votre préférence de langue et, le cas échéant, l'heure d'expiration de votre accès instantané. Ces valeurs ne sont jamais transmises au serveur.",
         ],
@@ -134,6 +134,7 @@ const fr: PortfolioLocaleContent = {
           "Mesurer l'usage du serveur MCP et repérer un usage abusif — intérêt légitime.",
           "Vous inviter à disposer d'un accès nominatif — intérêt légitime de l'éditeur à accorder un accès individuel plutôt qu'un identifiant partagé.",
           "Vous permettre de vous authentifier ou d'utiliser l'accès instantané — exécution du service demandé.",
+          "Vous permettre de connecter votre client MCP au palier de confiance — exécution du service demandé ; le journal d'audit de ces connexions — intérêt légitime (sécurité du traitement).",
         ],
       },
       {
@@ -156,21 +157,21 @@ const fr: PortfolioLocaleContent = {
       {
         heading: 'Connexions MCP',
         paragraphs: [
-          "Si l'éditeur vous accorde un accès nominatif (palier de confiance), vous pouvez accorder à votre propre client MCP — Claude, ChatGPT, un éditeur de code… — une connexion qui lui ouvre, en votre nom, la lecture du corpus nominatif du site (le CV nominatif, le CV sans identité, les études de cas). Elle n'existe que sur votre accord explicite, donné sur une page de consentement, et vous la révoquez à tout moment dans « Mes connexions MCP ».",
+          "Si l'éditeur vous accorde un accès nominatif (palier de confiance), vous pouvez accorder à votre propre client MCP — Claude, un éditeur de code… — une connexion qui lui ouvre, en votre nom, la lecture du corpus nominatif du site (le CV nominatif, le CV sans identité, les études de cas). Elle n'existe que sur votre accord explicite, donné sur une page de consentement, et vous la révoquez à tout moment dans « Mes connexions MCP ».",
         ],
         list: [
-          "Données enregistrées pour chaque connexion : l'identifiant de votre compte (un identifiant technique, pas votre adresse email), le client (son identifiant public et son nom), la portée accordée (la lecture du corpus nominatif), les dates d'octroi, de premier échange du code d'autorisation, de dernier usage et de révocation, et la cause de la révocation (vous-même, le client, un changement de mot de passe, la perte de l'accès de confiance, un soupçon de vol de jeton, l'expiration).",
+          "Données enregistrées pour chaque connexion : l'identifiant de votre compte (un identifiant technique, pas votre adresse email), le client (son identifiant public et son nom), la portée accordée (la lecture du corpus nominatif), les dates d'octroi, de premier échange du code d'autorisation, de dernier usage et de révocation, et la cause de la révocation (vous-même, le client, un nouvel accord au même client qui remplace le précédent, un changement de mot de passe, la perte de l'accès de confiance, un soupçon de vol de jeton, l'expiration).",
           "Codes d'autorisation, jetons d'accès et jetons de rafraîchissement : seule leur empreinte est conservée, jamais leur valeur.",
           "Base légale : exécution du service demandé (article 6-1-b du RGPD) — la connexion n'existe que sur votre accord.",
           "Durées de validité : code d'autorisation, 10 minutes ; jeton d'accès, 1 heure ; jeton de rafraîchissement, 30 jours (remplacé à chaque usage) ; connexion, expirée après 30 jours sans usage et au plus tard 90 jours après son octroi ; autorisation abandonnée (code jamais échangé), 1 heure.",
-          "Après la fin d'une connexion : les codes et jetons morts sont supprimés par une purge quotidienne ; la ligne d'une connexion révoquée ou expirée (compte, client, dates, cause) est conservée 6 mois, puis supprimée. La suppression de votre compte supprime aussi ses connexions.",
-          "Journal d'audit : l'octroi, la révocation, les refus (jeton refusé, autorisation refusée) et chaque lecture du corpus nominatif sont inscrits au journal d'audit de sécurité, avec la date, les identifiants du compte, de la connexion et du client, et l'adresse IP — jamais le contenu échangé. Ce journal est fait de lignes de journal du serveur, sans copie en base de données, bornées par la rotation de l'hébergeur ; intérêt légitime (sécurité du traitement).",
+          "Après la fin d'une connexion : les codes et jetons morts sont supprimés par une purge quotidienne ; la ligne d'une connexion révoquée ou expirée (compte, client, dates, cause) est conservée 6 mois, puis supprimée. La suppression de votre compte supprime aussi ses connexions, et le retrait d'un client par l'éditeur supprime toutes les connexions à ce client, sans attendre ces 6 mois.",
+          "Journal d'audit : l'octroi, la révocation, les refus (un jeton d'accès refusé, un code d'autorisation ou un jeton de rafraîchissement refusés, le document d'un client refusé) et chaque lecture du corpus nominatif sont inscrits au journal d'audit de sécurité, avec la date et, selon l'événement, les identifiants du compte, de la connexion et du client, et l'adresse IP — jamais le contenu échangé. Ce journal est fait de lignes de journal du serveur, sans copie en base de données, bornées par la rotation de l'hébergeur ; intérêt légitime (sécurité du traitement).",
         ],
       },
       {
         heading: 'Destinataires',
         paragraphs: [
-          "Les données du formulaire de contact sont transmises à la boîte email de l'éditeur, via le prestataire technique d'envoi d'emails utilisé en production (Scaleway, France), qui achemine aussi les invitations de compte ; cette boîte est hébergée en France (OVHcloud). L'adresse email d'un compte sur invitation n'est visible que de l'éditeur. Lorsque vous choisissez un mot de passe, un fragment anonyme de son empreinte (5 caractères) est comparé à une base de mots de passe compromis (Have I Been Pwned) ; ni le mot de passe ni votre identité ne sont transmis. Aucune donnée n'est vendue, louée ou transmise à des tiers à des fins commerciales.",
+          "Les données du formulaire de contact sont transmises à la boîte email de l'éditeur, via le prestataire technique d'envoi d'emails utilisé en production (Scaleway, France), qui achemine aussi les invitations de compte ; cette boîte est hébergée en France (OVHcloud). L'adresse email d'un compte sur invitation n'est visible que de l'éditeur. Lorsque vous choisissez un mot de passe, un fragment anonyme de son empreinte (5 caractères) est comparé à une base de mots de passe compromis (Have I Been Pwned) ; ni le mot de passe ni votre identité ne sont transmis. Si vous connectez un client MCP au palier de confiance, ce client et le fournisseur d'IA derrière lui, que vous choisissez, reçoivent les jetons de votre connexion et le corpus nominatif que vous demandez (voir « Connexions MCP » et « Transferts hors Union européenne »). Aucune donnée n'est vendue, louée ou transmise à des tiers à des fins commerciales.",
         ],
       },
       {
@@ -183,7 +184,7 @@ const fr: PortfolioLocaleContent = {
       {
         heading: 'Transferts hors Union européenne',
         paragraphs: [
-          "Le site lui-même ne transfère aucune donnée hors de l'Union européenne : l'hébergement, la base de données, l'envoi des emails et la boîte de réception de l'éditeur sont situés en France. Le fragment de cinq caractères d'une empreinte de mot de passe transmis à Have I Been Pwned ne désigne personne et n'est pas une donnée personnelle.",
+          "Le site lui-même ne transfère aucune donnée personnelle hors de l'Union européenne : l'hébergement, la base de données, l'envoi des emails et la boîte de réception de l'éditeur sont situés en France. Il appelle deux services possiblement établis hors de l'Union européenne, sans leur transmettre de donnée personnelle : Have I Been Pwned, qui reçoit le fragment de cinq caractères d'une empreinte de mot de passe, lequel ne désigne personne ; et les domaines autorisés des clients MCP déclarés (claude.ai, chatgpt.com), où le serveur lit le document public d'un client, sans votre adresse IP, votre compte ni aucun jeton.",
           "Ce que vous décidez vous-même est différent : le client MCP que vous connectez, et le fournisseur d'IA derrière lui (Anthropic, OpenAI ou un autre, que vous choisissez, pas l'éditeur), reçoivent les jetons de votre connexion et, à chaque appel de l'outil nominatif, le corpus nominatif que vous demandez — des données d'identité et de parcours de l'éditeur, non les vôtres. Ce fournisseur peut être établi hors de l'Union européenne ; il en répond sous sa propre responsabilité et selon ses propres conditions, que l'éditeur ne maîtrise pas. Vous restez libre de ne connecter aucun client MCP, ou de révoquer la connexion à tout moment.",
         ],
       },
@@ -195,7 +196,7 @@ const fr: PortfolioLocaleContent = {
     title: 'Brancher votre assistant',
     introduction: [
       "Votre assistant IA — Claude, ChatGPT, celui de votre éditeur — peut interroger ce portfolio directement, par le protocole MCP (Model Context Protocol). Ajoutez le serveur du site à votre client MCP, puis posez vos questions : votre assistant lit les contenus à la source au lieu de les deviner.",
-      "Ni compte ni jeton : le serveur se branche tel quel. Le site n'appelle aucun modèle ; c'est votre assistant, chez votre fournisseur d'IA, qui lit les réponses.",
+      "Pour les paliers anonyme et de base, ni compte ni jeton : le serveur se branche tel quel ; le palier de confiance demande une connexion, décrite plus bas. Le site n'appelle aucun modèle ; c'est votre assistant, chez votre fournisseur d'IA, qui lit les réponses.",
     ],
     serverUrl: {
       heading: 'URL du serveur',
@@ -254,7 +255,7 @@ const fr: PortfolioLocaleContent = {
       ],
     },
     privacy: {
-      text: "Chaque appel est inscrit au journal technique du site avec une adresse IP tronquée et le nom que votre logiciel déclare, jamais avec le texte que votre assistant envoie. L'ouverture, l'usage refusé et la révocation d'une connexion sont inscrits au journal d'audit des connexions, lui non plus sans texte de votre assistant. Le détail est dans la politique de confidentialité.",
+      text: "Chaque appel est inscrit au journal technique du site avec une adresse IP tronquée et le nom que votre logiciel déclare, jamais avec le texte que votre assistant envoie. L'ouverture, l'usage refusé et la révocation d'une connexion, ainsi que chaque lecture du corpus nominatif, sont inscrits au journal d'audit des connexions, lui non plus sans texte de votre assistant. Le détail est dans la politique de confidentialité.",
       linkLabel: 'Lire la politique de confidentialité',
     },
     connection: {
@@ -274,7 +275,7 @@ const fr: PortfolioLocaleContent = {
         {
           guideId: 'claude-apps',
           steps: [
-            'Cliquez sur « Se connecter » sur le connecteur personnalisé ajouté plus haut.',
+            'Ajoutez le connecteur personnalisé comme indiqué plus bas, dans « Configurer votre client », puis cliquez sur « Se connecter ».',
             'Connectez-vous, puis donnez votre consentement dans la fenêtre qui s\'ouvre.',
           ],
         },
