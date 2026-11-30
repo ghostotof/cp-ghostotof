@@ -18,6 +18,15 @@
   `feature/379-mcp-paliers` à jour (tête `08589274`, fusion de la PR #786, #732 ; Pipeline de la mère
   verte). Non poussée. PR vers la mère, jamais `develop` ; #653 se ferme à la main après la fusion.
 - Point fixe de la première relecture (étape 07) : `08589274` ; série 1 relue à `514571cc`.
+- **Série de corrections de la série 1, faite** (point fixe `c99191fe`) : `4653cdbe` (sondes de l'audit : statut attendu
+  par chemin mesuré en dev — `/api/mcp` 406, `token`/`revoke` 405 + `Allow: POST` —, Basic à toute position, une seule
+  ligne `WWW-Authenticate`, 6quater étendue), `eba8107a` (Job : ConfigMap résiduelle supprimée et arrêt sur échec dans le
+  README, `redirect-uris` sans CR ni ligne vide, overlays, durcissement, fin de commande, compteurs recomptés : 18 pod
+  specs), `c0619e93` (`auth-type: basic` + `auth-secret` exigés, liste fermée des chemins hors Basic Auth + préfixes
+  interdits, garde C3 `NoApiRouteParameterAcceptsASlashTest`, 4 mutations vues rouges), `1e0fab9e` (documents périmés,
+  règle C1, note C2). **Prochaine action** : relire cette série (`/code-review medium` sur `diff c99191fe...HEAD` +
+  `agent-skills:security-auditor`), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes, PR vers la
+  mère, fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
 
@@ -48,7 +57,12 @@
   pas encore ouvert ; mesure en préprod, puis ticket séparé avec audit sécurité, à ouvrir après la mesure).
 - 2026-11-30, série 1 : « enchaîne les corrections si la relecture trouve quelque chose » ; « corrige aussi les remarques
   mineures à risque réel » ; « enchaîne sur la Task 4A après les corrections » ; « enchaîne sur la Task 4B après la 4A »
-  (4A et 4B relues ensemble, sur leur seul diff).
+  (4A et 4B relues ensemble, sur leur seul diff) ; « enchaîne sur la Task 5 après la 4B » ; « enchaîne sur les Tasks au fur
+  et à mesure » ; « ouvre la PR vers la mère quand la partie 1 est finie » ; « enchaîne sur la relecture après les
+  corrections ». 4A, 4B et 5 relues en une seule série.
+- 2026-11-30, audit de sécurité de la série 1, C1 (`/api/mcp` hors Basic Auth sert en préprod le contenu anonyme et du
+  palier de base) : **« Écrire la règle »** — la préprod ne contient que du contenu publiable (README §2bis,
+  `paliers-et-exposition.md`).
 - Ne vaut que jusqu'à la mère : tout pas vers `develop`, une release ou la préprod (L3 et suivantes) attend
   l'accord explicite de l'utilisateur.
 
@@ -67,6 +81,10 @@
 - Relecture série 1 (`/code-review medium`, `diff 08589274...514571cc`) : 1 important (README : ConfigMap résiduelle non
   détectée, enregistrement avec d'anciennes valeurs) et 8 mineurs, tous à corriger (décision ci-dessus) sauf l'ADR 0006,
   amendé par la Task 6A. Audit sécurité : premier agent arrêté par saturation de contexte, relancé (shell seul).
-- Task 3 : `testItReadsItsParametersFromTheMountedConfigMap` vérifie la présence de `--no-interaction`, pas que la
-  commande **finit** par `exec php bin/console app:mcp:client:register --no-interaction` (plan, Step 1) — faible.
-- Task 3 : compteurs du README modifiés (dix-huit objets, neuf Jobs, seize pod specs) non recomptés — faible, à la relecture.
+- Audit de sécurité série 1 : C1 à C6 traités par la série de corrections. Notés sans correction : C7 (jeton en clair
+  avant la 308, comme en prod), C8 (deux opérateurs simultanés), C9 (le Job reçoit tous les secrets du backend, comme
+  les autres Jobs).
+- Limites des corrections : une ligne de `redirect-uris` faite d'espaces n'est pas sautée ; les épingles overlays,
+  durcissement et fin de commande du Job écrites sur un manifeste conforme (pas de mutation) ; garde C3 par trois sondes
+  (`a/b`, `1/1`, `/`) ; statuts de l'audit mesurés en dev, à confirmer au premier audit de préprod (L5).
+- ADR 0006 l. 533-534 périmé (« lève Basic Auth sur les seuls chemins MCP et OAuth ») : à corriger par la Task 6A.
