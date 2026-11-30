@@ -4,13 +4,20 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : Task 1 (Ingress), puis 2, 4A, 4B, 5, 6A, 6B.
+- **État au 2026-11-30** : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : relecture de la série 1 (Tasks 3, 1, 2) — `/code-review medium` sur `diff 08589274...HEAD`
+  + `agent-skills:security-auditor` (Basic Auth, exposition) ; puis Tasks 4A, 4B, 5, 6A, 6B.
+  - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
+    rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
+    fichier par fichier (pas de `kustomize build`).
+  - **Task 2 faite** : `514571cc` — `check_preprod_basic_scope` (6quater), `check_mcp_oauth_transport` (6quinquies), faux `curl`
+    `FAKE_CURL_RESPONSES`. Step 0 : le GET donne le défi Bearer, sonde en GET. Rouge 26 cas nouveaux, vert contrôlé.
+    Écarts : 8 URL exemptées du contrôle `-K` (liste fermée) ; `audit_call_problems` sur 4 runs seulement.
   - **Task 3 faite** : `6b940112` — Job `backend-mcp-client-register` (ConfigMap `--from-file`), test du manifeste, cas `run-job.test.sh`, README. Premier agent arrêté par saturation de contexte (règles `mcp*.md` chargées par un `Write` sous `tests/Mcp/`) après le rouge vérifié ; second agent : rouge du cas shell vérifié, vert contrôlé par le fil principal (57 tests). Écart justifié : `SystemCachePodVolumeTest::MANIFESTS` complété. **Leçon pour les briefs** : jamais `Read`/`Write`/`Edit` sous `backend/src/Mcp/`, `backend/tests/Mcp/` ni sur `mcp*.md` ; shell seulement.
 - Le plan s'exécute avec ses recommandations (D-A à D-H).
 - Branche : `feature/spec-0007-t14-livrer-phase-2`, coupée le 2026-11-30 de la mère
   `feature/379-mcp-paliers` à jour (tête `08589274`, fusion de la PR #786, #732 ; Pipeline de la mère
   verte). Non poussée. PR vers la mère, jamais `develop` ; #653 se ferme à la main après la fusion.
-- Point fixe de la première relecture (étape 07) : `08589274`.
+- Point fixe de la première relecture (étape 07) : `08589274` ; série 1 relue à `514571cc`.
 
 ## Ce qui conditionne le plan
 
