@@ -9,6 +9,7 @@ paths:
   - "backend/src/Mcp/Connection/Domain/ValueObject/ClientRegistration.php"
   - "backend/src/Mcp/Connection/Domain/Exception/ClientMetadataRefusedException.php"
   - "backend/tests/Mcp/Connection/Cimd*Test.php"
+  - "backend/tests/Mcp/PrivacyPolicyMirrorsAllowedClientDomainsTest.php"
 ---
 
 # Backend — `Mcp/Connection`, CIMD (Client ID Metadata Documents, #651)
@@ -108,6 +109,12 @@ names hosts **whose every document belongs to one publisher**. **Never add a hos
 accounts** (a user-content host, a code-hosting or a storage domain): anyone could then publish a document
 under the trusted name. This is the rule that makes the consent's « verified domain » true; a doubt means
 the host stays out.
+
+**The privacy policy names exactly the allowed hosts** (#653): the sentence « clients MCP déclarés (…) » of
+`frontend/src/infrastructure/portfolio/content/fr.ts`, « declared MCP clients (…) » of `en.ts`, is the
+parameter's mirror, compared as a set by `PrivacyPolicyMirrorsAllowedClientDomainsTest` (one sentence per
+locale, never zero or two). Adding or removing a host changes both, in the same commit — the host is a
+recipient the policy owes the visitor.
 
 `AllowedClientDomains`, the fetcher client, the fetcher and the resolver port are `public: true` in
 `services.yaml` for `CimdWiringTest`; never make them public under `when@test` only

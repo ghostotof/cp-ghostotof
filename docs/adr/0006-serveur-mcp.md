@@ -539,7 +539,7 @@ effet à l'exception du nom du serveur.
   ouverts dans le navigateur de la personne, restent derrière la Basic Auth comme le reste de la
   préprod. La liste fermée est gardée par `PreprodBasicAuthScopeTest` et sondée par l'audit
   (`k8s/README.md` §2bis). Ce qui y est servi sans jeton est publiable par construction (règle C1
-  du même paragraphe), et le nominatif exige un compte de préprod ; mais du code non encore publié
+  de `k8s/README.md` §2bis), et le nominatif exige un compte de préprod ; mais du code non encore publié
   devient joignable sur ces chemins. À revoir quand l'accès VPN à la préprod (#339) aboutit.
 - **Une page publique bilingue** « Brancher votre assistant » dès la phase 1 (URL, configuration
   pour Claude Code, Claude Desktop et claude.ai, ChatGPT, Cursor, PhpStorm), complétée en phase 2.

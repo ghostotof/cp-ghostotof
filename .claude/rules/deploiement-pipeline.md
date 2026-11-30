@@ -18,11 +18,13 @@ paths:
   - "tools/wait-external-secrets.sh"
   - "tools/smoke-messenger-probe.sh"
   - "tools/rotate-deployer-token.sh"
+  - "tools/mcp-client-register.sh"
   - "tools/tests/run-job.test.sh"
   - "tools/tests/wait-rollout.test.sh"
   - "tools/tests/wait-external-secrets.test.sh"
   - "tools/tests/smoke-messenger-probe.test.sh"
   - "tools/tests/rotate-deployer-token.test.sh"
+  - "tools/tests/mcp-client-register.test.sh"
   - "backend/migrations/**"
   - "backend/src/Shared/Application/Message/MessengerProbeMessage.php"
   - "backend/src/Shared/Infrastructure/Messenger/*MessengerProbe*"
@@ -33,6 +35,7 @@ paths:
   - "backend/tests/Shared/Infrastructure/Kubernetes/MessengerProbeJobManifestTest.php"
   - "backend/tests/Shared/Infrastructure/Messenger/*MessengerProbe*"
   - "backend/tests/Shared/Presentation/Command/MessengerProbeCommandTest.php"
+  - "backend/tests/Mcp/Connection/Infrastructure/Kubernetes/McpClientRegisterJobManifestTest.php"
 ---
 
 # Deployment invariants — Jobs and the deploy pipeline
@@ -187,7 +190,7 @@ paths:
   That stop does not lengthen the waits (#285); it adds up to 90 s to the failure path, counted in the
   `timeout-minutes` of `deploy-preprod`, `smoke-test-preprod`, `postgres-hba-preprod` and `deploy-prod`. The guard is `tools/tests/run-job.test.sh`, the only one of that
   relation (the PHPUnit manifest tests pin values, not the relation): it reads every `run-job.sh`
-  call of `pipeline.yml`, `tools/smoke-messenger-probe.sh` and `k8s/README.md` (continuation lines
+  call of `pipeline.yml`, `tools/smoke-messenger-probe.sh`, `tools/mcp-client-register.sh` and `k8s/README.md` (continuation lines
   joined, a minimum count per file so a reworded call cannot empty the check), fails on a deadline
   missing or outside the interval, and on a `kind: Job` manifest of `k8s/base` that no call
   launches — a new Job needs its call written, with its wait, in one of those files; a commented
