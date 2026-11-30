@@ -23,8 +23,16 @@
   ligne `WWW-Authenticate`, 6quater étendue), `eba8107a` (Job : ConfigMap résiduelle supprimée et arrêt sur échec dans le
   README, `redirect-uris` sans CR ni ligne vide, overlays, durcissement, fin de commande, compteurs recomptés : 18 pod
   specs), `c0619e93` (`auth-type: basic` + `auth-secret` exigés, liste fermée des chemins hors Basic Auth + préfixes
-  interdits, garde C3 `NoApiRouteParameterAcceptsASlashTest`, 4 mutations vues rouges), `1e0fab9e` (documents périmés,
-  règle C1, note C2). **Prochaine action** : relire cette série (`/code-review medium` sur `diff c99191fe...HEAD` +
+  interdits, garde C3 — devenue `RouteRawPathParityTest` —, 4 mutations vues rouges), `1e0fab9e` (documents périmés,
+  règle C1, note C2). Relue (`diff c99191fe...0e176b5a`) : constats importants et moyens corrigés par la série 2.
+- **Série de corrections 2, faite** (point fixe `0e176b5a`, contrôlée par le fil principal : 83 tests verts, `run-job`,
+  `audit-prod`, `smoke-http` verts) : `c233b8bd` (`PreprodBasicAuthScopeTest` fermé par objet, annotation et patch, 11
+  mutations rouges), `5f03de73` (`RouteRawPathParityTest` : liste fermée d'exigences, simulation `..`/`.`/`%2F` sur toutes
+  les routes ; deux commits d'agent réunis en local), `753fa972` (audit : quoted-string RFC 9110, 5 voisins, `Allow` en
+  liste, 308 sur les trois chemins, marqueur `Access-Control-Expose-Headers: Mcp-Session-Id` sur le 406, préprod sans Basic
+  Auth en échec), `7090af2c` (Job sous `set -eu`, CR/BOM/blancs neutralisés, fichier absent → arrêt ; README : garde
+  « Job actif », note Xdebug exacte — cookie seul —, C1 sans état de brouillon, commande `jq` de l'opérateur).
+  **Prochaine action** : relire la série 2 (`/code-review medium` sur `diff 0e176b5a...7090af2c` +
   `agent-skills:security-auditor`), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes, PR vers la
   mère, fusion quand tout est vert.
 
@@ -84,7 +92,13 @@
 - Audit de sécurité série 1 : C1 à C6 traités par la série de corrections. Notés sans correction : C7 (jeton en clair
   avant la 308, comme en prod), C8 (deux opérateurs simultanés), C9 (le Job reçoit tous les secrets du backend, comme
   les autres Jobs).
-- Limites des corrections : une ligne de `redirect-uris` faite d'espaces n'est pas sautée ; les épingles overlays,
-  durcissement et fin de commande du Job écrites sur un manifeste conforme (pas de mutation) ; garde C3 par trois sondes
-  (`a/b`, `1/1`, `/`) ; statuts de l'audit mesurés en dev, à confirmer au premier audit de préprod (L5).
+- Limites des corrections : les épingles overlays, durcissement et fin de commande du Job écrites sur un manifeste
+  conforme (pas de mutation) ; statuts de l'audit mesurés en dev, à confirmer au premier audit de préprod (L5).
+- Limites de la série 2 : les six chemins hors Basic Auth sont recopiés entre `PreprodBasicAuthScopeTest` et
+  `RouteRawPathParityTest` (aucune garde de parité) ; la garde `preg_match` en échec n'a pas été vue rouge ; un 406 d'un
+  autre amont portant `Access-Control-Expose-Headers: Mcp-Session-Id` passerait ; le message de la préprod sans Basic
+  Auth n'épelle pas la variable (garde lexicale de `smoke-http.test.sh`) ; C1 « aucun état de brouillon » vérifié par
+  l'absence de champ, pas requête par requête. Questions pour l'utilisateur : garde « Job actif » plutôt que « Job
+  existant » (rejeu après échec) ; pas de statut publié/brouillon prévu au backoffice ?
+- Audit série 1, I3 : ingress-nginx n'est plus maintenu → ticket de migration à proposer à la clôture.
 - ADR 0006 l. 533-534 périmé (« lève Basic Auth sur les seuls chemins MCP et OAuth ») : à corriger par la Task 6A.
