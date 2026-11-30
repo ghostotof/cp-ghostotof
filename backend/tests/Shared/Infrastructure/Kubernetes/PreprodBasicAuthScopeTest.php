@@ -7,6 +7,7 @@ namespace App\Tests\Shared\Infrastructure\Kubernetes;
 use App\Tests\Support\KubernetesManifests;
 use App\Tests\Support\PreprodBasicAuthEscapes;
 use PHPUnit\Framework\AssertionFailedError;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Yaml\Yaml;
 
@@ -53,7 +54,11 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         'nginx.ingress.kubernetes.io/auth-type' => 'basic',
     ];
 
-    /** Champs d'un Ingress qui sont des listes (un tableau vide n'est une liste que sous l'un d'eux). */
+    /**
+     * Champs d'un Ingress qui sont des listes (un tableau vide n'est une liste que sous l'un d'eux).
+     * La liste suit le schéma d'un Ingress (networking.k8s.io/v1) : `spec.rules`, `spec.tls`,
+     * `tls[].hosts`, `http.paths`. Un autre champ vide n'est jamais deviné : le rejeu échoue (relecture).
+     */
     private const array LIST_FIELDS = ['rules', 'tls', 'hosts', 'paths'];
 
     /**
@@ -490,17 +495,41 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un index à zéro initial est refusé (RFC 6901).');
     }
 
-    public function testAnAddOnAnEmptyMapIsAKeyNotAListIndex(): void
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function numericOrDashStepsUnderAnEmptyNonListField(): iterable
     {
-        // `annotations: {}` se lit `[]` en PHP : la clé `1` est une clé de table, non une insertion hors liste.
+        yield 'index numérique' => ['1'];
+        yield 'tiret' => ['-'];
+    }
+
+    #[DataProvider('numericOrDashStepsUnderAnEmptyNonListField')]
+    public function testANumericOrDashStepUnderAnEmptyNonListFieldFails(string $step): void
+    {
+        // `annotations: {}` se lit `[]` en PHP : un pas numérique ou `-` dessous serait deviné table ou liste.
+        // Le rejeu ne devine plus : il échoue et demande une relecture du patch.
         $ingress = $this->validIngress('cp-ghostotof');
         $ingress['metadata']['annotations'] = [];
         [$base, $overlay] = $this->tree(
             ['ingress.yaml' => $this->dump($ingress)],
-            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/metadata/annotations/1', 'value' => 'x']])]),
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/metadata/annotations/'.$step, 'value' => 'x']])]),
         );
 
-        self::assertSame([1 => 'x'], $this->renderedIngresses($base, $overlay)['cp-ghostotof']['metadata']['annotations']);
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « '.$step.' » sous un champ vide hors liste fermée ne se devine pas.', 'relecture');
+    }
+
+    public function testANonNumericStepUnderAnEmptyListFieldFails(): void
+    {
+        // `rules: []` est une liste (champ de LIST_FIELDS) : une clé de table dessous est une erreur, non une table devinée.
+        $ingress = $this->validIngress('cp-ghostotof');
+        $ingress['spec']['rules'] = [];
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $this->dump($ingress)],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/spec/rules/host', 'value' => self::PREPROD_HOST]])]),
+        );
+
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas non numérique sous un champ liste vide ne se devine pas.', 'relecture');
     }
 
     public function testAPatchOnAMissingParentFails(): void
@@ -683,8 +712,15 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
             self::assertTrue(\array_key_exists($segment, $cursor) && \is_array($cursor[$segment]), $path.' : parent « '.$segment.' » absent.');
             $cursor = &$cursor[$segment];
         }
-        // `{}` et `[]` sont le même tableau PHP : un tableau vide n'est une liste que sous un champ liste connu.
-        $isList = [] === $cursor ? \in_array($parentField, self::LIST_FIELDS, true) : array_is_list($cursor);
+        // `{}` et `[]` sont le même tableau PHP : sous un champ vide, rien ne se devine. Un champ de
+        // LIST_FIELDS est une liste et n'accepte qu'un index ou `-` ; tout autre champ vide est une
+        // table et n'accepte ni index numérique ni `-` (ambigus). Sinon, le rejeu échoue : relecture du patch.
+        $numericOrDash = '-' === $last || 1 === preg_match('/^[0-9]+$/', $last);
+        if ([] === $cursor) {
+            $knownList = \in_array($parentField, self::LIST_FIELDS, true);
+            self::assertTrue($knownList === $numericOrDash, $path.' : pas « '.$last.' » sous un champ vide « '.$parentField.' » : liste ou table, impossible à décider sans deviner ; relecture du patch requise.');
+        }
+        $isList = [] === $cursor ? $numericOrDash : array_is_list($cursor);
         if ($isList) {
             // RFC 6901 : un index n'a pas de zéro initial (`01` est refusé, comme par kustomize).
             $validIndex = 1 === preg_match('/^(0|[1-9][0-9]*)$/', $last);
