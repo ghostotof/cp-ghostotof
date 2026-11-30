@@ -224,3 +224,27 @@ that launches the script with its nominal responses, under the environment the c
 `PATH`, `CDPATH`, `RUN_SCRIPT`), and **returns** its exit code: the case reads that code, never a global `rc` (St18-23). A failure
 shows the calls without the generated value, as it shows the stderr (C18-8). `check_http_base_served_without_basic_auth` is the
 case of an `http://` base without a Basic Auth.
+
+## The audit's two network proofs of the MCP Ingress (#653)
+
+`tools/audit-prod.sh` proves, from the network, what the preprod Ingress `cp-ghostotof-mcp-oauth` promises (three `Exact`
+paths served without the Basic Auth). Both functions run after `check_oauth_metadata` and probe **anonymously**
+(`CURL_OPTS_ANONYMOUS`, never `-K`, `--proto` or `--noproxy` by hand): the point is what a caller with no credential receives, and
+the Basic identifier would leave in clear on the `http://` probes.
+
+- **`check_preprod_basic_scope`** runs only when `audit_carries_basic_auth=1` (never on prod, which has no Basic Auth). One
+  `-D - -o /dev/null` probe per path of a **closed list**: `/`, `/fr/oauth/consent`, `/api/oauth/authorize`, `/api/oauth/consent`,
+  `/api/me/mcp-connections`. Failure when the status is not 401 or no `WWW-Authenticate: Basic` line (case ignored) arrives:
+  the SPA, the consent page, the authorization endpoint and the account stay behind the Basic Auth, only the three machine
+  paths are exempt. A path added to the Ingress is added to this list with its reason, never matched by prefix.
+- **`check_mcp_oauth_transport`**, in both environments: (a) `/api/mcp`, `/api/oauth/token`, `/api/oauth/revoke` carry no
+  `WWW-Authenticate: Basic` (an MCP client cannot answer it); (b) `http://` on the two `/.well-known/` documents and on
+  `/api/oauth/token` answers `308` to `https://` + the same host and path (the Ingress has no `tls`; one probe,
+  `-w '%{http_code} %{redirect_url}'`); (c) `GET /api/mcp` with `Authorization: Bearer invalid` returns exactly
+  `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp", scope="nominative:read", error="invalid_token"`.
+- **D-B (decision of the plan): the audit compares the challenge's exact form**, it does not search for a name or a client.
+  The document URL is this site's own `${BASE}`, so a challenge pointing elsewhere fails. Measured in dev before writing it: a
+  `GET` (and a `POST`) gives that challenge, so the probe stays a `GET` and needs no `-X` in `audit_call_problems`' list.
+- The test's fake `curl` reads `FAKE_CURL_RESPONSES` (lines `URL|CODE|REDIRECT|HEADER`: `HTTP/2 CODE` and the header go to
+  `-D`'s target, `-w`'s `%{http_code}` and `%{redirect_url}` are filled, exit 0; an unlisted URL keeps the exit 7). The
+  « every `https://` call carries `-K` » case exempts these probes by a **closed list of URLs**, not a prefix.

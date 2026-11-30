@@ -34,8 +34,10 @@ CURL_OPTS=(--connect-timeout 5 --max-time 15)
 
 # Les mêmes options, sans jamais la Basic Auth ci-dessous : pour les seuls appels
 # qui doivent partir SANS elle, même en préprod. Deux lecteurs : les sondes de
-# redirection (section 3, qui en dit la raison) et les métadonnées OAuth (section 6ter,
-# qu'un client MCP lit sans savoir répondre à une Basic Auth).
+# redirection (section 3, qui en dit la raison), les métadonnées OAuth (section 6ter,
+# qu'un client MCP lit sans savoir répondre à une Basic Auth) et les sondes de la portée de la Basic Auth et des chemins
+# machine (sections 6quater et 6quinquies : elles prouvent justement ce que la Basic Auth ne couvre pas ; un identifiant
+# partirait en clair sur leurs URL `http://`).
 CURL_OPTS_ANONYMOUS=("${CURL_OPTS[@]}")
 
 # Préprod exige une Basic Auth (point de sécurité 2026-09-12) : sans elle,
@@ -404,6 +406,91 @@ else
   printf '  \033[31mECHEC\033[0m   HTTP %s sur /.well-known/openid-configuration   <-- attendu 404 !\n' "${OIDC_CODE:-?}"
   FAILURES=$((FAILURES + 1))
 fi
+
+# ---------------------------------------------------------------------------
+# 6quater. Portée de la Basic Auth de préprod (#653, Ingress `cp-ghostotof-mcp-oauth`).
+#    Seulement quand l'audit porte la Basic Auth (préprod) : la SPA, la page de consentement,
+#    l'autorisation et le compte DOIVENT rester derrière elle (401 + défi Basic) ; seuls les
+#    trois chemins machine en sont exemptés (section suivante). Sondes ANONYMES : on prouve ce
+#    qu'un visiteur sans identifiant reçoit.
+# ---------------------------------------------------------------------------
+# probe_headers <url> : « <code> » sur la première ligne, puis les en-têtes de la réponse (CR retiré). Vide si curl échoue.
+probe_headers() {
+  local dump
+  dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -D - -o /dev/null "$1")" || return 0
+  printf '%s\n' "$dump" | tr -d '\r' | awk 'NR == 1 { print $2; next } { print }'
+}
+# has_basic_challenge : lit probe_headers sur l'entrée standard ; vrai si une ligne WWW-Authenticate annonce Basic (casse ignorée).
+has_basic_challenge() { grep -qiE '^www-authenticate:[[:space:]]*basic([[:space:]]|$)'; }
+
+check_preprod_basic_scope() {
+  [ "$audit_carries_basic_auth" = 1 ] || return 0
+  section "Portée de la Basic Auth de préprod (attendu : 401 + défi Basic, sans identifiant)"
+  local path headers code
+  for path in / /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections; do
+    headers="$(probe_headers "${BASE}${path}")"
+    code="$(head -n 1 <<< "$headers")"
+    if [ "$code" = "401" ] && has_basic_challenge <<< "$headers"; then
+      printf '  \033[32mOK\033[0m      %s : 401 + défi Basic\n' "$path"
+    else
+      printf '  \033[31mECHEC\033[0m   %s : HTTP %s sans identifiant, défi Basic %s   <-- attendu 401 + Basic !\n' \
+        "$path" "${code:-?}" "$(has_basic_challenge <<< "$headers" && echo reçu || echo absent)"
+      FAILURES=$((FAILURES + 1))
+    fi
+  done
+}
+check_preprod_basic_scope
+
+# ---------------------------------------------------------------------------
+# 6quinquies. Chemins machine de la connexion MCP (#653), dans les deux environnements :
+#   (a) aucun défi Basic : un client MCP ne sait pas y répondre ;
+#   (b) en http:// clair, 308 vers https:// au MÊME chemin (l'Ingress n'a pas de `tls`) : sondes anonymes,
+#       jamais de `-K` ici, l'identifiant partirait en clair ;
+#   (c) /api/mcp sans jeton valide rend le défi Bearer EXACT (décision D-B : la forme, pas la
+#       recherche d'un nom ; `resource_metadata` pointe le document de CE site).
+# ---------------------------------------------------------------------------
+check_mcp_oauth_transport() {
+  section "Chemins machine de la connexion MCP (attendu : sans Basic, 308 vers https, défi Bearer exact)"
+  local path headers code probe target expected
+  # (a) aucun défi Basic sur les trois chemins machine.
+  for path in /api/mcp /api/oauth/token /api/oauth/revoke; do
+    headers="$(probe_headers "${BASE}${path}")"
+    if [ -z "$headers" ]; then
+      printf '  \033[31mECHEC\033[0m   %s : aucune réponse\n' "$path"
+      FAILURES=$((FAILURES + 1))
+    elif has_basic_challenge <<< "$headers"; then
+      printf '  \033[31mECHEC\033[0m   %s : défi WWW-Authenticate Basic reçu   <-- un client MCP ne sait pas y répondre !\n' "$path"
+      FAILURES=$((FAILURES + 1))
+    else
+      printf '  \033[32mOK\033[0m      %s : aucun défi Basic (HTTP %s)\n' "$path" "$(head -n 1 <<< "$headers")"
+    fi
+  done
+  # (b) http:// -> 308 https://<même hôte><même chemin>.
+  for path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth /api/oauth/token; do
+    probe="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' "http://${DOMAIN}${path}")"
+    read -r code target <<< "$probe"
+    expected="https://${DOMAIN}${path}"
+    if [ "${code:-}" = "308" ] && [ "${target:-}" = "$expected" ]; then
+      printf '  \033[32mOK\033[0m      http://%s%s : 308 vers %s\n' "$DOMAIN" "$path" "$expected"
+    else
+      printf '  \033[31mECHEC\033[0m   http://%s%s : HTTP %s vers %s   <-- attendu 308 vers %s !\n' \
+        "$DOMAIN" "$path" "${code:-?}" "${target:-(aucune)}" "$expected"
+      FAILURES=$((FAILURES + 1))
+    fi
+  done
+  # (c) défi Bearer exact (D-B) sur /api/mcp avec un jeton invalide.
+  expected="Bearer resource_metadata=\"${BASE}/.well-known/oauth-protected-resource/api/mcp\", scope=\"nominative:read\", error=\"invalid_token\""
+  headers="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -D - -o /dev/null -H 'Authorization: Bearer invalid' "${BASE}/api/mcp" | tr -d '\r')"
+  local challenge
+  challenge="$(grep -iE '^www-authenticate:' <<< "$headers" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*//')"
+  if [ "$challenge" = "$expected" ]; then
+    printf '  \033[32mOK\033[0m      /api/mcp avec un jeton invalide : défi Bearer exact\n'
+  else
+    printf '  \033[31mECHEC\033[0m   /api/mcp avec un jeton invalide : défi %s   <-- attendu : %s\n' "${challenge:-(aucun)}" "$expected"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+check_mcp_oauth_transport
 
 # ---------------------------------------------------------------------------
 # 7. Chemins sensibles Symfony/Docker : ceux-ci DOIVENT renvoyer 404 en prod.
