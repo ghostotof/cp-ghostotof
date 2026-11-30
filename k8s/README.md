@@ -2322,11 +2322,18 @@ retapée à l'identique (entrée vide ou fermée comprise, contexte seul, namesp
 environnement). Les trois fichiers sont **copiés d'abord** dans un répertoire privé, avant l'invite,
 puis contrôlés sur les copies (la source n'est plus relue) : un fichier remplacé pendant l'invite par
 un lien ou par un fichier énorme ne part pas dans la ConfigMap. La copie elle-même est **bornée**
-(4097 octets au plus, 5 s au plus, sans suivre de lien) : un fichier énorme n'est jamais lu en entier.
+(4097 octets au plus, 5 s au plus, sans suivre de lien) : un fichier énorme n'est jamais lu en entier,
+et un Ctrl-C pendant la copie arrête le script aussitôt.
 Le binaire `kubectl` est résolu par le `PATH` seul, en chemin absolu (une fonction `kubectl` du shell
 de l'opérateur ne s'interpose pas), et `run-job.sh` reçoit le `kubectl` épinglé aussi par ses
 variables (`RUN_JOB_KUBECTL`, `WAIT_ROLLOUT_KUBECTL`), les crochets de test de `wait-rollout.sh`
-retirés : rien d'exporté dans ce shell ne le détourne. Un `TMPDIR` contenant `:` est refusé. Le script arrête sans rien
+retirés, comme `BASH_ENV` (que tout bash non interactif source au démarrage) : ces variables, exportées
+par le shell de l'opérateur, ne détournent ni le `kubectl` épinglé ni l'attente. **Rien de plus n'est
+garanti** : une fonction exportée sous le nom d'une autre commande ou d'un builtin (`type`, `env`, `dd`,
+`jq`…) s'interpose dans le script comme dans `run-job.sh`. Elle relève du shell de l'opérateur, que le
+script n'assainit pas (pas d'`env -i`, qui retirerait aussi ce dont `kubectl` a besoin) : le lancer depuis
+un shell sans fonction exportée (`declare -Fx` n'y liste rien). Un `TMPDIR` relatif ou
+contenant `:` est refusé. Le script arrête sans rien
 supprimer si la lecture du Job échoue autrement que par NotFound (Forbidden, API injoignable) ou si
 un Job `backend-mcp-client-register` est encore actif ; il refuse une image du déploiement `backend`
 vide, avant de rien écrire. Seuls les trois fichiers copiés sont versés dans la ConfigMap. Le `create`
@@ -2340,7 +2347,9 @@ laissée, annoncée sur stderr avec la commande qui la supprime. Limite : entre 
 suppression (par nom), une autre ConfigMap pourrait prendre la place de la nôtre ; `kubectl` n'offre
 pas de précondition d'uid. Si `run-job.sh` échoue (il sort en 1 aussi quand il n'a pas pu arrêter le
 Job), le script relit le Job : **actif ou illisible, la ConfigMap est laissée en place**, avec la
-commande qui la supprime ; absent, `Complete` ou `Failed`, elle est supprimée. Il est couvert hors ligne par `tools/tests/mcp-client-register.test.sh` (faux
+commande qui la supprime ; absent, `Complete` ou `Failed`, elle est supprimée. Un signal reçu pendant
+cette relecture (jusqu'à 20 s) est traité comme pendant `run-job.sh` : l'état du Job n'étant pas
+établi, il est d'abord arrêté, et la ConfigMap ne part que si cet arrêt aboutit. Il est couvert hors ligne par `tools/tests/mcp-client-register.test.sh` (faux
 `kubectl`, faux `run-job.sh`).
 
 **Limite acceptée : la course entre deux opérateurs simultanés.** La garde lit puis agit, sans
@@ -2349,25 +2358,32 @@ verrou : deux opérateurs qui la passent à la même seconde créent chacun leur
 verrou côté cluster n'est disponible à ce prix (le `create` d'un objet nommé en tiendrait un, mais
 la ConfigMap porte déjà le nom du Job). La procédure est celle d'un seul opérateur, rare (un client
 enregistré à la main) : se coordonner à l'oral, et relire la sortie du Job (`logs`) pour vérifier
-l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe du terminal) ou un
-SIGTERM arrête d'abord le Job au premier plan (`kubectl delete job … --cascade=foreground --wait=true
+l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe de premier plan du terminal) ou un
+SIGTERM envoyé au groupe du script (`kill -TERM -- -<pgid>`) arrête d'abord le Job au premier plan (`kubectl delete job … --cascade=foreground --wait=true
 --timeout=90s`, comme `tools/run-job.sh`, une fois `run-job.sh` lancé : le pod, qui survit jusqu'à
 30 s, peut sinon encore enregistrer le client ; un second signal est ignoré pendant cet arrêt, qui
 est annoncé sur stderr avant l'attente : « arrêt du Job en cours (environ 100 s au plus) »), puis
 déclare l'issue incertaine sur stderr (vérifier dans le backoffice si le client a été enregistré),
 supprime
 le répertoire des valeurs et la ConfigMap si c'est la nôtre (un signal reçu pendant le `create` ne la
-laisse donc pas sur le cluster : notre gestionnaire de champs la désigne), et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
+laisse donc pas sur le cluster : notre gestionnaire de champs la désigne ; si le `create` interrompu
+n'a encore rien laissé de lisible, le script la dit introuvable et donne à titre préventif la commande
+qui la supprime, la requête pouvant être traitée après coup), et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
 sous un pod qui tourne le laisserait en `FailedMount` jusqu'à `activeDeadlineSeconds` et ferait refuser
 le rejeu (« Job encore actif »). **Si cet arrêt du Job échoue** (au-delà d'environ 100 s, API qui refuse), la
 ConfigMap est **laissée en place** et le script l'annonce sur stderr avec la commande qui la supprime
-(`kubectl --context <contexte> -n <namespace> delete configmap mcp-client-register`) : à lancer à la
+(`kubectl --context '<contexte>' -n <namespace> delete configmap mcp-client-register`, contexte entre
+apostrophes, à coller telle quelle) : à lancer à la
 main une fois le Job parti, en vérifiant d'abord avec `get job` qu'il n'existe plus ou est terminé. Les
 `kubectl` du gestionnaire de signal et du nettoyage ont un `--request-timeout` (20 s ; 100 s pour
 l'arrêt du Job, qui attend jusqu'à 90 s), sinon une API injoignable ferait pendre le script (un
-second Ctrl-C est ignoré). Une fois `run-job.sh` revenu, un Ctrl-C pendant la relecture des journaux
-ne supprime pas le Job terminé, donc ses journaux. Un signal envoyé au seul script n'agit qu'à la fin de la commande en
-cours, bash différant le `trap` ; un SIGKILL ou une coupure du terminal laissent la ConfigMap, et la
+second Ctrl-C est ignoré). Une fois `run-job.sh` revenu en succès, ou la relecture qui suit son échec
+décidée, un Ctrl-C ne supprime plus le Job, donc ses journaux. Un SIGTERM envoyé au seul PID du script
+(`kill -TERM <pid>`) n'agit qu'au retour de la commande au premier plan, bash différant le `trap` :
+pendant `run-job.sh`, le Job n'est arrêté qu'à la fin de celui-ci (son attente de 300 s, puis son
+propre arrêt du Job), et l'est alors même terminé en succès, l'issue déclarée incertaine ; viser le
+groupe. `run-job.sh` n'est pas lancé en arrière-plan pour autant : un bash non interactif y
+ignore SIGINT, il continuerait pendant l'arrêt du Job. Un SIGKILL ou une coupure du terminal laissent la ConfigMap, et la
 procédure suivante la supprime avant d'en créer une autre.
 
 Le Job ne se rejoue pas (`backoffLimit: 0`) : un refus de la commande (identifiant pris, URI

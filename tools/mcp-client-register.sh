@@ -62,8 +62,10 @@
 #      supprimée si c'est nous qui l'avons créée. Après un échec de
 #      run-job.sh (qui sort en 1 même quand il n'a pas pu arrêter le Job), le
 #      Job est relu : actif ou illisible, la ConfigMap est LAISSÉE en place
-#      (message et commande de suppression sur stderr). Sur INT ou TERM une fois le
-#      lancement commencé, le Job est d'abord arrêté au premier plan
+#      (message et commande de suppression sur stderr). Sur un Ctrl-C (SIGINT
+#      au groupe de premier plan) ou un SIGTERM au groupe
+#      (`kill -TERM -- -<pgid>`) une fois le lancement commencé, le Job est
+#      d'abord arrêté au premier plan
 #      (`delete job --cascade=foreground --wait=true --timeout=90s`, comme
 #      tools/run-job.sh ; le handler ignore les signaux suivants) :
 #      supprimer la ConfigMap sous un pod qui tourne le laisserait en
@@ -80,8 +82,10 @@
 #
 # Limite acceptée : la garde lit puis agit, sans verrou ; deux opérateurs
 # simultanés se coordonnent à l'oral (k8s/README.md).
-# Limite de bash : un signal envoyé au seul script (pas au groupe du terminal)
-# n'agit qu'à la fin de la commande en cours ; un Ctrl-C vise le groupe.
+# Limite de bash : un trap n'agit qu'au retour de la commande au premier plan.
+# Un SIGTERM envoyé au seul PID du script (`kill -TERM <pid>`) attend donc la
+# fin de run-job.sh, puis arrête le Job comme les autres ; Ctrl-C ou
+# `kill -TERM -- -<pgid>` atteignent aussi run-job.sh et agissent aussitôt.
 #
 # Usage :  tools/mcp-client-register.sh <preprod|prod> <dossier>
 # ---------------------------------------------------------------------------
@@ -324,6 +328,9 @@ fi
 rm -rf "${dir:?}/values"  # les fichiers n'ont plus d'usage une fois la ConfigMap créée
 
 # Aucun autre placeholder que l'image. 300 s : sous les 360 s d'activeDeadlineSeconds du Job.
+# Au premier plan, jamais en arrière-plan (`&` + `wait`) : un bash non
+# interactif y ignore SIGINT, run-job.sh continuerait pendant l'arrêt du Job.
+# Un signal au seul PID attend donc son retour (en-tête, « Limite de bash »).
 rc=0
 started=1
 # Le `kubectl` épinglé, pour run-job.sh et wait-rollout.sh, par TOUS leurs
