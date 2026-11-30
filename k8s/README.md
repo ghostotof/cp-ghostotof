@@ -682,12 +682,20 @@ ingress-nginx. Un Service `NodePort` ou `LoadBalancer`, ou un `externalIPs`, ouv
 `backend` (ou tout autre pod) sans passer par aucun Ingress. Aucun manifeste du dépôt n'en
 déclare (tous les Services sont `ClusterIP` par défaut) ; la commande voit aussi ce qui
 aurait été posé à la main. `hostNetwork` et `hostPort` n'ont pas besoin d'être lus : le
-label `enforce: baseline` du namespace les refuse.
+label `enforce: baseline` du namespace les refuse. Un Service `ExternalName` n'ouvre rien
+(un alias DNS, sans port ni pod) : le filtre l'écarte, sauf s'il porte un `externalIPs`.
+Ce que ces deux portes ne cherchent pas, puisqu'il faut écrire dans le cluster pour le
+poser : un Service d'un **autre** namespace qui mène aux pods de la préprod (`ExternalName`
+vers un Service de `preprod`, ou Service sans sélecteur et Endpoints ou EndpointSlice posés
+à la main), publié par un Ingress d'un autre hôte ; une route Gateway API (`HTTPRoute`, si
+des CRD Gateway sont installées) ; un `kubectl port-forward`, qui n'ouvre qu'un port local
+à qui détient déjà l'accès au cluster.
 
 ```bash
 kubectl get svc -n preprod -o json | jq -r '
   .items[]
-  | select(.spec.type != "ClusterIP" or ((.spec.externalIPs // []) | length) > 0)
+  | select((.spec.type != "ClusterIP" and .spec.type != "ExternalName")
+      or ((.spec.externalIPs // []) | length) > 0)
   | [.metadata.name, .spec.type, ((.spec.externalIPs // []) | join(","))] | @tsv'
 ```
 
