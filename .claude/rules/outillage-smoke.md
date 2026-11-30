@@ -289,12 +289,16 @@ the Basic identifier would leave in clear on the `http://` probes.
   on its chain without its subject; only a certificate the operator's store trusts, with no SAN and a CN that does not match, has
   its CN echoed raw, and a public CA must give a certificate a SAN (CA/Browser Forum baseline requirements).
 - **A JSON field read by `jq` keeps its trailing line breaks** (#653): `jq -ej` (no line break added) and a guard `x` after it,
-  removed once captured — `$(…)` alone drops them, and `"…/api/mcp\n"` would pass for `…/api/mcp`. A value holding a NUL byte is
-  refused by the filter (`select(explode | all(. != 0))`): no bash variable keeps one, `$(…)` drops it with a warning. The
-  comparison then judges the exact bytes, as the client does. Accepted limit: a document with the key twice is judged on jq's
+  removed once captured — `$(…)` alone drops them, and `"…/api/mcp\n"` would pass for `…/api/mcp`. No bash variable keeps a NUL
+  byte (`$(…)` drops it with a warning), so both forms are refused before the comparison: escaped (`\u0000`), by the filter
+  `select(explode | all(. != 0))`, jq exiting 4; raw, the capture turns it into `\001` (`tr`, as `probe_headers_body` does) and jq
+  refuses the document, a raw control byte being invalid JSON, exiting 5. The message follows the exit: « champ … absent, non
+  textuel ou avec un octet nul » for 4, « document … illisible ou pas un objet JSON » otherwise. The comparison then judges the
+  exact bytes, as the client does. Accepted limit: a document with the key twice is judged on jq's
   reading (the last one); our server encodes a PHP array, which cannot hold a key twice.
 - The test's fake `curl` reads `FAKE_CURL_RESPONSES` (lines `URL|CODE|REDIRECT|HEADER`: `HTTP/2 CODE` and the header go to
-  `-D`'s target, `-w`'s `%{http_code}`, `%{redirect_url}` and `%{content_type}` are filled, an `X-Fake-Body` goes to stdout before
-  `-w`'s value when the call has neither `-o` nor `-D -`, exit 0; an unlisted URL keeps the exit 7; `@@` in the header
+  `-D`'s target, `-w`'s `%{http_code}`, `%{redirect_url}` and `%{content_type}` are filled, an `X-Fake-Body` (or an
+  `X-Fake-Body-Raw`, written by `printf %b`, a NUL included) goes to stdout before `-w`'s value when the call has neither `-o` nor
+  `-D -`, exit 0; an unlisted URL keeps the exit 7; `@@` in the header
   is a line break, and a call carrying `-H` (one or several: the `#H` is added once) is looked up under `URL#H`, since `/api/mcp` answers differently with and without it). The
   « every `https://` call carries `-K` » case exempts these probes by a **closed list of URLs**, not a prefix.

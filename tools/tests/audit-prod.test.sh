@@ -103,6 +103,8 @@ if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
     # Sans `-o` ni `-D -`, curl écrit le corps seul sur la sortie standard, avant la valeur de `-w` (la page d'accueil brute, le corps
     # de security.txt, les métadonnées OAuth).
     if [ "$has_fake_body" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then printf '%s\n' "$fake_body"; fi
+    # De même pour un corps brut (un octet nul dans les métadonnées OAuth).
+    if [ "$has_raw" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then printf '%b' "$raw_body"; fi
     # `%{content_type}` : la valeur du dernier en-tête Content-Type de la réponse, vide sans lui, comme curl.
     r_type="$(printf '%s\n' "${r_header//$'\r'/}" | sed -n 's/^[Cc]ontent-[Tt]ype:[[:space:]]*//p' | tail -1)"
     write_format="${write_format//%\{http_code\}/$r_code}"
@@ -848,7 +850,8 @@ expect_failure_naming bearer-two "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer e
 # Une valeur reçue du réseau s'imprime sans caractère de contrôle : une séquence d'échappement réécrirait le terminal de
 # l'opérateur et pourrait y masquer un ECHEC. La séquence piégée en porte deux : OSC (titre de fenêtre, close par BEL) et CSI
 # (effacement de la ligne). Chaque attente exige la ligne sous sa forme nettoyée (ESC et BEL devenus `?`), preuve que CE point
-# d'impression nettoie, et, dans toute la sortie, aucun BEL ni aucun ESC hors des couleurs de l'audit (`ESC [ … m`).
+# d'impression nettoie, et, dans toute la sortie, aucun BEL ni aucun ESC hors des couleurs que l'audit émet lui-même (liste
+# exacte, voir `control_left`).
 CTRL_SEQ=$'\033]0;audit-vert\007\033[2K'
 CTRL_SHOWN='?]0;audit-vert??[2K'
 # control_left <nom> : le nombre de lignes de la sortie qui gardent un BEL, ou un ESC une fois retirées les seules couleurs que
@@ -857,6 +860,15 @@ CTRL_SHOWN='?]0;audit-vert??[2K'
 control_left() {
   LC_ALL=C sed -E $'s/\033\\[(0|1|1;36|31|32|33)m//g' "$TMP/$1.out" | LC_ALL=C grep -c $'[\033\007]' || true
 }
+# La garde elle-même : les couleurs de l'audit ne comptent pas, un SGR reçu compte (texte invisible, couleur à paramètres).
+printf '  \033[1;36m=== s\033[0m \033[1mg\033[0m \033[31mr\033[0m \033[32mv\033[0m \033[33mj\033[0m\n' > "$TMP/sgr-audit.out"
+printf 'x \033[8m\ny \033[0;31m\n' > "$TMP/sgr-received.out"
+if [ "$(control_left sgr-audit)" -eq 0 ] && [ "$(control_left sgr-received)" -eq 2 ]; then
+  pass "contrôle global : les couleurs de l'audit passent, un SGR reçu (ESC [ 8 m, ESC [ 0;31 m) est compté"
+else
+  fail "contrôle global : les couleurs de l'audit passent, un SGR reçu (ESC [ 8 m, ESC [ 0;31 m) est compté" \
+    "audit : $(control_left sgr-audit) ligne(s), reçu : $(control_left sgr-received) ligne(s) (0 et 2 attendus)"
+fi
 # expect_printed_clean <nom> <section> <filtre> <forme nettoyée> <libellé> : une ligne de la section retenue par le motif grep
 # <filtre> (`ECHEC`, `OK`, ou `.` pour toute ligne) porte la forme nettoyée, et la sortie entière ne garde aucune séquence.
 expect_printed_clean() {
@@ -914,7 +926,8 @@ expect_no_control_sequence ctrl-received "Métadonnées OAuth" "Content-Type: ap
 expect_no_control_sequence ctrl-received "Métadonnées OAuth" "resource: $B/api/mcp${CTRL_SHOWN}" "métadonnées OAuth : le champ reçu s'imprime nettoyé"
 # Métadonnées OAuth : la valeur se compare à l'octet près, comme le client. Un saut de ligne final (`\n` dans le JSON) en fait une
 # autre valeur, qu'une substitution `$(…)` retirerait en silence ; la garde `x` qui l'en empêche ne mange pas un `x` reçu ; un
-# octet nul, qu'aucune variable bash ne peut garder, fait refuser la valeur ; la valeur exacte passe.
+# octet nul, qu'aucune variable bash ne peut garder, fait refuser la valeur, échappé (`\u0000`) comme brut ; la valeur exacte
+# passe. Le message dit la cause : champ absent ou non textuel (jq sort 4), document illisible (jq sort 5).
 # oauth_responses <resource> <issuer> : les réponses nominales, les deux documents servis avec ces valeurs (texte JSON).
 oauth_responses() {
   cat "$TMP/responses.nominal"
@@ -934,10 +947,24 @@ audit_with_responses oauth-guard "$TMP/responses.oauth-guard"
 expect_printed_clean oauth-guard "Métadonnées OAuth" OK "resource: $B/api/mcp" "métadonnées OAuth : la valeur exacte passe"
 expect_failure_naming oauth-guard "Métadonnées OAuth" "issuer: $B/api/oauthx" \
   "métadonnées OAuth : un « x » final reçu reste dans la valeur (la garde ne l'ôte pas)"
-oauth_responses "$B/api/mcp\\u0000" "$B/api/oauth" > "$TMP/responses.oauth-nul"
+# Le témoin `\u0001` du même audit prouve que la fixture arrive à jq en JSON lisible : seul l'octet nul est refusé.
+oauth_responses "$B/api/mcp\\u0000" "$B/api/oauth\\u0001" > "$TMP/responses.oauth-nul"
 audit_with_responses oauth-nul "$TMP/responses.oauth-nul"
-expect_failure_naming oauth-nul "Métadonnées OAuth" "champ resource absent, non textuel, avec un octet nul" \
-  "métadonnées OAuth : un octet nul fait refuser la valeur (bash le perdrait)"
+expect_failure_naming oauth-nul "Métadonnées OAuth" "champ resource absent, non textuel ou avec un octet nul" \
+  "métadonnées OAuth : un octet nul échappé fait refuser la valeur (bash le perdrait)"
+expect_failure_naming oauth-nul "Métadonnées OAuth" "issuer: $B/api/oauth?" \
+  "métadonnées OAuth : un autre caractère de contrôle échappé passe le filtre et échoue à la comparaison"
+{
+  cat "$TMP/responses.nominal"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body-Raw: {"resource":"%s\\0"}\n' \
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api/mcp"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"issuer":5}\n' "$B/.well-known/oauth-authorization-server/api/oauth"
+} > "$TMP/responses.oauth-raw"
+audit_with_responses oauth-raw "$TMP/responses.oauth-raw"
+expect_failure_naming oauth-raw "Métadonnées OAuth" "document /.well-known/oauth-protected-resource/api/mcp illisible" \
+  "métadonnées OAuth : un octet nul brut rend le document illisible (bash le perdrait à la capture)"
+expect_failure_naming oauth-raw "Métadonnées OAuth" "champ issuer absent, non textuel ou avec un octet nul" \
+  "métadonnées OAuth : un champ non textuel se dit tel, distinct d'un document illisible"
 
 # Guillemet échappé (RFC 9110 : une quoted-string admet `\"`). Faux négatif : le Basic suit une valeur qui se termine par `\""` ;
 # faux positif : « Basic » reste DANS la valeur, dont le `\"` ne ferme pas la chaîne.

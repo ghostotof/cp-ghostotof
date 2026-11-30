@@ -373,9 +373,11 @@ section "Métadonnées OAuth de la connexion MCP (RFC 9728, RFC 8414)"
 # `application/json`, et le champ (`resource` ou `issuer`) vaut exactement la
 # valeur attendue.
 check_oauth_metadata() {
-  local path="$1" field="$2" expected="$3" response meta body code content_type value
-  # Code et type à la suite du corps, sur une dernière ligne à part.
-  response="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -w '\n%{http_code} %{content_type}' "${BASE}${path}")"
+  local path="$1" field="$2" expected="$3" response meta body code content_type value jq_status
+  # Code et type à la suite du corps, sur une dernière ligne à part. Un octet nul brut devient `\001`, comme dans
+  # `probe_headers_body` : `$(…)` le jetterait (`{"resource":"…/api/mcp\0"}` se lirait comme la valeur exacte), et un octet de
+  # contrôle brut rend le JSON invalide, que jq refuse plus bas.
+  response="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" -w '\n%{http_code} %{content_type}' "${BASE}${path}" | LC_ALL=C tr '\0' '\001')"
   meta="${response##*$'\n'}"
   body="${response%$'\n'*}"
   read -r code content_type <<< "$meta"
@@ -405,11 +407,17 @@ check_oauth_metadata() {
     return
   fi
   # `-j` : la chaîne brute, sans saut de ligne ajouté ; le `x` de garde empêche `$(…)` de retirer les sauts de ligne finals de la
-  # valeur (`"…/api/mcp\n"` passerait pour `…/api/mcp`), puis s'ôte. Un octet nul, qu'aucune variable bash ne garde (`$(…)` le
-  # jette), fait refuser la valeur dès jq.
-  if ! value="$(jq -ej --arg field "$field" '.[$field] | strings | select(explode | all(. != 0))' <<< "$body" 2> /dev/null \
-    && printf x)"; then
-    printf '  \033[31mECHEC\033[0m   champ %s absent, non textuel, avec un octet nul ou JSON illisible   <-- à vérifier !\n' "$field"
+  # valeur (`"…/api/mcp\n"` passerait pour `…/api/mcp`), puis s'ôte. Un octet nul échappé (`\u0000`), qu'aucune variable bash ne
+  # garde, fait refuser la valeur dès jq. Le code de jq dit la cause : 4, aucun résultat (champ absent, non textuel ou avec un octet
+  # nul) ; 5, document illisible ou qui n'est pas un objet JSON (un octet de contrôle brut compris).
+  value="$(jq -ej --arg field "$field" '.[$field] | strings | select(explode | all(. != 0))' <<< "$body" 2> /dev/null && printf x)"
+  jq_status=$?
+  if [ "$jq_status" -eq 4 ]; then
+    printf '  \033[31mECHEC\033[0m   champ %s absent, non textuel ou avec un octet nul   <-- à vérifier !\n' "$field"
+    FAILURES=$((FAILURES + 1))
+    return
+  elif [ "$jq_status" -ne 0 ]; then
+    printf '  \033[31mECHEC\033[0m   document %s illisible ou pas un objet JSON   <-- à vérifier !\n' "$path"
     FAILURES=$((FAILURES + 1))
     return
   fi
