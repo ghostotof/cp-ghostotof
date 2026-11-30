@@ -17,8 +17,18 @@
 #     sans run-job ; NotFound (sortie vide) ou Job Complete / Failed laissent
 #     passer ; toute autre erreur (Forbidden) arrête sans rien supprimer ;
 #   - IMAGE vide : arrêt avant la création de la ConfigMap ;
-#   - un `create` en échec : la ConfigMap n'est pas supprimée après coup (elle
-#     n'est pas la nôtre) et run-job n'est pas lancé ;
+#   - un `create` en échec, quel que soit son message (celui de kubectl 1.35
+#     pour un conflit compris) : la ConfigMap n'est pas supprimée après coup
+#     (elle n'est pas la nôtre) et run-job n'est pas lancé ; le nettoyage ne
+#     supprime que la ConfigMap de notre uid ou de notre gestionnaire de
+#     champs (série 7, S6-A) — le faux kubectl simule l'état du serveur ;
+#   - run-job en échec : ConfigMap laissée si le Job relu est actif ou
+#     illisible (S6-B) ;
+#   - RUN_JOB_KUBECTL, WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT, WAIT_ROLLOUT_SLEEP,
+#     WAIT_ROLLOUT_CLOCK exportés et TMPDIR à deux-points (S6-C), fonction
+#     `kubectl` exportée et kubectl en chemin relatif (S6-D) : sans effet ou
+#     refusés ;
+#   - fichier de 5 Mo : copie bornée, refus « plus de 4 Kio » (S6-I) ;
 #   - succès : la ConfigMap créée par le script est supprimée à la fin, et ne
 #     contient que les trois fichiers attendus ;
 #   - SIGINT pendant run-job : le Job est arrêté AVANT la suppression de la
