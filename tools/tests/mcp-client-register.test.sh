@@ -28,9 +28,9 @@
 #   - run-job en échec : ConfigMap laissée si le Job relu est actif ou
 #     illisible (S6-B) ;
 #   - RUN_JOB_KUBECTL, WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT, WAIT_ROLLOUT_SLEEP,
-#     WAIT_ROLLOUT_CLOCK exportés et TMPDIR à deux-points (S6-C) ou relatif
-#     (S7-1), fonction `kubectl` exportée et kubectl en chemin relatif (S6-D) :
-#     sans effet ou refusés ;
+#     WAIT_ROLLOUT_CLOCK et BASH_ENV (S7-5) exportés, TMPDIR à deux-points
+#     (S6-C) ou relatif (S7-1), fonction `kubectl` exportée et kubectl en
+#     chemin relatif (S6-D) : sans effet ou refusés ;
 #   - fichier de 5 Mo : copie bornée, refus « plus de 4 Kio » (S6-I) ;
 #   - SIGINT pendant une copie bloquée (faux dd) : arrêt en moins de 3 s, sans
 #     « copie impossible » ni appel kubectl (S7-3, timeout --foreground) ;
@@ -324,6 +324,22 @@ for hostile in RUN_JOB_KUBECTL="$TMP/hostile/kubectl" WAIT_ROLLOUT_KUBECTL="$TMP
   run_case preprod "$VALUES" "$hostile"
   check "${hostile%%=*} exportée : ignorée, kubectl épinglé et vrai wait-rollout.sh" not_hijacked
 done
+
+# Série 8 (S7-5) : BASH_ENV est sourcé par tout bash non interactif, donc par
+# run-job.sh (et wait-rollout.sh) : un fichier hérité qui y redéfinirait le
+# kubectl, par variable ou par fonction, n'y est pas sourcé.
+cat > "$TMP/hostile/bash-env" <<'BENV'
+case "$0" in
+  */run-job.sh)
+    : > "$FAKE_DIR/bash-env-runjob"
+    RUN_JOB_KUBECTL="$TMP_HOSTILE/kubectl"
+    kubectl() { : > "$FAKE_DIR/hostile"; }
+    ;;
+esac
+BENV
+run_case preprod "$VALUES" BASH_ENV="$TMP/hostile/bash-env" TMP_HOSTILE="$TMP/hostile"
+bash_env_dropped() { [ ! -e "$FAKE_DIR/bash-env-runjob" ] && not_hijacked; }
+check "BASH_ENV exportée : non sourcée par run-job.sh, kubectl épinglé" bash_env_dropped
 
 # Un répertoire temporaire contenant « : » couperait le PATH du shim : refus.
 mkdir -p "$TMP/a:b"

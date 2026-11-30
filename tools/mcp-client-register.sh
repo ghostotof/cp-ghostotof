@@ -49,9 +49,15 @@
 #   5. tools/run-job.sh (300 s, sous les 360 s d'activeDeadlineSeconds), le
 #      kubectl épinglé passé par le PATH ET par RUN_JOB_KUBECTL /
 #      WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT forcé au wait-rollout.sh du dépôt,
-#      WAIT_ROLLOUT_SLEEP / WAIT_ROLLOUT_CLOCK retirés : rien d'hérité du shell
-#      de l'opérateur ne les détourne (un TMPDIR relatif ou contenant « : »
-#      est refusé) ;
+#      WAIT_ROLLOUT_SLEEP / WAIT_ROLLOUT_CLOCK (crochets qui exécutent leur
+#      valeur) et BASH_ENV retirés de son environnement : exportées par le
+#      shell de l'opérateur, ces variables ne détournent ni le kubectl épinglé
+#      ni l'attente, et une fonction `kubectl` exportée est ignorée (un TMPDIR
+#      relatif ou contenant « : » est refusé). Rien de plus n'est garanti :
+#      une fonction exportée sous le nom d'une autre commande ou d'un builtin
+#      (`type`, `env`, `dd`, `jq`…) s'interpose ici comme dans run-job.sh ; elle
+#      relève du shell de l'opérateur, que le script n'assainit pas (pas
+#      d'`env -i`, qui retirerait aussi ce dont kubectl a besoin) ;
 #   6. à la sortie, quelle qu'elle soit : répertoire effacé, ConfigMap
 #      supprimée si c'est nous qui l'avons créée. Après un échec de
 #      run-job.sh (qui sort en 1 même quand il n'a pas pu arrêter le Job), le
@@ -324,8 +330,11 @@ started=1
 # l'opérateur détournerait sinon vers un autre contexte. RUN_JOB_WAIT est forcé
 # au wait-rollout.sh du dépôt (le défaut de run-job.sh, écrit ici pour qu'une
 # valeur héritée ne le remplace pas). WAIT_ROLLOUT_SLEEP et WAIT_ROLLOUT_CLOCK,
-# crochets de test de wait-rollout.sh qui EXÉCUTENT leur valeur, sont retirés.
-env -u WAIT_ROLLOUT_SLEEP -u WAIT_ROLLOUT_CLOCK \
+# crochets de test de wait-rollout.sh qui EXÉCUTENT leur valeur, sont retirés,
+# comme BASH_ENV, que tout bash non interactif source au démarrage (run-job.sh
+# et wait-rollout.sh compris) : il y redéfinirait le kubectl. Les fonctions
+# exportées sous un autre nom passent (voir l'en-tête, point 5).
+env -u WAIT_ROLLOUT_SLEEP -u WAIT_ROLLOUT_CLOCK -u BASH_ENV \
   PATH="$dir/bin:$PATH" \
   RUN_JOB_KUBECTL="$dir/bin/kubectl" \
   WAIT_ROLLOUT_KUBECTL="$dir/bin/kubectl" \
