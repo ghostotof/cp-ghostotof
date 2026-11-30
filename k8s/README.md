@@ -2268,17 +2268,22 @@ commentaires, les backticks et des mots devenus commandes la cassent, et un `cm=
 ferait supprimer par le `trap` la ConfigMap d'un autre opérateur. Le script s'exécute sous bash
 (`#!/usr/bin/env bash`) quel que soit le shell de l'opérateur.
 
+Étape 1 : un dossier privé, hors du dépôt, avec les trois fichiers (les valeurs ci-dessous sont
+des exemples à remplacer). `client-id` et `name` : une seule ligne non vide chacun (le Job refuse
+davantage) ; `redirect-uris` : une URI par ligne, 1 à 10.
+
 ```bash
-# 1. Un dossier privé, hors du dépôt, avec les trois fichiers (valeurs d'exemple : à remplacer).
-#    `client-id` et `name` : UNE ligne non vide chacun (le Job refuse davantage) ;
-#    `redirect-uris` : une URI par ligne, 1 à 10.
 dir="$(mktemp -d)"
 printf '%s' 'client.example' > "$dir/client-id"
 printf '%s' 'Client Example' > "$dir/name"
 printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"
+```
 
-# 2. La préprod d'abord. Le script affiche le contexte kubectl et le namespace,
-#    puis demande de retaper le nom du contexte : le faire, ne rien coller derrière.
+Étape 2 : la préprod d'abord. Le script affiche le contexte `kubectl` et le namespace, puis demande
+de retaper **`<contexte>/<namespace>`** (par exemple `cp-ghostotof-preprod/preprod`, le contexte étant
+celui qu'il affiche). Le faire, ne rien coller derrière.
+
+```bash
 tools/mcp-client-register.sh preprod "$dir"
 ```
 
@@ -2288,28 +2293,39 @@ lancé à la main resterait actif après la procédure, sur tous ses fichiers su
 **Vérifier la préprod avant d'aller plus loin** : statut de sortie `0`, le client visible dans le
 backoffice de préprod (identifiant, nom, URI de redirection), et, si le client le permet, une
 connexion de bout en bout sur la préprod. Seulement ensuite, **dans un second temps**, la prod
-(même dossier, même confirmation du contexte) :
+(même dossier, même confirmation, avec le namespace de la prod : `cp-ghostotof-prod/prod`), puis
+l'effacement du dossier.
 
 ```bash
-# 3. La prod, après la vérification de la préprod ; puis effacer le dossier.
 tools/mcp-client-register.sh prod "$dir"
 rm -rf "$dir"
 ```
 
-Les deux appels ne se collent jamais dans un même bloc : le script lit la confirmation du contexte
-sur l'entrée standard, donc la ligne suivante d'un bloc collé serait lue comme réponse et le script
-refuserait (statut 2, rien d'écrit) ; la séparation en deux étapes rend ce refus voulu. La
-confirmation existe parce que le namespace est en liste fermée mais que le cluster est celui du
-contexte **courant** de `kubectl` (un minikube de formation, par exemple).
+Les deux appels ne se collent jamais dans un même bloc. Le garde-fou n'est pas une ligne lue à tort
+comme réponse : avec le collage entre crochets (bracketed paste), le shell garde tout le collage
+comme une seule saisie, et le `read` du script attend la frappe de l'opérateur. Il tient à deux
+choses : la **séparation en deux étapes** (la prod ne part qu'après la vérification de la préprod) et
+la saisie de **`<contexte>/<namespace>`**. La préprod et la prod sont sur **le même cluster** : le
+nom du contexte seul ne les distinguerait pas, d'où le namespace retapé. La confirmation existe aussi
+parce que le cluster est celui du contexte **courant** de `kubectl` (un minikube de formation, par
+exemple). Une fois confirmé, ce contexte est **épinglé** : le script passe `--context` à chaque
+`kubectl`, y compris ceux de `tools/run-job.sh` et de `tools/wait-rollout.sh` (un court script
+`kubectl` placé en tête du `PATH` de ce seul appel), de sorte qu'un `kubectl config use-context`
+lancé dans un autre terminal ne change pas de cluster en cours de route. Aucun kubeconfig aplati n'est
+écrit (il copierait des jetons sur disque).
 
 Le script refuse (statut 2, avant toute écriture) un namespace autre que `preprod` ou `prod`,
 un dossier absent, un des trois fichiers absent, vide, de plus de 4 Kio, ou qui n'est pas un fichier
-ordinaire (lien symbolique, dossier), et un contexte `kubectl` dont le nom n'est pas retapé à
-l'identique (entrée vide ou fermée comprise) ; il arrête sans rien
+ordinaire (lien symbolique, dossier), et une confirmation `<contexte>/<namespace>` qui n'est pas
+retapée à l'identique (entrée vide ou fermée comprise, contexte seul, namespace de l'autre
+environnement). Les trois fichiers sont **copiés d'abord** dans un répertoire privé, avant l'invite,
+puis contrôlés sur les copies (la source n'est plus relue) : un fichier remplacé pendant l'invite par
+un lien ou par un fichier énorme ne part pas dans la ConfigMap. Le script arrête sans rien
 supprimer si la lecture du Job échoue autrement que par NotFound (Forbidden, API injoignable) ou si
 un Job `backend-mcp-client-register` est encore actif ; il refuse une image du déploiement `backend`
-vide, avant de rien écrire. Seuls les trois fichiers sont copiés dans un répertoire privé puis versés
-dans la ConfigMap. Il est couvert hors ligne par `tools/tests/mcp-client-register.test.sh` (faux
+vide, avant de rien écrire. Seuls les trois fichiers copiés sont versés dans la ConfigMap. Un `create`
+refusé en `AlreadyExists` (un autre opérateur a créé la ConfigMap entre-temps) n'arme pas le
+nettoyage : cette ConfigMap n'est pas la nôtre et reste en place. Il est couvert hors ligne par `tools/tests/mcp-client-register.test.sh` (faux
 `kubectl`, faux `run-job.sh`).
 
 **Limite acceptée : la course entre deux opérateurs simultanés.** La garde lit puis agit, sans
@@ -2321,13 +2337,21 @@ enregistré à la main) : se coordonner à l'oral, et relire la sortie du Job (`
 l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe du terminal) ou un
 SIGTERM arrête d'abord le Job au premier plan (`kubectl delete job … --cascade=foreground --wait=true
 --timeout=90s`, comme `tools/run-job.sh`, une fois `run-job.sh` lancé : le pod, qui survit jusqu'à
-30 s, peut sinon encore enregistrer le client ; un second signal est ignoré pendant cet arrêt), puis
+30 s, peut sinon encore enregistrer le client ; un second signal est ignoré pendant cet arrêt, qui
+est annoncé sur stderr avant l'attente : « arrêt du Job en cours (90 s au plus) »), puis
 déclare l'issue incertaine sur stderr (vérifier dans le backoffice si le client a été enregistré),
 supprime
 le répertoire des valeurs et la ConfigMap (le drapeau est posé avant le `create`, un signal reçu pendant
 celui-ci ne la laisse donc pas sur le cluster), et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
 sous un pod qui tourne le laisserait en `FailedMount` jusqu'à `activeDeadlineSeconds` et ferait refuser
-le rejeu (« Job encore actif »). Un signal envoyé au seul script n'agit qu'à la fin de la commande en
+le rejeu (« Job encore actif »). **Si cet arrêt du Job échoue** (au-delà de 90 s, API qui refuse), la
+ConfigMap est **laissée en place** et le script l'annonce sur stderr avec la commande qui la supprime
+(`kubectl --context <contexte> -n <namespace> delete configmap mcp-client-register`) : à lancer à la
+main une fois le Job parti, en vérifiant d'abord avec `get job` qu'il n'existe plus ou est terminé. Les
+`kubectl` du gestionnaire de signal et du nettoyage ont un `--request-timeout` (20 s ; 100 s pour
+l'arrêt du Job, qui attend jusqu'à 90 s), sinon une API injoignable ferait pendre le script (un
+second Ctrl-C est ignoré). Une fois `run-job.sh` revenu, un Ctrl-C pendant la relecture des journaux
+ne supprime pas le Job terminé, donc ses journaux. Un signal envoyé au seul script n'agit qu'à la fin de la commande en
 cours, bash différant le `trap` ; un SIGKILL ou une coupure du terminal laissent la ConfigMap, et la
 procédure suivante la supprime avant d'en créer une autre.
 
