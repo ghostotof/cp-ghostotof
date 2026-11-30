@@ -519,6 +519,21 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « '.$step.' » sous un champ vide hors liste fermée ne se devine pas.', 'relecture');
     }
 
+    #[DataProvider('numericOrDashStepsUnderAnEmptyNonListField')]
+    public function testANumericOrDashStepUnderANonEmptyIntegerKeyedTableFails(string $step): void
+    {
+        // `annotations: {"0": "a"}` se lit `[0 => 'a']` en PHP, que `array_is_list` prend pour une liste.
+        // `annotations` n'est pas dans LIST_FIELDS : c'est une table, et un index ou `-` dessous est refusé (S5-13).
+        $ingress = $this->validIngress('cp-ghostotof');
+        $ingress['metadata']['annotations'] = [0 => 'a'];
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $this->dump($ingress)],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/metadata/annotations/'.$step, 'value' => 'x']])]),
+        );
+
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « '.$step.' » sous une table non vide aux clés entières ne se traite pas en liste.', 'relecture');
+    }
+
     public function testANonNumericStepUnderAnEmptyListFieldFails(): void
     {
         // `rules: []` est une liste (champ de LIST_FIELDS) : une clé de table dessous est une erreur, non une table devinée.
@@ -712,15 +727,13 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
             self::assertTrue(\array_key_exists($segment, $cursor) && \is_array($cursor[$segment]), $path.' : parent « '.$segment.' » absent.');
             $cursor = &$cursor[$segment];
         }
-        // `{}` et `[]` sont le même tableau PHP : sous un champ vide, rien ne se devine. Un champ de
-        // LIST_FIELDS est une liste et n'accepte qu'un index ou `-` ; tout autre champ vide est une
-        // table et n'accepte ni index numérique ni `-` (ambigus). Sinon, le rejeu échoue : relecture du patch.
+        // `{}` et `[]` sont le même tableau PHP, et `{"0": "a"}` est `array_is_list` : la forme du
+        // tableau ne dit jamais liste ou table. Seul le NOM du champ décide : un champ de LIST_FIELDS
+        // est une liste et n'accepte qu'un index ou `-` ; tout autre champ est une table et n'accepte
+        // ni index numérique ni `-` (ambigus), qu'il soit vide ou non. Sinon : relecture du patch.
         $numericOrDash = '-' === $last || 1 === preg_match('/^[0-9]+$/', $last);
-        if ([] === $cursor) {
-            $knownList = \in_array($parentField, self::LIST_FIELDS, true);
-            self::assertTrue($knownList === $numericOrDash, $path.' : pas « '.$last.' » sous un champ vide « '.$parentField.' » : liste ou table, impossible à décider sans deviner ; relecture du patch requise.');
-        }
-        $isList = [] === $cursor ? $numericOrDash : array_is_list($cursor);
+        $isList = \in_array($parentField, self::LIST_FIELDS, true);
+        self::assertTrue($isList === $numericOrDash, $path.' : pas « '.$last.' » sous le champ « '.$parentField.' » : liste ou table, impossible à décider sans deviner ; relecture du patch requise.');
         if ($isList) {
             // RFC 6901 : un index n'a pas de zéro initial (`01` est refusé, comme par kustomize).
             $validIndex = 1 === preg_match('/^(0|[1-9][0-9]*)$/', $last);
