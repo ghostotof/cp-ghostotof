@@ -4,8 +4,9 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : Task 3 (Job, indépendante des questions), puis Task 1 et 2 après la réponse sur D-A, Task 4A/4B après la réponse sur D-E.
-- Questions posées à l'utilisateur le 2026-11-30 : D-A (trois chemins `Exact` au lieu du `Prefix` `/api/oauth` du ticket) ; D-E / Q2 (ChatGPT sans palier de confiance tant que `private_key_jwt` : ticket à part) ; le reste suit les recommandations du plan.
+- **État au 2026-11-30** : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : Task 1 (Ingress), puis 2, 4A, 4B, 5, 6A, 6B.
+  - **Task 3 faite** : `6b940112` — Job `backend-mcp-client-register` (ConfigMap `--from-file`), test du manifeste, cas `run-job.test.sh`, README. Premier agent arrêté par saturation de contexte (règles `mcp*.md` chargées par un `Write` sous `tests/Mcp/`) après le rouge vérifié ; second agent : rouge du cas shell vérifié, vert contrôlé par le fil principal (57 tests). Écart justifié : `SystemCachePodVolumeTest::MANIFESTS` complété. **Leçon pour les briefs** : jamais `Read`/`Write`/`Edit` sous `backend/src/Mcp/`, `backend/tests/Mcp/` ni sur `mcp*.md` ; shell seulement.
+- Le plan s'exécute avec ses recommandations (D-A à D-H).
 - Branche : `feature/spec-0007-t14-livrer-phase-2`, coupée le 2026-11-30 de la mère
   `feature/379-mcp-paliers` à jour (tête `08589274`, fusion de la PR #786, #732 ; Pipeline de la mère
   verte). Non poussée. PR vers la mère, jamais `develop` ; #653 se ferme à la main après la fusion.
@@ -35,6 +36,9 @@
   m'attendre » ; « fusionne la PR vers la mère quand tout est vert » (Pipeline verte sur la tête, PR `clean`,
   relectures closes, suite et `make back-quality` verts ; puis supprimer la branche distante, fermer #653 à la
   main, attendre la Pipeline de la mère) ; « mets à jour le suivi portfolio à chaque étape close ».
+- 2026-11-30, réponses aux questions du plan : **D-A validée** (trois chemins `Exact` : `/api/mcp`, `/api/oauth/token`,
+  `/api/oauth/revoke`, écart assumé au ticket) ; **D-E validée** (ChatGPT : la page dit que le palier de confiance n'y est
+  pas encore ouvert ; mesure en préprod, puis ticket séparé avec audit sécurité, à ouvrir après la mesure).
 - Ne vaut que jusqu'à la mère : tout pas vers `develop`, une release ou la préprod (L3 et suivantes) attend
   l'accord explicite de l'utilisateur.
 
@@ -50,4 +54,6 @@
 
 ## Constats écrits non corrigés
 
-- (aucun pour l'instant)
+- Task 3 : `testItReadsItsParametersFromTheMountedConfigMap` vérifie la présence de `--no-interaction`, pas que la
+  commande **finit** par `exec php bin/console app:mcp:client:register --no-interaction` (plan, Step 1) — faible.
+- Task 3 : compteurs du README modifiés (dix-huit objets, neuf Jobs, seize pod specs) non recomptés — faible, à la relecture.
