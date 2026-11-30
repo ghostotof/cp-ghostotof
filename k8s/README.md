@@ -590,8 +590,9 @@ client MCP lit sans savoir répondre à une Basic Auth. Un troisième objet,
 en sort trois chemins `Exact` appelés par un serveur : `/api/mcp`,
 `/api/oauth/token` et `/api/oauth/revoke`. `/api/oauth/authorize` et la page de
 consentement, que le navigateur de la personne ouvre, restent derrière la Basic
-Auth. La liste fermée des chemins hors Basic Auth est gardée par
-`PreprodBasicAuthScopeTest` et sondée par `tools/audit-prod.sh` (sections 6quater
+Auth. La liste fermée des chemins hors Basic Auth est portée par
+`PreprodBasicAuthEscapes` (`backend/tests/Support/`, lue par `PreprodBasicAuthScopeTest`)
+et sondée par `tools/audit-prod.sh` (sections 6quater
 et 6quinquies).
 
 **Règle C1 : la préprod ne contient que du contenu publiable.** `/api/mcp`,
@@ -610,51 +611,63 @@ namespace ne doit ajouter un chemin hors Basic Auth sur l'hôte de la préprod. 
 commande retient les règles dont l'hôte est vide (valable pour tous les hôtes),
 égal à l'hôte de la préprod, ou un joker qui le couvre (`*.cp-ghostotof.com`, `*`),
 et ajoute une ligne `defaultBackend` pour tout Ingress qui en déclare un (il reçoit
-tout ce qu'aucune règle ne retient). Colonnes : namespace, nom, classe, `auth-type`
-(`-` si l'annotation est absente), pathType, chemin.
+tout ce qu'aucune règle ne retient). Une règle sans `http` produit quand même une ligne
+(pathType et chemin à `-`) : elle ne sert aucun chemin, mais une annotation d'hôte
+peut s'y accrocher. Colonnes : namespace, nom, classe, `auth-type` (`-` si
+l'annotation est absente), annotations `nginx.ingress.kubernetes.io/*` hors
+`auth-type`, `auth-secret` et `auth-realm` (clés seulement, sans le préfixe, triées,
+`-` si aucune : `server-snippet`, `configuration-snippet`, `use-regex`,
+`rewrite-target`… agissent sur tout l'hôte ou changent l'appariement des chemins),
+pathType, chemin.
 
 ```bash
 kubectl get ingress -A -o json | jq -r '
   "preprod.cp-ghostotof.com" as $h
   | .items[] | . as $i
-  | ($i.spec.ingressClassName // ($i.metadata.annotations // {})["kubernetes.io/ingress.class"] // "-") as $class
-  | (($i.metadata.annotations // {})["nginx.ingress.kubernetes.io/auth-type"] // "-") as $auth
-  | [$i.metadata.namespace, $i.metadata.name, $class, $auth] as $head
+  | ($i.metadata.annotations // {}) as $ann
+  | ($i.spec.ingressClassName // $ann["kubernetes.io/ingress.class"] // "-") as $class
+  | ($ann["nginx.ingress.kubernetes.io/auth-type"] // "-") as $auth
+  | ([$ann | keys[] | select(startswith("nginx.ingress.kubernetes.io/"))
+      | ltrimstr("nginx.ingress.kubernetes.io/")
+      | select(. != "auth-type" and . != "auth-secret" and . != "auth-realm")]
+     | sort | if length == 0 then "-" else join(",") end) as $extra
+  | [$i.metadata.namespace, $i.metadata.name, $class, $auth, $extra] as $head
   | (if $i.spec.defaultBackend then [$head + ["defaultBackend", "-"]] else [] end)
     + [ ($i.spec.rules // [])[]
         | select((.host // "") == "" or .host == $h or .host == "*"
             or ((.host | startswith("*.")) and (.host[2:] == ($h | split(".")[1:] | join(".")))))
-        | (.http.paths // [])[]
+        | (.http.paths // [{}])[]
         | $head + [(.pathType // "-"), (.path // "-")] ]
   | .[] | @tsv'
 ```
 
 Sortie attendue, calculée hors ligne sur le rendu `kubectl kustomize k8s/overlays/preprod`
-(les quatre Ingress de l'overlay, sans cluster) : huit lignes, séparées par des tabulations.
+(les quatre Ingress de l'overlay, sans cluster) : huit lignes, séparées par des tabulations
+(aucun de nos Ingress ne porte d'annotation nginx hors `auth-*`, la cinquième colonne
+est donc `-` partout).
 
 ```text
-preprod	cp-ghostotof	nginx	basic	Prefix	/api
-preprod	cp-ghostotof	nginx	basic	Prefix	/
-preprod	cp-ghostotof-healthz	nginx	-	Exact	/healthz
-preprod	cp-ghostotof-mcp-oauth	nginx	-	Exact	/api/mcp
-preprod	cp-ghostotof-mcp-oauth	nginx	-	Exact	/api/oauth/token
-preprod	cp-ghostotof-mcp-oauth	nginx	-	Exact	/api/oauth/revoke
-preprod	cp-ghostotof-oauth-metadata	nginx	-	Exact	/.well-known/oauth-protected-resource/api/mcp
-preprod	cp-ghostotof-oauth-metadata	nginx	-	Exact	/.well-known/oauth-authorization-server/api/oauth
+preprod	cp-ghostotof	nginx	basic	-	Prefix	/api
+preprod	cp-ghostotof	nginx	basic	-	Prefix	/
+preprod	cp-ghostotof-healthz	nginx	-	-	Exact	/healthz
+preprod	cp-ghostotof-mcp-oauth	nginx	-	-	Exact	/api/mcp
+preprod	cp-ghostotof-mcp-oauth	nginx	-	-	Exact	/api/oauth/token
+preprod	cp-ghostotof-mcp-oauth	nginx	-	-	Exact	/api/oauth/revoke
+preprod	cp-ghostotof-oauth-metadata	nginx	-	-	Exact	/.well-known/oauth-protected-resource/api/mcp
+preprod	cp-ghostotof-oauth-metadata	nginx	-	-	Exact	/.well-known/oauth-authorization-server/api/oauth
 ```
 
 Les deux premières lignes sont l'Ingress du site, derrière la Basic Auth (`auth-type`
 `basic`). Les six autres, à `auth-type` `-`, sont les chemins de
-`PreprodBasicAuthScopeTest` : `/healthz`, les trois chemins `Exact` des serveurs MCP
-et les deux documents de métadonnées OAuth. **Toute ligne en plus, ou toute ligne à
-`auth-type` `-` qui n'est pas l'un de ces six chemins (`defaultBackend` compris),
-arrête la release** : un autre Ingress expose un chemin de l'hôte de la préprod sans
+`PreprodBasicAuthEscapes` (`backend/tests/Support/PreprodBasicAuthEscapes.php`) : `/healthz`, les trois chemins `Exact` des serveurs MCP
+et les deux documents de métadonnées OAuth. **Toute ligne en plus, toute colonne
+d'annotations autre que `-` hors des lignes attendues, ou toute ligne à `auth-type` `-`
+qui n'est pas l'un de ces six chemins (`defaultBackend` compris), arrête la release** : un autre Ingress expose un chemin de l'hôte de la préprod sans
 Basic Auth. Un Ingress de cert-manager (solveur HTTP-01, hôte de la préprod) peut
 apparaître le temps d'un renouvellement : il ne vaut qu'avec un chemin
-`/.well-known/acme-challenge/<jeton>`, et disparaît à la fin du challenge ; toute
-autre ligne reste bloquante.
-
-```
+`/.well-known/acme-challenge/<jeton>`, **sans aucune annotation** (colonne
+d'annotations à `-`), et disparaît à la fin du challenge ; toute autre ligne reste
+bloquante.
 
 Basic Auth choisie plutôt qu'un allowlist par IP
 source (`whitelist-source-range`) : une IP mobile (4G/5G) vient du CGNAT de
