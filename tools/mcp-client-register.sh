@@ -39,7 +39,11 @@
 #      ou, uid inconnu (create interrompu ou en échec), notre gestionnaire
 #      parmi les siens. Jamais de décision sur le texte d'une erreur : un
 #      `create` en conflit laisse la ConfigMap de l'autre opérateur en place ;
-#   5. tools/run-job.sh (300 s, sous les 360 s d'activeDeadlineSeconds) ;
+#   5. tools/run-job.sh (300 s, sous les 360 s d'activeDeadlineSeconds), le
+#      kubectl épinglé passé par le PATH ET par RUN_JOB_KUBECTL /
+#      WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT forcé au wait-rollout.sh du dépôt,
+#      WAIT_ROLLOUT_SLEEP / WAIT_ROLLOUT_CLOCK retirés : rien d'hérité du shell
+#      de l'opérateur ne les détourne (un TMPDIR contenant « : » est refusé) ;
 #   6. à la sortie, quelle qu'elle soit : répertoire effacé, ConfigMap
 #      supprimée si c'est nous qui l'avons créée. Après un échec de
 #      run-job.sh (qui sort en 1 même quand il n'a pas pu arrêter le Job), le
@@ -89,6 +93,10 @@ JOB=backend-mcp-client-register
 umask 077
 dir="$(mktemp -d)"
 trap 'rm -rf "${dir:?}"' EXIT
+# « $dir/bin » entre en tête du PATH de run-job.sh : un « : » dans son chemin
+# (TMPDIR hostile ou maladroit) le couperait en deux entrées, dont aucune n'est
+# le shim épinglé.
+[[ "$dir" != *:* ]] || refuse "répertoire temporaire contenant « : » ($dir) : TMPDIR à corriger."
 mkdir "$dir/values"
 for f in client-id name redirect-uris; do
   # Pas de cp sur un tube ou un périphérique : il bloquerait ou lirait sans fin.
@@ -260,8 +268,19 @@ rm -rf "${dir:?}/values"  # les fichiers n'ont plus d'usage une fois la ConfigMa
 # Aucun autre placeholder que l'image. 300 s : sous les 360 s d'activeDeadlineSeconds du Job.
 rc=0
 started=1
-# PATH : le `kubectl` épinglé en tête, pour run-job.sh et wait-rollout.sh.
-PATH="$dir/bin:$PATH" "$ROOT/tools/run-job.sh" "$NS" "$ROOT/k8s/base/mcp-client-register-job.yaml" "$IMAGE" 300 || rc=$?
+# Le `kubectl` épinglé, pour run-job.sh et wait-rollout.sh, par TOUS leurs
+# chemins : en tête du PATH (un `kubectl` nu) ET dans leurs variables
+# (RUN_JOB_KUBECTL, WAIT_ROLLOUT_KUBECTL), qu'une valeur exportée par le shell de
+# l'opérateur détournerait sinon vers un autre contexte. RUN_JOB_WAIT est forcé
+# au wait-rollout.sh du dépôt (le défaut de run-job.sh, écrit ici pour qu'une
+# valeur héritée ne le remplace pas). WAIT_ROLLOUT_SLEEP et WAIT_ROLLOUT_CLOCK,
+# crochets de test de wait-rollout.sh qui EXÉCUTENT leur valeur, sont retirés.
+env -u WAIT_ROLLOUT_SLEEP -u WAIT_ROLLOUT_CLOCK \
+  PATH="$dir/bin:$PATH" \
+  RUN_JOB_KUBECTL="$dir/bin/kubectl" \
+  WAIT_ROLLOUT_KUBECTL="$dir/bin/kubectl" \
+  RUN_JOB_WAIT="$ROOT/tools/wait-rollout.sh" \
+  "$ROOT/tools/run-job.sh" "$NS" "$ROOT/k8s/base/mcp-client-register-job.yaml" "$IMAGE" 300 || rc=$?
 # Le Job est terminé (ou arrêté par run-job.sh) : un Ctrl-C pendant la lecture
 # des journaux ne doit pas supprimer le Job, donc ces journaux.
 started=0

@@ -116,8 +116,12 @@ cat > "$TMP/tools/run-job.sh" <<'FAKE'
 #!/usr/bin/env bash
 printf 'RUNJOB %s\n' "$*" >> "$FAKE_DIR/calls"
 : > "$FAKE_DIR/started"
-# Comme run-job.sh : un `kubectl` nu, résolu par le PATH.
-kubectl get runjob-probe
+# Comme run-job.sh et wait-rollout.sh : le kubectl de leur variable, sinon un
+# `kubectl` nu résolu par le PATH. L'environnement reçu est noté (S6-C).
+"${RUN_JOB_KUBECTL:-kubectl}" get runjob-probe
+"${WAIT_ROLLOUT_KUBECTL:-kubectl}" get wait-probe
+printf 'RUNJOB-ENV wait=%s sleep=%s clock=%s\n' "${RUN_JOB_WAIT-<absent>}" \
+  "${WAIT_ROLLOUT_SLEEP-<absent>}" "${WAIT_ROLLOUT_CLOCK-<absent>}" >> "$FAKE_DIR/calls"
 [ -z "${FAKE_RUNJOB_SLEEP:-}" ] || sleep "$FAKE_RUNJOB_SLEEP"
 exit "${FAKE_RUNJOB_EXIT:-0}"
 FAKE
@@ -278,6 +282,29 @@ run_case preprod "$VALUES" FAKE_CREATE_EXIT=1 FAKE_CREATE_ERR=x
 check "échec de create : nettoyage épinglé sur le contexte confirmé" every_call_has_context
 ctx_read_once() { [ "$(count 'config current-context')" -eq 1 ]; }
 check "le contexte courant n'est lu qu'une fois" ctx_read_once
+
+# Série 7, S6-C : une variable exportée par le shell de l'opérateur ne détourne
+# ni le kubectl épinglé ni l'attente de run-job.sh / wait-rollout.sh.
+mkdir -p "$TMP/hostile"
+printf '#!/bin/sh\n: > "$FAKE_DIR/hostile"\n' > "$TMP/hostile/kubectl"
+cp "$TMP/hostile/kubectl" "$TMP/hostile/wait"
+chmod +x "$TMP/hostile/kubectl" "$TMP/hostile/wait"
+not_hijacked() {
+  [ "$status" -eq 0 ] && [ ! -e "$FAKE_DIR/hostile" ] && every_call_has_context \
+    && calls | grep -qF -- '--context fake-ctx get runjob-probe' \
+    && calls | grep -qF -- '--context fake-ctx get wait-probe' \
+    && calls | grep -qxF "RUNJOB-ENV wait=$TMP/tools/wait-rollout.sh sleep=<absent> clock=<absent>"
+}
+for hostile in RUN_JOB_KUBECTL="$TMP/hostile/kubectl" WAIT_ROLLOUT_KUBECTL="$TMP/hostile/kubectl" \
+  RUN_JOB_WAIT="$TMP/hostile/wait" WAIT_ROLLOUT_SLEEP="$TMP/hostile/wait" WAIT_ROLLOUT_CLOCK="$TMP/hostile/wait"; do
+  run_case preprod "$VALUES" "$hostile"
+  check "${hostile%%=*} exportée : ignorée, kubectl épinglé et vrai wait-rollout.sh" not_hijacked
+done
+
+# Un répertoire temporaire contenant « : » couperait le PATH du shim : refus.
+mkdir -p "$TMP/a:b"
+run_case preprod "$VALUES" TMPDIR="$TMP/a:b"
+check "TMPDIR à deux-points : statut 2, aucun appel" refused_before_kubectl
 
 # --- Fichiers ordinaires seulement (S4-6) -------------------------------------
 bad="$TMP/bad-link"; cp -r "$VALUES" "$bad"; rm "$bad/name"; ln -s "$VALUES/name" "$bad/name"
