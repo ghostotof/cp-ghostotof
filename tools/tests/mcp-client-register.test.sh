@@ -306,6 +306,23 @@ mkdir -p "$TMP/a:b"
 run_case preprod "$VALUES" TMPDIR="$TMP/a:b"
 check "TMPDIR à deux-points : statut 2, aucun appel" refused_before_kubectl
 
+# Série 7, S6-D : une fonction `kubectl` exportée (export -f) ne s'interpose ni
+# sur la lecture du contexte, ni sur les appels du script, ni dans le shim.
+reset_case
+status=0
+env PATH="$TMP/bin:$PATH" SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" bash -c '
+  kubectl() { : > "$FAKE_DIR/function-called"; command kubectl "$@"; }
+  export -f kubectl
+  exec timeout 20 bash "$SCRIPT" preprod "$VALUES"' \
+  < <(printf '%s\n' 'fake-ctx/preprod') > "$TMP/out" 2>&1 || status=$?
+function_ignored() { [ "$status" -eq 0 ] && [ ! -e "$FAKE_DIR/function-called" ] && every_call_has_context; }
+check "fonction kubectl exportée : jamais appelée, binaire absolu épinglé" function_ignored
+
+# kubectl trouvé par une entrée relative du PATH : refusé avant tout appel.
+( cd "$TMP" && run_case preprod "$VALUES" PATH="bin:$PATH" && echo "$status" > "$TMP/status.rel" ) || true
+status=$(cat "$TMP/status.rel")
+check "kubectl résolu en chemin relatif : statut 2, aucun appel" refused_before_kubectl
+
 # --- Fichiers ordinaires seulement (S4-6) -------------------------------------
 bad="$TMP/bad-link"; cp -r "$VALUES" "$bad"; rm "$bad/name"; ln -s "$VALUES/name" "$bad/name"
 run_case preprod "$bad"

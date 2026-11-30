@@ -25,7 +25,9 @@
 #      puis le contexte kubectl courant et le namespace sont affichés et
 #      `<contexte>/<namespace>` doit être retapé sur l'entrée standard (la
 #      préprod et la prod sont sur le même cluster ; sinon statut 2, rien n'est
-#      écrit). Le contexte confirmé est ensuite épinglé (`--context`) sur
+#      écrit). Le binaire kubectl est résolu par le PATH seul (`type -P`,
+#      chemin absolu exigé : une fonction `kubectl` exportée ne s'interpose
+#      pas) ; le contexte confirmé est ensuite épinglé (`--context`) sur
 #      chaque kubectl, run-job.sh compris ;
 #   2. garde « Job actif » : seul NotFound vaut « pas de Job » ; toute autre
 #      erreur (Forbidden, API injoignable) arrête sans rien supprimer ; un
@@ -117,7 +119,18 @@ done
 # le contexte seul ne les distingue pas. L'opérateur retape donc
 # <contexte>/<namespace>. Dans un bloc collé, l'invite attend la frappe ; la
 # séparation en deux étapes et cette saisie sont le garde-fou.
-context="$(kubectl config current-context 2> /dev/null)" || context=""
+#
+# Le binaire kubectl est résolu une fois, par le PATH seul (`type -P` ignore une
+# fonction ou un alias, `export -f kubectl` compris), et doit être un chemin
+# absolu : un chemin relatif changerait de sens dans le shim. Tous les appels
+# du script, cette lecture du contexte comprise, passent par lui.
+real_kubectl="$(type -P kubectl)" || refuse "kubectl introuvable dans le PATH."
+case "$real_kubectl" in
+  /*) ;;
+  *) refuse "kubectl résolu en chemin relatif ($real_kubectl) : PATH à corriger." ;;
+esac
+[ "$real_kubectl" != "$dir/bin/kubectl" ] || refuse "kubectl résolu sur le shim de ce script : PATH à corriger."
+context="$("$real_kubectl" config current-context 2> /dev/null)" || context=""
 [ -n "$context" ] || refuse "contexte kubectl courant illisible : rien n'est écrit."
 expected="$context/$NS"
 {
@@ -134,12 +147,11 @@ IFS= read -r answer || answer=""
 # use-context` lancé ailleurs pendant l'exécution ne change donc pas de cluster.
 # Aucun kubeconfig aplati n'est écrit (il copierait des jetons sur disque) : un
 # court script `kubectl` en tête du PATH du seul run-job.sh.
-real_kubectl="$(command -v kubectl)" || refuse "kubectl introuvable."
 quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 mkdir "$dir/bin"
 printf '#!/bin/sh\nexec %s --context %s "$@"\n' "$(quote "$real_kubectl")" "$(quote "$context")" > "$dir/bin/kubectl"
 chmod 700 "$dir/bin/kubectl"
-kc() { kubectl --context "$context" "$@"; }
+kc() { "$real_kubectl" --context "$context" "$@"; }
 # Nettoyage et arrêt : bornés, sinon une API injoignable fait pendre le script
 # (et `trap '' INT TERM` est hérité : un second Ctrl-C n'y peut rien).
 kq() { kc --request-timeout=20s "$@"; }
