@@ -133,6 +133,9 @@ describe('StaticPortfolioContentRepository', () => {
       const { connection, clients } = repository.getConnectAssistantContent(locale)
       const guideIds = clients.guides.map((guide) => guide.id)
 
+      // Un identifiant de guide sert de clé de rendu et de `data-testid` : deux
+      // guides du même identifiant rendraient deux blocs indiscernables.
+      expect(new Set(guideIds).size).toBe(guideIds.length)
       expect(connection.byClient.map((entry) => entry.guideId)).toEqual(['claude-code', 'claude-apps', 'chatgpt', 'phpstorm'])
       for (const entry of connection.byClient) {
         expect(guideIds).toContain(entry.guideId)
@@ -150,7 +153,8 @@ describe('StaticPortfolioContentRepository', () => {
         mentions(text, 'fr' === locale ? /palier de confiance.*invitation|invitation.*palier de confiance/s : /trusted tier.*invit|invit.*trusted tier/s),
       ).toBe(true)
       expect(mentions(text, 'fr' === locale ? /consentement/ : /consent/)).toBe(true)
-      expect(text).toContain('fr' === locale ? 'Mes connexions MCP' : 'My MCP connections')
+      // Le texte renvoie au menu du compte : il en cite l'entrée telle que le catalogue la nomme.
+      expect(text).toContain('fr' === locale ? fr.nav.mcpConnections : en.nav.mcpConnections)
       expect(mentions(text, 'fr' === locale ? /30 jours/ : /30 days/)).toBe(true)
       expect(mentions(text, 'fr' === locale ? /90 jours/ : /90 days/)).toBe(true)
     })
