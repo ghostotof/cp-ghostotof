@@ -19,9 +19,11 @@
 # `mcp-client-register` (--from-file), montée en lecture seule par le Job.
 #
 # Séquence :
-#   1. contrôles locaux (statut 2) : les trois fichiers sont COPIÉS d'abord dans
-#      le répertoire privé, puis contrôlés sur les copies (ordinaires, ni lien,
-#      ni dossier, non vides, d'au plus 4 Kio ; la source n'est plus relue) ;
+#   1. contrôles locaux (statut 2) : chaque source est pré-contrôlée (ni lien,
+#      fichier ordinaire), puis COPIÉE dans le répertoire privé par une copie
+#      bornée à 4097 octets et temporisée (5 s, sans suivre de lien), puis
+#      contrôlée sur la copie (ordinaire, non vide, d'au plus 4 Kio ; la source
+#      n'est plus relue) ;
 #      puis le contexte kubectl courant et le namespace sont affichés et
 #      `<contexte>/<namespace>` doit être retapé sur l'entrée standard (la
 #      préprod et la prod sont sur le même cluster ; sinon statut 2, rien n'est
@@ -90,8 +92,7 @@ JOB=backend-mcp-client-register
 
 # Copie D'ABORD, contrôles ENSUITE sur les copies (jamais la source relue) : un
 # fichier remplacé pendant l'invite par un lien ou par un fichier énorme ne
-# peut plus partir dans la ConfigMap. `cp -P` copie un lien tel quel (il est
-# alors refusé), jamais sa cible.
+# peut plus partir dans la ConfigMap.
 umask 077
 dir="$(mktemp -d)"
 trap 'rm -rf "${dir:?}"' EXIT
@@ -101,9 +102,18 @@ trap 'rm -rf "${dir:?}"' EXIT
 [[ "$dir" != *:* ]] || refuse "répertoire temporaire contenant « : » ($dir) : TMPDIR à corriger."
 mkdir "$dir/values"
 for f in client-id name redirect-uris; do
-  # Pas de cp sur un tube ou un périphérique : il bloquerait ou lirait sans fin.
-  [ -L "$SRC/$f" ] || [ -f "$SRC/$f" ] || refuse "fichier ordinaire absent : $SRC/$f."
-  cp -P -- "$SRC/$f" "$dir/values/$f" 2> /dev/null || refuse "copie impossible : $SRC/$f."
+  # Pré-contrôle : ni lien, ni tube, ni périphérique (une copie bloquerait ou
+  # lirait sans fin).
+  [ ! -L "$SRC/$f" ] || refuse "lien symbolique refusé : $SRC/$f (fichier ordinaire attendu)."
+  [ -f "$SRC/$f" ] || refuse "fichier ordinaire absent : $SRC/$f."
+  # Copie BORNÉE (4097 octets au plus : un de plus que la limite, pour la voir
+  # dépassée) et TEMPORISÉE (5 s) : un fichier énorme, ou remplacé après le
+  # pré-contrôle par un tube, n'est jamais lu en entier. `dd` plutôt que
+  # `head -c` : iflag=nofollow refuse un lien posé entre le pré-contrôle et la
+  # copie (head le suivrait) ; fullblock lit jusqu'à 4097 octets même par
+  # morceaux. GNU coreutils (Debian, runner Ubuntu).
+  timeout 5 dd if="$SRC/$f" of="$dir/values/$f" bs=4097 count=1 iflag=nofollow,fullblock status=none 2> /dev/null \
+    || refuse "copie impossible : $SRC/$f."
   # Fichier ordinaire (ni lien symbolique, ni autre), non vide, d'au plus 4 Kio :
   # un lien pourrait pointer hors du dossier, un fichier énorme remplirait la
   # ConfigMap (1 Mio max côté API) ou le journal du Job.

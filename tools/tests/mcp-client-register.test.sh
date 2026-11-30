@@ -336,6 +336,15 @@ bad="$TMP/bad-big"; cp -r "$VALUES" "$bad"; head -c 4097 /dev/zero | tr '\0' 'a'
 run_case preprod "$bad"
 check "fichier de plus de 4 Kio : statut 2, aucun appel" refused_before_kubectl
 
+# Série 7, S6-I : un très gros fichier n'est jamais copié en entier (copie
+# bornée à 4097 octets) ; la limite de taille de fichier du sous-shell (8 Kio)
+# ferait échouer toute copie plus longue, en « copie impossible ».
+bad="$TMP/bad-huge"; cp -r "$VALUES" "$bad"; head -c 5242880 /dev/zero | tr '\0' 'a' > "$bad/name"
+( ulimit -f 8; run_case preprod "$bad"; echo "$status" > "$TMP/status.huge" ) || true
+status=$(cat "$TMP/status.huge")
+huge_refused() { refused_before_kubectl && grep -qF 'plus de 4 Kio' "$TMP/out"; }
+check "fichier de 5 Mo : refusé « plus de 4 Kio » sans copie entière, aucun appel" huge_refused
+
 mkdir -p "$TMP/work"; cp -r "$VALUES" "$TMP/work/-t"
 ( cd "$TMP/work" && run_case preprod "-t" && cp "$TMP/out" "$TMP/out.dash" && echo "$status" > "$TMP/status.dash" ) || true
 dash_ok() { [ "$(cat "$TMP/status.dash")" -eq 0 ]; }
