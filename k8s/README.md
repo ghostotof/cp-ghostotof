@@ -606,17 +606,57 @@ un compte de préprod (palier de confiance, connexion OAuth).
 
 *Vérification à la release, par l'opérateur* (lecture seule, kubeconfig
 d'administrateur, terminal séparé, jamais par un agent) : aucun Ingress d'un autre
-namespace ne doit ajouter un chemin hors Basic Auth sur l'hôte de la préprod. Les
-Ingress sans hôte (règle valable pour tous les hôtes) sont listés aussi. Attendu :
-les chemins de `PreprodBasicAuthScopeTest` et rien d'autre.
+namespace ne doit ajouter un chemin hors Basic Auth sur l'hôte de la préprod. La
+commande retient les règles dont l'hôte est vide (valable pour tous les hôtes),
+égal à l'hôte de la préprod, ou un joker qui le couvre (`*.cp-ghostotof.com`, `*`),
+et ajoute une ligne `defaultBackend` pour tout Ingress qui en déclare un (il reçoit
+tout ce qu'aucune règle ne retient). Colonnes : namespace, nom, classe, `auth-type`
+(`-` si l'annotation est absente), pathType, chemin.
 
 ```bash
 kubectl get ingress -A -o json | jq -r '
-  .items[] | . as $i | (.spec.rules // [])[]
-  | select((.host // "") == "" or .host == "preprod.cp-ghostotof.com")
-  | (.http.paths // [])[]
-  | [$i.metadata.namespace, $i.metadata.name, (.pathType // "-"), .path] | @tsv'
-``` Choisi plutôt qu'un allowlist par IP
+  "preprod.cp-ghostotof.com" as $h
+  | .items[] | . as $i
+  | ($i.spec.ingressClassName // ($i.metadata.annotations // {})["kubernetes.io/ingress.class"] // "-") as $class
+  | (($i.metadata.annotations // {})["nginx.ingress.kubernetes.io/auth-type"] // "-") as $auth
+  | [$i.metadata.namespace, $i.metadata.name, $class, $auth] as $head
+  | (if $i.spec.defaultBackend then [$head + ["defaultBackend", "-"]] else [] end)
+    + [ ($i.spec.rules // [])[]
+        | select((.host // "") == "" or .host == $h or .host == "*"
+            or ((.host | startswith("*.")) and (.host[2:] == ($h | split(".")[1:] | join(".")))))
+        | (.http.paths // [])[]
+        | $head + [(.pathType // "-"), (.path // "-")] ]
+  | .[] | @tsv'
+```
+
+Sortie attendue, calculée hors ligne sur le rendu `kubectl kustomize k8s/overlays/preprod`
+(les quatre Ingress de l'overlay, sans cluster) : huit lignes, séparées par des tabulations.
+
+```text
+preprod	cp-ghostotof	nginx	basic	Prefix	/api
+preprod	cp-ghostotof	nginx	basic	Prefix	/
+preprod	cp-ghostotof-healthz	nginx	-	Exact	/healthz
+preprod	cp-ghostotof-mcp-oauth	nginx	-	Exact	/api/mcp
+preprod	cp-ghostotof-mcp-oauth	nginx	-	Exact	/api/oauth/token
+preprod	cp-ghostotof-mcp-oauth	nginx	-	Exact	/api/oauth/revoke
+preprod	cp-ghostotof-oauth-metadata	nginx	-	Exact	/.well-known/oauth-protected-resource/api/mcp
+preprod	cp-ghostotof-oauth-metadata	nginx	-	Exact	/.well-known/oauth-authorization-server/api/oauth
+```
+
+Les deux premières lignes sont l'Ingress du site, derrière la Basic Auth (`auth-type`
+`basic`). Les six autres, à `auth-type` `-`, sont les chemins de
+`PreprodBasicAuthScopeTest` : `/healthz`, les trois chemins `Exact` des serveurs MCP
+et les deux documents de métadonnées OAuth. **Toute ligne en plus, ou toute ligne à
+`auth-type` `-` qui n'est pas l'un de ces six chemins (`defaultBackend` compris),
+arrête la release** : un autre Ingress expose un chemin de l'hôte de la préprod sans
+Basic Auth. Un Ingress de cert-manager (solveur HTTP-01, hôte de la préprod) peut
+apparaître le temps d'un renouvellement : il ne vaut qu'avec un chemin
+`/.well-known/acme-challenge/<jeton>`, et disparaît à la fin du challenge ; toute
+autre ligne reste bloquante.
+
+```
+
+Basic Auth choisie plutôt qu'un allowlist par IP
 source (`whitelist-source-range`) : une IP mobile (4G/5G) vient du CGNAT de
 l'opérateur, partagée et changeante — impossible à allowlister sans soit
 laisser passer une partie du réseau de l'opérateur, soit devoir la mettre à
@@ -2203,53 +2243,78 @@ de `kubectl` ni de `tools/run-job.sh` : ils sont écrits dans trois fichiers (`c
 
 ```bash
 NS=preprod   # puis prod
-umask 077
-dir="$(mktemp -d)"
-# Valeurs d'exemple : à remplacer. Sans fin de ligne pour client-id et name.
-printf '%s' 'client.example' > "$dir/client-id"
-printf '%s' 'Client Example' > "$dir/name"
-printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"   # une URI par ligne
-# Un Job `backend-mcp-client-register` encore actif (un autre opérateur, un essai qui tourne)
-# lit la ConfigMap : la supprimer ou la remplacer sous lui lui ferait enregistrer le mauvais
-# client, et `tools/run-job.sh`, qui supprime tout Job du même nom avant d'appliquer le sien,
-# emporterait celui de l'autre en plein vol. On s'arrête avant de toucher à quoi que ce soit
-# (pas d'`exit` : la procédure se colle dans un terminal interactif). Un Job `Complete` ou
-# `Failed` (gardé un jour par `ttlSecondsAfterFinished`) ne lit plus rien : il ne bloque pas.
-busy=0
-if kubectl -n "$NS" get job backend-mcp-client-register >/dev/null 2>&1; then
-  conditions="$(kubectl -n "$NS" get job backend-mcp-client-register \
-    -o 'jsonpath={.status.conditions[?(@.status=="True")].type}' 2>/dev/null)"
-  case " $conditions " in
-    *" Complete "*|*" Failed "*) ;;
-    *) busy=1 ;;
-  esac
-fi
-if [ "$busy" -eq 1 ]; then
-  created=1
-  echo "Un Job backend-mcp-client-register est encore actif dans $NS : attendre sa fin avant de recommencer." >&2
-else
+# Tout se passe dans un sous-shell : `exit` n'y ferme que lui, pas le terminal, et le `umask`
+# comme les `trap` y restent confinés. Le `trap` EXIT efface le répertoire des valeurs et la
+# ConfigMap que nous avons créée, quelle que soit la sortie (échec, Ctrl-C, SIGTERM).
+(
+  umask 077
+  dir="$(mktemp -d)" || exit 1
+  cm=0   # passe à 1 une fois la ConfigMap créée par nous : elle seule est à supprimer
+  trap 'rc=$?; rm -rf "$dir"; [ "$cm" -eq 0 ] || kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found; exit "$rc"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  # Valeurs d'exemple : à remplacer. Sans fin de ligne pour client-id et name.
+  printf '%s' 'client.example' > "$dir/client-id"
+  printf '%s' 'Client Example' > "$dir/name"
+  printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"   # une URI par ligne
+  # Garde « Job actif » : un Job `backend-mcp-client-register` encore actif (un autre opérateur,
+  # un essai qui tourne) lit la ConfigMap ; la supprimer ou la remplacer sous lui lui ferait
+  # enregistrer le mauvais client, et `tools/run-job.sh`, qui supprime tout Job du même nom avant
+  # d'appliquer le sien, emporterait celui de l'autre en plein vol. Seul NotFound vaut « pas de
+  # Job » (`--ignore-not-found` : statut 0 et sortie vide). Toute autre erreur (Forbidden, API
+  # injoignable, jeton expiré) arrête la procédure : ne pas savoir n'est pas « il n'y a rien ».
+  # Un Job `Complete` ou `Failed` (gardé un jour par `ttlSecondsAfterFinished`) ne lit plus rien.
+  existing="$(kubectl -n "$NS" get job backend-mcp-client-register --ignore-not-found -o name 2> "$dir/kubectl.err")" || {
+    echo "Lecture du Job backend-mcp-client-register impossible (autre chose que NotFound) : arrêt." >&2
+    cat "$dir/kubectl.err" >&2
+    exit 1
+  }
+  if [ -n "$existing" ]; then
+    conditions="$(kubectl -n "$NS" get job backend-mcp-client-register \
+      -o 'jsonpath={.status.conditions[?(@.status=="True")].type}' 2> "$dir/kubectl.err")" || {
+      echo "Lecture des conditions du Job backend-mcp-client-register impossible : arrêt (le relancer)." >&2
+      cat "$dir/kubectl.err" >&2
+      exit 1
+    }
+    case " $conditions " in
+      *" Complete "*|*" Failed "*) ;;
+      *)
+        echo "Un Job backend-mcp-client-register est encore actif dans $NS : attendre sa fin avant de recommencer." >&2
+        exit 1
+        ;;
+    esac
+  fi
   # Une ConfigMap restée d'un essai précédent ferait échouer le `create` (AlreadyExists) : le Job
-  # enregistrerait alors l'ancien client. On la supprime d'abord, et le Job ne part que si le
-  # `create` a réussi.
-  kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found \
-    && kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir"
-  created=$?
-fi
-rm -rf "$dir"   # dans tous les cas : les fichiers n'ont plus d'usage une fois la ConfigMap créée
-
-if [ "$created" -eq 0 ]; then
+  # enregistrerait alors l'ancien client. On la supprime d'abord ; le Job ne part que si le
+  # `create` a réussi (`exit` sinon).
+  kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found || exit 1
+  kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir" || {
+    echo "ConfigMap non créée : le Job n'est pas lancé." >&2
+    exit 1
+  }
+  cm=1
+  rm -rf "$dir"   # les fichiers n'ont plus d'usage une fois la ConfigMap créée
   # L'image qui tourne, pour que le Job exécute exactement le code déployé.
-  IMAGE="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.containers[?(@.name=="php-fpm")].image}')"
+  IMAGE="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.containers[?(@.name=="php-fpm")].image}')" || exit 1
   # Aucun autre placeholder que l'image. 300 s : sous les 360 s d'activeDeadlineSeconds du Job.
-  tools/run-job.sh "$NS" k8s/base/mcp-client-register-job.yaml "$IMAGE" 300
+  rc=0
+  tools/run-job.sh "$NS" k8s/base/mcp-client-register-job.yaml "$IMAGE" 300 || rc=$?
   # Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire) :
-  kubectl -n "$NS" logs job/backend-mcp-client-register
-else
-  echo "ConfigMap non créée ou Job actif : le Job n'est pas lancé." >&2
-fi
-# Succès ou échec, mais jamais quand la garde a vu le Job d'un autre : sa ConfigMap n'est pas la nôtre.
-[ "$busy" -eq 1 ] || kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found
+  kubectl -n "$NS" logs job/backend-mcp-client-register || true
+  exit "$rc"   # le `trap` EXIT supprime la ConfigMap, succès ou échec
+)
 ```
+
+**Limite acceptée : la course entre deux opérateurs simultanés.** La garde lit puis agit, sans
+verrou : deux opérateurs qui la passent à la même seconde créent chacun leur ConfigMap, le second
+`delete` emporte celle du premier, et le Job du premier lit alors les valeurs du second. Aucun
+verrou côté cluster n'est disponible à ce prix (le `create` d'un objet nommé en tiendrait un, mais
+la ConfigMap porte déjà le nom du Job). La procédure est celle d'un seul opérateur, rare (un client
+enregistré à la main) : se coordonner à l'oral, et relire la sortie du Job (`logs`) pour vérifier
+l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe du terminal, mesuré : statut 130, répertoire supprimé) ou un
+SIGTERM au sous-shell supprime le répertoire des valeurs et la ConfigMap — un signal envoyé au seul
+sous-shell n'agit qu'à la fin de la commande en cours, bash différant le `trap` ; un SIGKILL ou une coupure du terminal les laissent, et la procédure suivante
+supprime la ConfigMap avant d'en créer une autre.
 
 Le Job ne se rejoue pas (`backoffLimit: 0`) : un refus de la commande (identifiant pris, URI
 invalide) s'y lit dans les journaux, et l'on recommence depuis la création de la ConfigMap. Il

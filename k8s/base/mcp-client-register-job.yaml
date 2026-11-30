@@ -61,13 +61,14 @@ spec:
           # `--redirect-uri=…` distinct. Un fichier écrit sous Windows ou collé
           # d'un éditeur est assaini : tous les CR retirés, un BOM UTF-8 en tête
           # et les blancs de début et de fin de ligne ôtés, une ligne vide ou
-          # faite de blancs sautée. `client-id` et `name` perdent aussi leurs CR.
+          # faite de blancs sautée. `client-id` et `name` subissent le même
+          # assainissement ; l'un d'eux vide après coup, ou aucune redirection
+          # retenue, arrête le Job avec un message qui nomme le fichier.
           # `set -eu` : un fichier de la ConfigMap absent arrête le Job avec un
           # message, la console n'est jamais lancée sans `--redirect-uri`
-          # (`client-id` et `name` sont lus par affectation : un `$(…)` en
-          # argument de `exec` ne ferait pas échouer le script ; `redirect-uris`
-          # est testé avant la boucle, une redirection ratée n'arrête pas un
-          # `while` sous dash). Aucun `eval` : les
+          # (les trois fichiers sont testés avant toute lecture : un `$(…)` en
+          # argument de `exec` ne ferait pas échouer le script, et une
+          # redirection ratée n'arrête pas un `while` sous dash). Aucun `eval` : les
           # valeurs restent des arguments, jamais du code shell. Aucune
           # expansion à accolades : tools/run-job.sh la prendrait pour un placeholder.
           command:
@@ -75,17 +76,25 @@ spec:
             - -c
             - |
               set -eu
-              client_id=$(tr -d '\r' < /run/config/mcp-client-register/client-id)
-              client_name=$(tr -d '\r' < /run/config/mcp-client-register/name)
               bom=$(printf '\357\273\277')
+              id_file=/run/config/mcp-client-register/client-id
+              name_file=/run/config/mcp-client-register/name
               uris_file=/run/config/mcp-client-register/redirect-uris
-              [ -r "$uris_file" ] || { echo "redirect-uris illisible : $uris_file" >&2; exit 1; }
+              clean() { printf '%s' "$1" | tr -d '\r' | sed -e "s/^$bom//" -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
+              for f in "$id_file" "$name_file" "$uris_file"; do
+                [ -r "$f" ] || { echo "fichier illisible : $f" >&2; exit 1; }
+              done
+              client_id=$(clean "$(cat "$id_file")")
+              client_name=$(clean "$(cat "$name_file")")
+              [ -n "$client_id" ] || { echo "client-id vide : $id_file" >&2; exit 1; }
+              [ -n "$client_name" ] || { echo "name vide : $name_file" >&2; exit 1; }
               set --
               while IFS= read -r uri || [ -n "$uri" ]; do
-                uri=$(printf '%s' "$uri" | tr -d '\r' | sed -e "s/^$bom//" -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+                uri=$(clean "$uri")
                 case "$uri" in '') continue;; esac
                 set -- "$@" --redirect-uri="$uri"
               done < "$uris_file"
+              [ "$#" -gt 0 ] || { echo "redirect-uris sans aucune redirection : $uris_file" >&2; exit 1; }
               exec php bin/console app:mcp:client:register --no-interaction \
                 --client-id="$client_id" \
                 --name="$client_name" "$@"

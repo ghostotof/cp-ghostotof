@@ -206,6 +206,64 @@ final class McpClientRegisterJobManifestTest extends TestCase
     }
 
     /**
+     * Un fichier présent mais vide après assainissement (vide, blancs, BOM seul,
+     * CR seuls) arrête le Job avec un message qui nomme le fichier : jamais de
+     * console sans `--redirect-uri`, ni avec un `--client-id=` ou un `--name=` vide.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function blankFiles(): iterable
+    {
+        foreach (['client-id', 'name', 'redirect-uris'] as $file) {
+            yield $file.' vide' => [$file, ''];
+            yield $file.' de blancs' => [$file, "  \t \r\n\n   \n"];
+            yield $file.' BOM seul' => [$file, "\xEF\xBB\xBF"];
+            yield $file.' BOM et blancs' => [$file, "\xEF\xBB\xBF \r\n \t"];
+        }
+    }
+
+    #[DataProvider('blankFiles')]
+    public function testABlankConfigFileStopsTheJobWithoutLaunchingTheConsole(string $blank, string $content): void
+    {
+        $files = [
+            'client-id' => 'client.example',
+            'name' => 'Client Example',
+            'redirect-uris' => 'https://a.example/cb',
+        ];
+        $files[$blank] = $content;
+
+        [$status, $output] = $this->runRegisterCommand($files);
+
+        self::assertNotSame(0, $status, implode("\n", $output));
+        self::assertStringContainsString($blank, implode("\n", $output));
+        foreach ($output as $line) {
+            self::assertStringNotContainsString('[app:mcp:client:register]', $line, 'La console ne doit pas être lancée.');
+        }
+    }
+
+    /**
+     * `client-id` et `name` subissent le même assainissement que les URI : BOM
+     * en tête, blancs de début et de fin retirés.
+     */
+    public function testClientIdAndNameAreTrimmedLikeTheUris(): void
+    {
+        [$status, $output] = $this->runRegisterCommand([
+            'client-id' => "\xEF\xBB\xBF  client.example \t\r\n",
+            'name' => "\xEF\xBB\xBF\tClient Example  \r\n",
+            'redirect-uris' => 'https://a.example/cb',
+        ]);
+
+        self::assertSame(0, $status, implode("\n", $output));
+        self::assertSame([
+            '[app:mcp:client:register]',
+            '[--no-interaction]',
+            '[--client-id=client.example]',
+            '[--name=Client Example]',
+            '[--redirect-uri=https://a.example/cb]',
+        ], $output);
+    }
+
+    /**
      * Exécute la commande du Job telle quelle sous `sh`, la console remplacée
      * par un `printf` qui rend chaque argument entre crochets.
      *
