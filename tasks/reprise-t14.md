@@ -4,8 +4,8 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **05, série de corrections 5** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : relecture de la série 1 (Tasks 3, 1, 2) — `/code-review medium` sur `diff 08589274...HEAD`
-  + `agent-skills:security-auditor` (Basic Auth, exposition) ; puis Tasks 4A, 4B, 5, 6A, 6B.
+- **État au 2026-11-30** : étape **05, série de corrections 6** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
+  ci-dessous.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
     fichier par fichier (pas de `kustomize build`).
@@ -61,13 +61,24 @@
   faibles (cascade, ConfigMap orpheline si signal pendant `create`, `cp` sans `--` et liens symboliques suivis),
   S4-7 info (`--context`), S4-9 info (Unicode invisible dans `client-id`/`name`, validation de la commande PHP),
   S4-10 faible (sondes « . », `//`, `/healthz`, `oauth-authorization-server`), S4-12/S4-13 info.
-- **Série de corrections 5, en cours** (point fixe `cc1a714a`) : E1 recherche exhaustive bornée dans
-  `RouteRawPathParityTest` (S4-1..S4-3, toutes les méthodes de la route), E2 `audit-prod.sh` (awk unique, sondes),
-  E3 script d'enregistrement + README + `PreprodBasicAuthScopeTest` (cascade, `cm` avant `create`, `cp --` et refus
-  des liens, contexte affiché et confirmé, `&&` préprod→prod, `umask` en sous-shell, champ liste inconnu refusé,
-  préfixe et ConfigMap du contrôleur). Laissés écrits : `localhost:port` refusé par l'audit (question), S4-9, S4-14.
-  **Prochaine action** : finir la série 5, puis la relire (`diff cc1a714a...HEAD`), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes, PR vers la
-  mère, fusion quand tout est vert.
+- **Série de corrections 5, faite** (point fixe `cc1a714a`, contrôlée par le fil principal : 86 tests verts,
+  `mcp-client-register`, `run-job` verts) : `0bbee285` (E1, opus : recherche exhaustive bornée sur le chemin décodé,
+  graphies uniformes, 8 régressions rouges puis vertes, toutes les méthodes de la route), `e14226ee` (E2 : fonctions
+  d'en-têtes en un seul `awk`, 4 sondes `/api/./mcp`, `/api//mcp`, `../../healthz`, `../../.well-known/oauth-authorization-server`),
+  `bbe6f52f` (E3 : `--cascade=foreground` au Ctrl-C, `cm=1` avant `create`, fichiers ordinaires ≤ 4 Kio, contexte
+  affiché et retapé sur stdin ; README : préprod et prod en deux blocs séparés, `umask` retiré, préfixe et ConfigMap
+  du contrôleur), `756edfcf` (rejeu JSON Patch sans liste devinée). S4-9 levé sans modification (Value Objects).
+  Relue (`diff cc1a714a...756edfcf`) : `/code-review` 3 importants (contexte confirmé non épinglé ; `cm=1` supprime
+  la ConfigMap d'un autre sur AlreadyExists ; arrêt du Job > 90 s puis ConfigMap supprimée, Ctrl-C muet) et 6 nits ;
+  audit 0 critique/haut/moyen, 7 faibles (S5-1 `.`/`..`/vide dans le répertoire statique non simulé ; S5-2 200 admis
+  à tort sur `oauth-authorization-server` ; S5-3 autre route, autre méthode, même chemin ; S5-4 = contexte ; S5-5
+  TOCTOU démontré ; S5-6 = AlreadyExists ; S5-7 `trap ''` hérité, pas de `--request-timeout`) et 9 infos.
+- **Série de corrections 6, en cours** (point fixe `756edfcf`) : F1 script + README (S5-4..S5-8, S5-16, zsh dans
+  les blocs à coller), F2 `RouteRawPathParityTest` (S5-1, S5-3, HEAD/OPTIONS, S5-9..S5-14), F3 `audit-prod.sh`
+  (S5-2, `/healthz` 200 seulement `text/plain` `ok`, commentaire de la sonde (d)). Laissé écrit : S5-15 (301 de
+  barre finale en prod, rien servi).
+  **Prochaine action** : finir la série 6, la relire (`diff 756edfcf...HEAD`), puis Tasks 4A, 4B, 5 (relues en une
+  série), 6A, 6B, relectures complètes, PR vers la mère, fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
 
