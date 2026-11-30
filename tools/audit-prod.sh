@@ -433,21 +433,40 @@ probe_headers() {
   dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" "$@" -D - -o /dev/null "$url")" || return 0
   printf '%s\n' "$dump" | tr -d '\r' | awk 'NR == 1 { print $2; next } { print }'
 }
-# probe_headers_body <url> [option curl…] : comme probe_headers (un seul appel curl, `-D -`), mais le corps n'est pas jeté : après les
-# en-têtes vient une ligne `\036BODY` (séparateur U+001E) puis le corps, tronqué à 64 Kio. Sans corps, la ligne reste là, vide derrière.
-# Sert à juger la signature exacte de `/healthz` (type ET corps) sans second appel.
+# probe_headers_body <url> [option curl…] : comme probe_headers (un seul appel curl, `-D -`), mais le corps n'est pas jeté. Sortie : le code,
+# les en-têtes (CR retirés des seuls en-têtes), puis, si la réponse a une ligne vide, une ligne `\036BODY` et le corps EXACT suivi d'un `x`
+# de garde (le `$(…)` de l'appelant mangerait les sauts de ligne finaux : le garde les protège, l'appelant le retire). Sert à juger la
+# signature exacte de `/healthz` (type ET corps) sans second appel.
+#   - La LECTURE est bornée : `head -c 65536` en octets (`LC_ALL=C`), sans attendre la fin d'un corps énorme. Le code de sortie de curl est
+#     ignoré (SIGPIPE quand `head` ferme, 28 si le délai tombe en plein corps alors que les en-têtes sont arrivés) : seule une sortie VIDE
+#     vaut « aucune réponse ». `--max-filesize` ne suffirait pas : sans Content-Length, curl ne peut pas refuser avant de lire.
+#   - Un NUL devient \001 (bash avertit et le perd dans un `$(…)`, ce qui ferait passer `ok\0` pour `ok`) : le corps n'est alors plus `ok`.
+#   - Un U+001E dans les en-têtes (valeur renvoyée en écho) rendrait le marqueur forgeable : la réponse est refusée, code `illisible`
+#     (l'appelant tombe dans son ECHEC « attendu 404/400 »), jamais découpée.
 probe_headers_body() {
-  local dump url="$1"
+  local -x LC_ALL=C dump head body="" has_body=0 url="$1"
   shift
-  dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" "$@" -D - "$url")" || return 0
-  printf '%s\n' "${dump:0:65536}" | tr -d '\r' | awk 'NR == 1 { print $2; next } !cut && $0 == "" { cut = 1; print "\036BODY"; next } { print }'
+  dump="$({ curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" "$@" -D - "$url" | head -c 65536 | tr '\0' '\001'; } || true; printf x)"
+  dump="${dump%x}"
+  [ -n "$dump" ] || return 0
+  case "$dump" in
+    *$'\r\n\r\n'*) head="${dump%%$'\r\n\r\n'*}"$'\r\n' body="${dump#*$'\r\n\r\n'}" has_body=1 ;;
+    *) head="$dump" ;;
+  esac
+  if [[ "$head" == *$'\036'* ]]; then
+    printf 'illisible\n'
+    return 0
+  fi
+  printf '%s' "$head" | tr -d '\r' | awk 'NR == 1 { print $2; next } { print }'
+  [ "$has_body" = 0 ] || printf '\036BODY\n%sx' "$body"
 }
 # has_healthz_signature <corps> : lit les en-têtes (probe_headers) sur l'entrée standard ; vrai si la réponse a la signature EXACTE de
 # `/healthz`, telle que les deux nginx du dépôt la définissent (`return 200 "ok\n"` + `default_type text/plain` : docker/node/nginx.conf,
-# k8s/base/backend-nginx.conf) : une seule ligne Content-Type, de type `text/plain` (paramètres admis), et le corps `ok`.
+# k8s/base/backend-nginx.conf) : une seule ligne Content-Type, de type `text/plain` (paramètres admis), et le corps `ok` (+ un `\n` au plus).
 # Le fallback SPA (`text/html`), un JSON d'erreur, une page d'un autre amont n'ont pas cette forme.
 has_healthz_signature() {
-  [ "$1" = ok ] || return 1
+  # nginx envoie `ok\n` : `ok`, avec au plus UN saut de ligne final ; ni CR ni autre octet (`o\rk`, `ok\r\n\r\n`, `\nok` refusés).
+  [ "$1" = ok ] || [ "$1" = $'ok\n' ] || return 1
   awk '
     { line = tolower($0) }
     line ~ /^content-type:/ {
@@ -608,8 +627,8 @@ check_mcp_oauth_transport() {
     headers="$(probe_headers_body "${BASE}${dot_path}" --path-as-is)"
     body=""
     case "$headers" in *$'\036BODY'*) body="${headers#*$'\036BODY'}"; headers="${headers%%$'\036BODY'*}" ;; esac
-    body="$(printf '%s' "$body")" # sans le saut de ligne final : `ok\n` de nginx vaut `ok`
-    body="${body#$'\n'}"
+    body="${body%x}" # le garde de probe_headers_body ; le corps reste EXACT (has_healthz_signature juge les sauts de ligne)
+    body="${body#$'\n'}" # le saut de ligne que probe_headers_body écrit après `\036BODY`
     code="$(head -n 1 <<< "$headers")"
     admit=0
     case " ${DOT_ADMIT_PATHS[*]} " in *" $dot_path "*) admit=1 ;; esac

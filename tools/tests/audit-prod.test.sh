@@ -62,6 +62,19 @@ if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
     for arg in "$@"; do [ "$arg" = "-H" ] && { want+="#H"; break; }; done
     [ "$r_url" = "$want" ] || continue
     r_header="${r_header//@@/$'\r\n'}"
+    # `<RS>` : un U+001E dans une valeur d'en-tête (S6-N : un en-tête renvoyé en écho peut en porter un).
+    r_header="${r_header//<RS>/$'\036'}"
+    # `X-Fake-Body-Raw: <spec>` : corps écrit tel quel par `printf %b` (CR, NUL, sauts de ligne, sans saut final ajouté) ;
+    # `X-Fake-Body-Big: <N>` : N octets `x` (un gros corps). Comme `X-Fake-Body:`, ces lignes ne sont pas des en-têtes.
+    raw_body="" has_raw=0 big_n="" has_big=0
+    for fake_key in Body-Raw Body-Big; do
+      [[ "$r_header" == *"X-Fake-$fake_key: "* ]] || continue
+      fake_val="${r_header#*"X-Fake-$fake_key: "}"
+      fake_val="${fake_val%%$'\r\n'*}"
+      r_header="${r_header/"X-Fake-$fake_key: $fake_val"/}"
+      r_header="$(printf '%s' "$r_header" | sed -e '/^\r\{0,1\}$/d')"
+      if [ "$fake_key" = Body-Raw ]; then has_raw=1 raw_body="$fake_val"; else has_big=1 big_n="$fake_val"; fi
+    done
     # Une ligne `X-Fake-Body: <texte>` n'est pas un en-tête : c'est le corps, écrit (avec un saut de ligne final, comme nginx) sur la cible de `-o`.
     fake_body="" has_fake_body=0
     if [[ "$r_header" == *"X-Fake-Body: "* ]]; then
@@ -81,6 +94,8 @@ if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
       printf '%s' "$dump"
       # Sans `-o`, curl écrit le corps sur la sortie standard, après une ligne vide qui clôt les en-têtes.
       [ "$has_fake_body" = 1 ] && [ -z "$body_target" ] && printf '\r\n%s\n' "$fake_body"
+      [ "$has_raw" = 1 ] && { printf '\r\n'; printf '%b' "$raw_body"; }
+      [ "$has_big" = 1 ] && { printf '\r\n'; head -c "$big_n" /dev/zero | tr '\0' x; }
     elif [ -n "$dump_target" ]; then printf '%s' "$dump" > "$dump_target"; fi
     if [ "$has_fake_body" = 1 ] && [ -n "$body_target" ] && [ "$body_target" != /dev/null ]; then printf '%s\n' "$fake_body" > "$body_target"; fi
     write_format="${write_format//%\{http_code\}/$r_code}"
@@ -927,6 +942,28 @@ for admit_path in $ADMIT_PATHS; do
     audit_with_responses admit-good "$TMP/responses.admit-good" avec
     expect_clean admit-good "$TRANSPORT_SECTION" "chemins machine : $admit_path rendant ${good%%|*} est admis"
   done
+  # S6-N : le corps est jugé octet pour octet (`ok` suivi d'au plus UN saut de ligne, aucun CR), et un U+001E dans un en-tête ne découpe rien.
+  for wrong in 'o\rk' 'ok\r\n\r\n' '\nok' 'ok\n\n' 'ok\r\n' 'ok\r' 'ok\0' 'ok\0\n' 'ok ' ' ok' 'ok\nok'; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|200||Content-Type: text/plain@@X-Fake-Body-Raw: $wrong" > "$TMP/responses.admit-rawbody"
+    audit_with_responses admit-rawbody "$TMP/responses.admit-rawbody"
+    expect_failure_naming admit-rawbody "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path rendant le corps brut « $wrong » fait échouer l'audit"
+  done
+  for good in 'ok' 'ok\n'; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|200||Content-Type: text/plain@@X-Fake-Body-Raw: $good" > "$TMP/responses.admit-rawgood"
+    audit_with_responses admit-rawgood "$TMP/responses.admit-rawgood" avec
+    expect_clean admit-rawgood "$TRANSPORT_SECTION" "chemins machine : $admit_path rendant le corps brut « $good » est admis"
+  done
+  with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|200||Content-Type: text/plain@@X-Fake-Body-Big: 8000000" > "$TMP/responses.admit-big"
+  audit_with_responses admit-big "$TMP/responses.admit-big"
+  expect_failure_naming admit-big "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path rendant un corps de 8 Mo fait échouer l'audit (borné, sans avertissement)"
+  for echo_h in "X-Echo: <RS>BODY" "X-Echo: a<RS>b" "X-Echo: <RS>"; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|404||Content-Type: text/plain@@$echo_h@@$mcp_marker" > "$TMP/responses.admit-forged"
+    audit_with_responses admit-forged "$TMP/responses.admit-forged" avec
+    expect_failure_naming admit-forged "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path avec « $echo_h » dans un en-tête et le marqueur MCP fait échouer l'audit"
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|200||Content-Type: text/plain@@$echo_h@@X-Fake-Body: ok" > "$TMP/responses.admit-forged"
+    audit_with_responses admit-forged "$TMP/responses.admit-forged" avec
+    expect_failure_naming admit-forged "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path 200 « ok » avec « $echo_h » dans un en-tête fait échouer l'audit"
+  done
   # Le 200 est admis mais signalé : une ligne INFO le nomme, il ne passe pas sous silence.
   if grep -q 'INFO' <<< "$(section_of admit-good "$TRANSPORT_SECTION")" && grep -q "$admit_path" <<< "$(grep INFO "$TMP/admit-good.out")"; then
     pass "chemins machine : le 200 de $admit_path est signalé par une ligne INFO"
@@ -940,6 +977,57 @@ for admit_path in $ADMIT_PATHS; do
     fail "chemins machine : forme de la sonde de $admit_path" "appels : ${admit_calls:-aucun}"
   fi
 done
+
+# S6-N : `probe_headers_body` borne la LECTURE (64 Kio en octets, locale quelconque), ne dépend pas du code de sortie de curl une fois les
+# en-têtes arrivés (SIGPIPE du `head`, délai dépassé en plein corps : 28) et ne laisse passer aucun NUL. Fonction extraite, jouée sous pipefail
+# avec un curl de test qui écrit en-têtes puis un corps selon PB_MODE.
+pb_fn="$(sed -n '/^probe_headers_body() {/,/^}/p' "$TOOLS/audit-prod.sh")"
+mkdir -p "$TMP/pb-bin"
+cat > "$TMP/pb-bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+case "$PB_MODE" in
+  big) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; yes 'éééééééé' | head -c 20000000 ; exit 0 ;;
+  big-ascii) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; head -c 20000000 /dev/zero | tr '\0' x; exit $? ;;
+  timeout) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\n'; exit 28 ;;
+  refused) exit 7 ;;
+  nul) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\0\n'; exit 0 ;;
+esac
+FAKE
+chmod +x "$TMP/pb-bin/curl"
+pb_run() { # <mode> : sortie de la fonction dans $TMP/pb.out, erreurs dans $TMP/pb.err, code dans $pb_rc
+  ( set -uo pipefail; export LC_ALL=C.UTF-8; PATH="$TMP/pb-bin:$PATH"; CURL_OPTS_ANONYMOUS=(); eval "$pb_fn"; PB_MODE="$1" probe_headers_body http://x/ ) > "$TMP/pb.out" 2> "$TMP/pb.err"
+  pb_rc=$?
+}
+pb_run big-ascii
+if [ "$pb_rc" -eq 0 ] && [ "$(wc -c < "$TMP/pb.out")" -le 66000 ] && [ ! -s "$TMP/pb.err" ] && grep -q '^200$' "$TMP/pb.out"; then
+  pass "probe_headers_body : un corps de 20 Mo est borné à 64 Kio (octets), code 200 lu, sans erreur"
+else
+  fail "probe_headers_body : corps de 20 Mo" "rc=$pb_rc taille=$(wc -c < "$TMP/pb.out") err=$(head -c 200 "$TMP/pb.err")"
+fi
+pb_run big
+if [ "$pb_rc" -eq 0 ] && [ "$(wc -c < "$TMP/pb.out")" -le 66000 ] && [ ! -s "$TMP/pb.err" ]; then
+  pass "probe_headers_body : la borne compte des octets, pas des caractères (corps multi-octets de 20 Mo)"
+else
+  fail "probe_headers_body : borne en octets" "rc=$pb_rc taille=$(wc -c < "$TMP/pb.out") err=$(head -c 200 "$TMP/pb.err")"
+fi
+pb_run timeout
+if [ "$pb_rc" -eq 0 ] && grep -q '^200$' "$TMP/pb.out" && grep -q 'BODY' "$TMP/pb.out"; then
+  pass "probe_headers_body : curl en code 28 après les en-têtes ne vaut pas « aucune réponse »"
+else
+  fail "probe_headers_body : curl code 28 après les en-têtes" "rc=$pb_rc sortie=$(head -c 200 "$TMP/pb.out")"
+fi
+pb_run refused
+if [ "$pb_rc" -eq 0 ] && [ ! -s "$TMP/pb.out" ]; then
+  pass "probe_headers_body : curl sans aucune réponse (code 7) laisse une sortie vide"
+else
+  fail "probe_headers_body : curl code 7" "rc=$pb_rc sortie=$(head -c 200 "$TMP/pb.out")"
+fi
+pb_run nul
+if [ "$pb_rc" -eq 0 ] && [ ! -s "$TMP/pb.err" ] && ! grep -q 'ok$' "$TMP/pb.out"; then
+  pass "probe_headers_body : un octet NUL ne passe ni en avertissement bash ni en « ok » propre"
+else
+  fail "probe_headers_body : NUL" "rc=$pb_rc err=$(head -c 200 "$TMP/pb.err")"
+fi
 
 # Le marqueur se lit d'un seul bloc : sous `pipefail`, un `grep -q` qui sort avant la fin de `sed`/`tr` donnait SIGPIPE (141) et un
 # faux « absent ». Une liste longue dont le jeton est en tête le provoque ; la fonction est extraite du script et jouée sous pipefail.
