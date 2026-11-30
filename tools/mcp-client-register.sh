@@ -19,10 +19,14 @@
 # `mcp-client-register` (--from-file), montée en lecture seule par le Job.
 #
 # Séquence :
-#   1. contrôles locaux (statut 2) : trois fichiers ordinaires (ni lien, ni
-#      dossier), d'au plus 4 Kio ; puis le contexte kubectl courant et le
-#      namespace sont affichés et le nom du contexte doit être retapé sur
-#      l'entrée standard (sinon statut 2, rien n'est écrit) ;
+#   1. contrôles locaux (statut 2) : les trois fichiers sont COPIÉS d'abord dans
+#      le répertoire privé, puis contrôlés sur les copies (ordinaires, ni lien,
+#      ni dossier, non vides, d'au plus 4 Kio ; la source n'est plus relue) ;
+#      puis le contexte kubectl courant et le namespace sont affichés et
+#      `<contexte>/<namespace>` doit être retapé sur l'entrée standard (la
+#      préprod et la prod sont sur le même cluster ; sinon statut 2, rien n'est
+#      écrit). Le contexte confirmé est ensuite épinglé (`--context`) sur
+#      chaque kubectl, run-job.sh compris ;
 #   2. garde « Job actif » : seul NotFound vaut « pas de Job » ; toute autre
 #      erreur (Forbidden, API injoignable) arrête sans rien supprimer ; un
 #      Job Complete ou Failed ne lit plus rien ;
@@ -30,8 +34,8 @@
 #   4. suppression d'une ConfigMap restée d'un essai, puis création ; le
 #      `cm=1` est posé AVANT le `create` (un signal reçu pendant celui-ci ne
 #      laisse pas la ConfigMap) et le nettoyage supprime avec
-#      --ignore-not-found (la précédente ayant été supprimée juste avant, la
-#      seule course restante est celle, acceptée, de deux opérateurs) ;
+#      --ignore-not-found ; un `create` refusé en AlreadyExists remet `cm=0` :
+#      cette ConfigMap est celle d'un autre opérateur, jamais supprimée ;
 #   5. tools/run-job.sh (300 s, sous les 360 s d'activeDeadlineSeconds) ;
 #   6. à la sortie, quelle qu'elle soit : répertoire effacé, ConfigMap
 #      supprimée si c'est nous qui l'avons créée. Sur INT ou TERM une fois le
@@ -40,7 +44,12 @@
 #      tools/run-job.sh ; le handler ignore les signaux suivants) :
 #      supprimer la ConfigMap sous un pod qui tourne le laisserait en
 #      FailedMount jusqu'à activeDeadlineSeconds et ferait refuser le rejeu
-#      (« Job encore actif »). Statut 130 (INT) ou 143 (TERM).
+#      (« Job encore actif »). Si cet arrêt échoue, la ConfigMap est LAISSÉE en
+#      place (message et commande de suppression sur stderr). Les kubectl du
+#      gestionnaire et du nettoyage ont --request-timeout (20 s ; 100 s pour
+#      l'arrêt du Job, qui attend jusqu'à 90 s). Une fois run-job.sh revenu,
+#      un signal ne supprime plus le Job (ses journaux restent lisibles).
+#      Statut 130 (INT) ou 143 (TERM).
 #
 # Limite acceptée : la garde lit puis agit, sans verrou ; deux opérateurs
 # simultanés se coordonnent à l'oral (k8s/README.md).
@@ -64,44 +73,71 @@ case "$NS" in
   *) refuse "namespace « $NS » refusé : preprod ou prod." ;;
 esac
 [ -d "$SRC" ] || refuse "dossier absent : $SRC."
-# Fichier ordinaire (ni lien symbolique, ni dossier, ni périphérique), non vide,
-# d'au plus 4 Kio : un lien pourrait pointer hors du dossier, un fichier énorme
-# remplirait la ConfigMap (1 Mio max côté API) ou le journal du Job.
-for f in client-id name redirect-uris; do
-  [ ! -L "$SRC/$f" ] || refuse "lien symbolique refusé : $SRC/$f (fichier ordinaire attendu)."
-  [ -f "$SRC/$f" ] || refuse "fichier ordinaire absent : $SRC/$f."
-  [ -s "$SRC/$f" ] || refuse "fichier vide : $SRC/$f."
-  [ "$(wc -c < "$SRC/$f")" -le 4096 ] || refuse "fichier de plus de 4 Kio : $SRC/$f."
-done
-
-# Confirmation du cluster visé. Le namespace est en liste fermée, mais le
-# cluster est celui du contexte COURANT de kubectl (un minikube de formation,
-# par exemple) : l'opérateur doit retaper le nom du contexte. Un bloc collé
-# (préprod puis prod) fait lire la ligne suivante comme réponse : échec sûr.
-context="$(kubectl config current-context 2> /dev/null)" || context=""
-[ -n "$context" ] || refuse "contexte kubectl courant illisible : rien n'est écrit."
-{
-  echo "Contexte kubectl : $context"
-  echo "Namespace        : $NS"
-  printf 'Retaper le nom du contexte pour confirmer : '
-} >&2
-answer=""
-IFS= read -r answer || answer=""
-[ "$answer" = "$context" ] || refuse "contexte non confirmé : rien n'est écrit."
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JOB=backend-mcp-client-register
 
+# Copie D'ABORD, contrôles ENSUITE sur les copies (jamais la source relue) : un
+# fichier remplacé pendant l'invite par un lien ou par un fichier énorme ne
+# peut plus partir dans la ConfigMap. `cp -P` copie un lien tel quel (il est
+# alors refusé), jamais sa cible.
 umask 077
 dir="$(mktemp -d)"
+trap 'rm -rf "${dir:?}"' EXIT
+mkdir "$dir/values"
+for f in client-id name redirect-uris; do
+  # Pas de cp sur un tube ou un périphérique : il bloquerait ou lirait sans fin.
+  [ -L "$SRC/$f" ] || [ -f "$SRC/$f" ] || refuse "fichier ordinaire absent : $SRC/$f."
+  cp -P -- "$SRC/$f" "$dir/values/$f" 2> /dev/null || refuse "copie impossible : $SRC/$f."
+  # Fichier ordinaire (ni lien symbolique, ni autre), non vide, d'au plus 4 Kio :
+  # un lien pourrait pointer hors du dossier, un fichier énorme remplirait la
+  # ConfigMap (1 Mio max côté API) ou le journal du Job.
+  [ ! -L "$dir/values/$f" ] || refuse "lien symbolique refusé : $SRC/$f (fichier ordinaire attendu)."
+  [ -f "$dir/values/$f" ] || refuse "fichier ordinaire absent : $SRC/$f."
+  [ -s "$dir/values/$f" ] || refuse "fichier vide : $SRC/$f."
+  [ "$(wc -c < "$dir/values/$f")" -le 4096 ] || refuse "fichier de plus de 4 Kio : $SRC/$f."
+done
+
+# Confirmation du cluster et du namespace visés. Le namespace est en liste
+# fermée, mais le cluster est celui du contexte COURANT de kubectl (un minikube
+# de formation, par exemple), et la préprod et la prod sont sur le MÊME cluster :
+# le contexte seul ne les distingue pas. L'opérateur retape donc
+# <contexte>/<namespace>. Dans un bloc collé, l'invite attend la frappe ; la
+# séparation en deux étapes et cette saisie sont le garde-fou.
+context="$(kubectl config current-context 2> /dev/null)" || context=""
+[ -n "$context" ] || refuse "contexte kubectl courant illisible : rien n'est écrit."
+expected="$context/$NS"
+{
+  echo "Contexte kubectl : $context"
+  echo "Namespace        : $NS"
+  printf 'Retaper %s pour confirmer : ' "$expected"
+} >&2
+answer=""
+IFS= read -r answer || answer=""
+[ "$answer" = "$expected" ] || refuse "cluster non confirmé (attendu : $expected) : rien n'est écrit."
+
+# Le contexte confirmé est épinglé : chaque kubectl, ceux de tools/run-job.sh et
+# de tools/wait-rollout.sh compris, reçoit --context. Un `kubectl config
+# use-context` lancé ailleurs pendant l'exécution ne change donc pas de cluster.
+# Aucun kubeconfig aplati n'est écrit (il copierait des jetons sur disque) : un
+# court script `kubectl` en tête du PATH du seul run-job.sh.
+real_kubectl="$(command -v kubectl)" || refuse "kubectl introuvable."
+quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+mkdir "$dir/bin"
+printf '#!/bin/sh\nexec %s --context %s "$@"\n' "$(quote "$real_kubectl")" "$(quote "$context")" > "$dir/bin/kubectl"
+chmod 700 "$dir/bin/kubectl"
+kc() { kubectl --context "$context" "$@"; }
+# Nettoyage et arrêt : bornés, sinon une API injoignable fait pendre le script
+# (et `trap '' INT TERM` est hérité : un second Ctrl-C n'y peut rien).
+kq() { kc --request-timeout=20s "$@"; }
+
 cm=0       # 1 une fois la ConfigMap créée par ce script : elle seule est à supprimer
-started=0  # 1 dès que run-job.sh est lancé : le Job existe peut-être
+started=0  # 1 tant que le Job de run-job.sh existe peut-être (0 dès son retour)
 
 # shellcheck disable=SC2317  # appelées par trap, shellcheck ne le voit pas
 cleanup() {
   local rc=$?
   rm -rf "${dir:?}"
-  [ "$cm" -eq 0 ] || kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found || true
+  [ "$cm" -eq 0 ] || kq -n "$NS" delete configmap mcp-client-register --ignore-not-found || true
   exit "$rc"
 }
 # Arrête le Job avant que la ConfigMap ne disparaisse (voir l'en-tête).
@@ -110,10 +146,16 @@ on_signal() {
   # Un second signal ne doit pas ré-entrer pendant l'arrêt du Job.
   trap '' INT TERM
   if [ "$started" -ne 0 ]; then
+    echo "mcp-client-register.sh : arrêt du Job en cours (90 s au plus)…" >&2
     # Comme tools/run-job.sh : cascade au premier plan, pour attendre les pods
     # (le conteneur, en PID 1, survit jusqu'à 30 s et peut encore enregistrer).
-    kubectl -n "$NS" delete job "$JOB" --ignore-not-found \
-      --cascade=foreground --wait=true --timeout=90s || true
+    # 100 s de borne de requête : le delete attend jusqu'à 90 s.
+    if ! kc --request-timeout=100s -n "$NS" delete job "$JOB" --ignore-not-found \
+      --cascade=foreground --wait=true --timeout=90s; then
+      # Un pod peut vivre encore : supprimer la ConfigMap le laisserait en FailedMount.
+      cm=0
+      echo "mcp-client-register.sh : l'arrêt du Job a échoué ; ConfigMap laissée en place. Une fois le Job parti : kubectl --context $context -n $NS delete configmap mcp-client-register" >&2
+    fi
     echo "mcp-client-register.sh : interrompu ; l'issue est incertaine. Vérifier dans le backoffice si le client a été enregistré avant de relancer." >&2
   fi
   exit "$1"
@@ -123,13 +165,13 @@ trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 
 # Garde « Job actif ».
-existing="$(kubectl -n "$NS" get job "$JOB" --ignore-not-found -o name 2> "$dir/kubectl.err")" || {
+existing="$(kc -n "$NS" get job "$JOB" --ignore-not-found -o name 2> "$dir/kubectl.err")" || {
   echo "Lecture du Job $JOB impossible (autre chose que NotFound) : arrêt." >&2
   cat "$dir/kubectl.err" >&2
   exit 1
 }
 if [ -n "$existing" ]; then
-  conditions="$(kubectl -n "$NS" get job "$JOB" \
+  conditions="$(kc -n "$NS" get job "$JOB" \
     -o 'jsonpath={.status.conditions[?(@.status=="True")].type}' 2> "$dir/kubectl.err")" || {
     echo "Lecture des conditions du Job $JOB impossible : arrêt (le relancer)." >&2
     cat "$dir/kubectl.err" >&2
@@ -145,33 +187,43 @@ if [ -n "$existing" ]; then
 fi
 
 # L'image qui tourne, pour que le Job exécute exactement le code déployé.
-IMAGE="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.containers[?(@.name=="php-fpm")].image}')" || exit 1
+IMAGE="$(kc -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.containers[?(@.name=="php-fpm")].image}')" || exit 1
 [ -n "$IMAGE" ] || {
   echo "Image du déploiement backend introuvable (jsonpath vide) dans $NS : arrêt." >&2
   exit 1
 }
 
-# Seuls les trois fichiers attendus partent dans la ConfigMap.
-mkdir "$dir/values"
-cp -- "$SRC/client-id" "$SRC/name" "$SRC/redirect-uris" "$dir/values/"
+# Seuls les trois fichiers attendus (copiés et contrôlés plus haut) partent dans la ConfigMap.
 
 # Une ConfigMap restée d'un essai précédent ferait échouer le `create`
 # (AlreadyExists) : le Job enregistrerait l'ancien client.
-kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found || exit 1
+kc -n "$NS" delete configmap mcp-client-register --ignore-not-found || exit 1
 # Drapeau posé AVANT le `create` : un signal reçu après la création côté serveur
 # mais avant le retour de kubectl ne laisse pas la ConfigMap sur le cluster ;
-# le nettoyage supprime avec --ignore-not-found.
+# le nettoyage supprime avec --ignore-not-found. Mais un `create` refusé en
+# AlreadyExists (un autre opérateur l'a créée entre-temps) désarme le nettoyage :
+# cette ConfigMap n'est pas la nôtre.
 cm=1
-kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir/values" || {
-  echo "ConfigMap non créée : le Job n'est pas lancé." >&2
+if ! kc -n "$NS" create configmap mcp-client-register --from-file="$dir/values" 2> "$dir/kubectl.err"; then
+  cat "$dir/kubectl.err" >&2
+  if grep -q 'AlreadyExists' "$dir/kubectl.err"; then
+    cm=0
+    echo "ConfigMap déjà créée par un autre opérateur : laissée en place, le Job n'est pas lancé." >&2
+  else
+    echo "ConfigMap non créée : le Job n'est pas lancé." >&2
+  fi
   exit 1
-}
+fi
 rm -rf "${dir:?}/values"  # les fichiers n'ont plus d'usage une fois la ConfigMap créée
 
 # Aucun autre placeholder que l'image. 300 s : sous les 360 s d'activeDeadlineSeconds du Job.
 rc=0
 started=1
-"$ROOT/tools/run-job.sh" "$NS" "$ROOT/k8s/base/mcp-client-register-job.yaml" "$IMAGE" 300 || rc=$?
+# PATH : le `kubectl` épinglé en tête, pour run-job.sh et wait-rollout.sh.
+PATH="$dir/bin:$PATH" "$ROOT/tools/run-job.sh" "$NS" "$ROOT/k8s/base/mcp-client-register-job.yaml" "$IMAGE" 300 || rc=$?
+# Le Job est terminé (ou arrêté par run-job.sh) : un Ctrl-C pendant la lecture
+# des journaux ne doit pas supprimer le Job, donc ces journaux.
+started=0
 # Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire).
-kubectl -n "$NS" logs "job/$JOB" || true
+kc -n "$NS" logs "job/$JOB" || true
 exit "$rc"
