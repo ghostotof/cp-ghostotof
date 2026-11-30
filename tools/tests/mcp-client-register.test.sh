@@ -84,6 +84,12 @@ pause() {
 go_print() { # sortie de kubectl après un succès (« … deleted »), sous FAKE_GO seulement
   [ -z "${FAKE_GO:-}" ] || python3 -I -c 'import signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); sys.stdout.write(sys.argv[1] + "\n"); sys.stdout.flush()' "$1"
 }
+# FAKE_GO_WARN : un avertissement sur stderr avec la réponse (en-tête Warning de
+# l'API, ligne klog de limitation côté client), lui aussi mortel dans un tube
+# sans lecteur.
+go_warn() {
+  [ -z "${FAKE_GO_WARN:-}" ] || python3 -I -c 'import signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); sys.stderr.write(sys.argv[1] + "\n"); sys.stderr.flush()' "$1"
+}
 # Tout appel autre que la lecture du contexte doit porter le contexte confirmé :
 # sinon un `use-context` lancé ailleurs le ferait partir sur un autre cluster.
 case " $* " in
@@ -106,8 +112,10 @@ case " $* " in
   *" delete job "*)
     : > "$FAKE_DIR/delete-job-started"
     [ -z "${FAKE_DELETE_SLEEP:-}" ] || pause "$FAKE_DELETE_SLEEP" || exit $?
-    [ "${FAKE_DELETE_JOB_EXIT:-0}" -ne 0 ] || go_print 'job.batch "backend-mcp-client-register" deleted' || exit $?
-    exit "${FAKE_DELETE_JOB_EXIT:-0}" ;;
+    [ "${FAKE_DELETE_JOB_EXIT:-0}" -eq 0 ] || { echo "Error from server (Forbidden): jobs.batch refusé" >&2; exit "$FAKE_DELETE_JOB_EXIT"; }
+    go_warn 'Warning: client-side throttling' || exit $?
+    go_print 'job.batch "backend-mcp-client-register" deleted' || exit $?
+    exit 0 ;;
   *" get job backend-mcp-client-register --ignore-not-found -o name "*)
     [ "${FAKE_GET_EXIT:-0}" -eq 0 ] || { echo "Error from server (Forbidden)" >&2; exit "$FAKE_GET_EXIT"; }
     printf '%s' "${FAKE_EXISTING:-}" ;;
@@ -162,6 +170,7 @@ case " $* " in
         [ -z "${FAKE_CM_DELETE_SLEEP:-}" ] || pause "$FAKE_CM_DELETE_SLEEP" || exit $? ;;
     esac
     rm -f "$FAKE_DIR/cm-live"
+    go_warn 'Warning: client-side throttling' || exit $?
     go_print 'configmap "mcp-client-register" deleted' || exit $? ;;
   *" logs "*)
     : > "$FAKE_DIR/logs-started"
@@ -593,21 +602,24 @@ fi
 #   -p : stderr sur un tube, dont le lecteur part juste avant le signal (un
 #        `… 2>&1 | tee journal`, tee tué par le même Ctrl-C) : toute écriture y
 #        lève SIGPIPE. Même réserve que -t.
+#   -r <marqueur> : renvoie le même signal au groupe quand ce second marqueur
+#        apparaît (un second Ctrl-C, un second TERM).
 signal_run() {
-  local sig=INT tty="" pipe="" pipe_out=""
+  local sig=INT tty="" pipe="" pipe_out="" mark2=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       -s) sig="$2"; shift 2 ;;
       -t) tty=1; shift ;;
       -p) pipe=1; shift ;;
       -o) pipe_out=1; shift ;; # avec -p : stdout dans le même tube (`2>&1 | tee`)
+      -r) mark2="$2"; shift 2 ;;
       *) break ;;
     esac
   done
   local marker="$1"
   shift
   reset_case
-  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" HANGUP_TTY="$tty" BROKEN_PIPE="$pipe" PIPE_STDOUT="$pipe_out" \
+  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" HANGUP_TTY="$tty" BROKEN_PIPE="$pipe" PIPE_STDOUT="$pipe_out" MARK2="$mark2" \
     python3 -I - <<'PY2'
 import os, pty, signal, subprocess, time
 err_path = os.path.join(os.environ["FAKE_DIR"], "stderr")
@@ -639,6 +651,13 @@ if master is not None:
     os.close(master)
 os.killpg(p.pid, getattr(signal, "SIG" + os.environ["SIG"]))
 sent = time.monotonic()
+if os.environ["MARK2"]:
+    marker2 = os.path.join(os.environ["FAKE_DIR"], os.environ["MARK2"])
+    for _ in range(100):
+        if os.path.exists(marker2):
+            break
+        time.sleep(0.1)
+    os.killpg(p.pid, getattr(signal, "SIG" + os.environ["SIG"]))
 try:
     rc = p.wait(timeout=20)
     with open(os.path.join(os.environ["FAKE_DIR"], "elapsed"), "w") as e:
@@ -665,6 +684,8 @@ left_in_place() {
 }
 check "delete du Job en échec : message ConfigMap laissée en place, commande manuelle épinglée" left_in_place
 check "delete du Job en échec : statut 130" test "$status" = 130
+check "delete du Job en échec : l'erreur de kubectl est relayée sur stderr" \
+  grep -qF "Error from server (Forbidden): jobs.batch refusé" "$FAKE_DIR/stderr"
 
 # --- Ctrl-C pendant `kubectl logs`, Job déjà terminé : rien n'est supprimé ------
 signal_run logs-started FAKE_LOGS_SLEEP=30
@@ -790,6 +811,7 @@ cm_released_anyway() {
 }
 signal_run cm-get-started FAKE_GO=1 FAKE_CM_GET_SLEEP=2
 check "Ctrl-C pendant la lecture de la ConfigMap au nettoyage : elle est quand même supprimée" cm_released_anyway
+check "Ctrl-C pendant la lecture de la ConfigMap au nettoyage : statut du lancement (0)" test "$status" = 0
 signal_run cm-delete-started FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
 check "Ctrl-C pendant la suppression de la ConfigMap au nettoyage : elle a quand même lieu" cm_released_anyway
 # Série 10 : HUP suit le chemin du Ctrl-C (kubectl le garde ignoré). TERM, non :
@@ -806,9 +828,18 @@ cm_kept_with_word() { # <motif du message attendu>
 signal_run -s TERM cm-get-started FAKE_GO=1 FAKE_CM_GET_SLEEP=2
 check "SIGTERM pendant la lecture de la ConfigMap au nettoyage : laissée, avec la commande" \
   cm_kept_with_word "lecture de la ConfigMap impossible"
+check "SIGTERM pendant la lecture de la ConfigMap au nettoyage : statut du lancement (0)" test "$status" = 0
 signal_run -s TERM cm-delete-started FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
 check "SIGTERM pendant la suppression de la ConfigMap au nettoyage : laissée, avec la commande" \
   cm_kept_with_word "suppression de la ConfigMap non confirmée"
+check "SIGTERM pendant la suppression de la ConfigMap au nettoyage : statut du lancement (0)" test "$status" = 0
+# Série 11 : un second TERM au groupe pendant l'arrêt du Job tue son kubectl (Go
+# rétablit TERM) : l'arrêt échoue, la ConfigMap reste, avec la commande.
+signal_run -s TERM -r delete-job-started started FAKE_GO=1 FAKE_RUNJOB_SLEEP=30 FAKE_DELETE_SLEEP=5
+check "second SIGTERM pendant l'arrêt du Job : ConfigMap laissée, commande manuelle" \
+  cm_kept_with_word "ConfigMap laissée en place"
+check "second SIGTERM pendant l'arrêt du Job : aucune suppression de ConfigMap après lui" cm_after_job_delete
+check "second SIGTERM pendant l'arrêt du Job : statut 143" test "$status" = 143
 
 # --- Série 9 (S8-7) : CDPATH exporté --------------------------------------------
 # Lancé par un chemin relatif (tools/…), `cd tools/..` consulterait CDPATH : un
@@ -835,6 +866,15 @@ status=0
 env PATH="$TMP/bin:$PATH" bash "$TMP/lien/tools/mcp-client-register.sh" preprod "$VALUES" \
   < <(printf '%s\n' fake-ctx/preprod) > "$TMP/out" 2>&1 || status=$?
 check "tools/ en lien symbolique : run-job.sh, wait-rollout.sh et le manifeste restent ceux du dépôt" root_is_script_repo
+# Série 11 : lancé par un lien vers le script lui-même (~/bin/…), dirname donnait
+# le dossier du lien, et `..` son parent, sans tools/ ni k8s/.
+mkdir -p "$TMP/ailleurs/bin"
+ln -s "$TMP/tools/mcp-client-register.sh" "$TMP/ailleurs/bin/mcp-client-register.sh"
+reset_case
+status=0
+env PATH="$TMP/bin:$PATH" bash "$TMP/ailleurs/bin/mcp-client-register.sh" preprod "$VALUES" \
+  < <(printf '%s\n' fake-ctx/preprod) > "$TMP/out" 2>&1 || status=$?
+check "script lancé par un lien vers lui-même : run-job.sh, wait-rollout.sh et le manifeste restent ceux du dépôt" root_is_script_repo
 
 # --- Série 9 : stderr en échec (terminal raccroché) + SIGHUP pendant run-job ---
 # Après une coupure du terminal, chaque message des gestionnaires échoue (EIO) :
@@ -856,6 +896,11 @@ check "Ctrl-C, stderr en tube sans lecteur : statut 130" test "$status" = 130
 signal_run -p -o started FAKE_GO=1 FAKE_RUNJOB_SLEEP=30
 check "Ctrl-C, stdout et stderr en tube sans lecteur : Job arrêté, puis ConfigMap supprimée" job_stopped_then_cm_released
 check "Ctrl-C, stdout et stderr en tube sans lecteur : statut 130" test "$status" = 130
+# Série 11 : stdout hors du tube ne suffit pas, un avertissement de kubectl sur
+# stderr (en-tête Warning, limitation côté client) le tuait de même.
+signal_run -p -o started FAKE_GO=1 FAKE_GO_WARN=1 FAKE_RUNJOB_SLEEP=30
+check "Ctrl-C, tube sans lecteur, avertissement de kubectl : Job arrêté, puis ConfigMap supprimée" job_stopped_then_cm_released
+check "Ctrl-C, tube sans lecteur, avertissement de kubectl : statut 130" test "$status" = 130
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."
