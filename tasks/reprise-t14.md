@@ -2,9 +2,74 @@
 
 État tenu par `/cpg-dev` : lu en premier par `/cpg-dev reprise spec-0007-t14`.
 
+## Pause pour redémarrage (2026-11-30) — reprendre ici
+
+Mise en pause propre à la demande du coordinateur (redémarrage de la machine). Rien de ce qui suit ne dépend du
+scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR est recopié en annexe, en fin de note.
+
+- **Étape** : 05 close (Tasks 1 à 6B, quatre relectures complètes, audit de sécurité) ; boucle relecture → corrections
+  en cours : séries 12 à 21 faites, **la série 21 n'est pas relue**. Étapes suivantes (PR, fusion vers la mère) non
+  commencées.
+- **Tête de code** : `19b4fd2f` (série 21) ; seul le commit de cette note vient par-dessus. Branche
+  `feature/spec-0007-t14-livrer-phase-2` **jamais poussée**, **aucune PR ouverte**. Mère :
+  `feature/379-mcp-paliers` (Pipeline 46357570863 verte sur `08589274`, point de départ de la branche).
+- **Point fixe de relecture** : `d0c19ac5` (série 20). Rien n'a touché `backend/` ni `frontend/` depuis `4cee92ad` :
+  la preuve back (6909 tests, `back-quality` exit 0) et front (194 fichiers, 3000 tests, lint, build) de la série 16
+  vaut encore pour la tête.
+- **Prochaine action exacte**, dans l'ordre :
+  1. Après le redémarrage : `make up` (Docker Desktop, contexte `desktop-linux`), `git status` vide, `git log -1` sur le
+     commit de cette note.
+  2. Relire la série 21 : `/code-review medium diff d0c19ac5...HEAD` (le diff contient aussi cette note, sans code).
+  3. Trier : un constat critique, haut ou moyen → série de corrections 22, rouge d'abord, puis relecture de son seul
+     diff ; sinon, consigner les constats restants ici et passer à la PR.
+  4. `git push -u origin feature/spec-0007-t14-livrer-phase-2`, puis `gh pr create --base feature/379-mcp-paliers`
+     avec le corps de l'annexe (preuves à remettre à jour : nombre d'`ok` de l'audit, tête).
+  5. Attendre la Pipeline (`gh run list --workflow Pipeline` filtré sur le SHA de tête) : `success`, puis
+     `mergeable_state` `clean` ; surveiller la durée de `tools-tests` (question 13 ci-dessous).
+  6. Fusionner : `gh api -X PUT repos/{owner}/{repo}/pulls/<n>/merge -f merge_method=merge -f sha=<tête>` ;
+     `git push origin --delete feature/spec-0007-t14-livrer-phase-2` ; fermer #653 à la main (`Closes` ne ferme rien
+     vers la mère) avec un commentaire : partie 1 fusionnée, L3 à L10 restent, conflit L2/L9 (question 1) ;
+     `gh run watch` sur la Pipeline de la mère ; suivi portfolio.
+  7. **S'arrêter avant L3** : rien vers `develop`, aucune release, rien vers la préprod ni la prod sans accord explicite
+     de l'utilisateur.
+- **Constats écrits non corrigés** (détail dans les entrées des séries et dans « Constats écrits non corrigés ») :
+  sécurité A1, A3, A8 à A15 ; relecture 17 #3 (sous `pipefail`, affichage seul) ; relecture 13 #5 (préfixe du titre) ;
+  Standards B non corrigés de la relecture complète ; S8-3 à S8-6, S8-8, S8-9 et nits de la série 8 ; C7 à C9 ; limites de la série
+  2 ; puce `backend-config` de `deploiement.md`. Limites acceptées et écrites dans `outillage-smoke.md` : clé JSON en
+  double (jq juge la dernière), messages de curl sur stderr non nettoyés, lettre accentuée imprimée en autant de `?`
+  que d'octets. Aucun constat nouveau depuis la série 21.
+- **Questions ouvertes pour l'utilisateur** :
+  1. Conflit L2/L9 : le plan (`tasks/plan-t14-livrer-phase-2.md`, L2) ne ferme #653 qu'après L9 ; le brief dit de la
+     fermer à la main après la fusion vers la mère. Le brief est suivi, avec un commentaire qui dit ce qui reste.
+  2. Signaux de `mcp-client-register.sh` : questions de H1 (série 8), SIGPIPE ignoré (`793e9b0a`, hors brief,
+     séparable), ticket `CDPATH` à proposer.
+  3. Cursor n'a pas de bloc `byClient` (seulement claude-code, claude-apps, chatgpt, phpstorm) : décision par défaut
+     gardée.
+  4. Garde « Job actif » plutôt que « Job existant » ; statut publié/brouillon au backoffice (limites de la série 2).
+  5. Guides claude-apps et chatgpt écrits sans essai réel (le bloc ChatGPT dit le palier de confiance « pas encore »
+     ouvert, non vérifié) : à confirmer face aux vrais clients en L8.
+  6. A1 : durée de rétention du journal d'audit, non chiffrée (rotation de l'hébergeur non mesurée).
+  7. Amendement de l'ADR 0006 D3 (URL de découverte) : attend L9.
+  8. `pdftotext` et une ligne d'audit par appel de l'outil nominatif, sans quota par connexion : hors périmètre de T14,
+     reste ouvert (`tasks/todo.md`).
+  9. Contraste et lecteur d'écran de « Brancher votre assistant » : à vérifier dans un vrai navigateur (jsdom et axe ne
+     les voient pas).
+  10. Registre §8 (série 13) et §6 bis (série 15) : questions consignées en fin de « Où en est la tâche ».
+  11. Relecture 13 #8, antérieur : PhpStorm passe par Claude Code en terminal.
+  12. Titre EN réel « Set up your client » (écart justifié, série 13).
+  13. `tools-tests` : `tools/tests/audit-prod.test.sh` y est lancé deux fois (l. 431 et 452 de `pipeline.yml`, ligne en
+      double antérieure à T14) et le commentaire « habituel ~20 s » est périmé ; le job a pris 3 min 24 s sur la mère
+      (run 46357570863), le test d'audit seul prend 3 à 4 min en local et a gagné des cas : mesurer sur la première
+      Pipeline de la PR (plafond 10 min).
+  14. Index de `.claude/CLAUDE.md` (ligne `outillage-smoke.md`) non mis à jour, laissé à l'auteur ; `mcp.md` et
+      `mcp-oauth.md` à ~90 % du plafond.
+  15. I3 : ticket de migration d'ingress-nginx (plus maintenu) à proposer à la clôture.
+  16. Décisions attendues pour la partie 2 (ChatGPT `private_key_jwt`, branche `openai/`, document CIMD de claude.ai) :
+      « Ce qui conditionne le plan ».
+
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **05 close, Tasks 1 à 6B et séries de corrections 12 à 14 faites** ; prochaine : les quatre relectures complètes (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
+- **État au 2026-11-30, EN PAUSE pour redémarrage de la machine** : étape **05 close, Tasks 1 à 6B, quatre relectures complètes, audit de sécurité et séries de corrections 12 à 21 faites ; série 21 non relue** ; prochaine : relecture de la série 21, puis PR vers la mère et fusion (voir « Pause pour redémarrage » juste dessous). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
   ci-dessous.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -215,6 +280,109 @@
   build ; `make back-quality` exit 0 ; `make back-test` OK, 6909 tests.
   **Prochaine action** : les quatre relectures complètes (`diff 08589274...HEAD`), corriger, PR vers la mère, fusion
   quand tout est vert.
+- **Quatre relectures complètes (`diff 08589274...HEAD`), rendues** :
+  - `/code-review medium` : 7 constats. Corrigés par la série 15 : #3 (`kubectl logs` final sans `--request-timeout`), #5
+    (la règle ne citait pas `tools/mcp-client-register.sh` parmi les sources de `run-job.test.sh`), #7 (ADR 0006 : C1
+    citée « du même paragraphe »), #6 (unicité des identifiants de guide, aucune garde). Écartés : #1 (`claude mcp login`
+    « inventée » : `claude mcp --help` de Claude Code 2.1.332 la liste, faux positif), #2 (avis ChatGPT alors que
+    `chatgpt.com` est autorisé : D-E validée, le serveur lit bien le document), #4 (suppression préalable de la ConfigMap
+    sans contrôle de propriété : limite C8, deux opérateurs).
+  - Spec : registre §3.4 périmé (le corpus « transite » par la session, vrai en SDK 0.8.1, faux en 0.9 et épinglé par
+    `GetNominativeCorpusToolTest`) → corrigé. Non corrigés : la page Claude Code ne dit pas « après le premier refus »
+    (nit, les deux chemins donnés marchent sans refus) ; dérive de périmètre (script d'enregistrement, parité des chemins
+    bruts, audit élargi, normalisation de `DOMAIN`, Job durci : nés de D-D et des relectures, notés) ; statuts de l'audit
+    mesurés en dev (à confirmer en L5) ; défi Bearer comparé à la lettre (suit D-B).
+  - Standards A : aucun manquement dur ; jugements notés (labels de relecture dans ~53 commentaires, définis dans cette
+    note archivée ; `check_mcp_oauth_transport` long ; deux awk presque jumeaux ; hôte de préprod recopié ; mini-kustomize
+    dans `PreprodBasicAuthScopeTest` ; durée de `audit-prod.test.sh` en CI).
+  - Standards B : corrigés #1 (`paths:` de `deploiement-pipeline.md` sans le script ni ses tests), #2 (= `/code-review`
+    #7), #3 (garde de parité de la politique décrite dans `mcp-oauth-cimd.md`), #5 (« Mes connexions MCP » lu dans
+    `nav.mcpConnections`). Non corrigés : commits de plus de quatre fichiers, duplications de spec, union de `guideId`
+    face à `id: string`, préfixe de titre concaténé, ordre (a)(d)(b)(c) de `outillage-smoke.md` et index de
+    `.claude/CLAUDE.md` non mis à jour (laissé à l'auteur), `mcp.md` et `mcp-oauth.md` à ~90 % du plafond.
+- **Série de corrections 15, faite** (fil principal) : `fa26531d` (journaux relus par `kq`, cas rouge puis vert, 105
+  `ok`), `04762912` (registre §3.4, ADR C1, règles), `2a56af33` (unicité des guides, rouge sur mutation de fr.ts).
+- **Audit de sécurité (`diff 08589274...HEAD`), rendu** : aucun constat critique, haut ou moyen ; 2 bas (A1, A2), 13 info.
+  Corrigés par la série 16 : A2 (la vérification de §2bis ne voyait que les Ingress : commande des Services non
+  `ClusterIP` ajoutée, sortie attendue vide ; pas de garde hors ligne, un motif texte buterait sur le commentaire de
+  `postgres-pg_hba.conf` qui cite NodePort), A4 (« notamment » devant les refus audités), A5 (supprimée « par la purge
+  quotidienne suivante »), A6 (séquences d'échappement imprimées depuis le réseau), A7 (condition 401 groupée). Non
+  corrigés : A1 (durée du journal d'audit non chiffrée : la rotation de l'hébergeur n'est pas mesurée, à l'auteur), A3
+  (ChatGPT : D-E), A8 (sonde (c) sans `--proto =https` : l'URL est https, sans redirection suivie, aucun impact), A9
+  (`kc` sans `--request-timeout` avant `run-job.sh` : un blocage avant lancement n'enregistre rien ; le faux kubectl
+  distingue les deux suppressions par cette absence), A10 (C8), A11 (`sizeLimit`, `enableServiceLinks` : motif des autres
+  Jobs, antérieur), A12 (`$IMAGE` sans contrôle de format, antérieur), A13 (fonctions bash exportées : accepté, écrit),
+  A14 (hôtes CIMD partagés, #651), A15 (ConfigMap modifiable entre création et montage : C8, un seul opérateur).
+- **Série de corrections 16, faite** (fil principal) : `a8087cf5` (`printable` dans l'audit, deux cas rouges — 2 BEL et
+  1 BEL imprimés — puis verts, 518 `ok` ; le Content-Type des métadonnées passe aussi par `printable`, site non couvert
+  par un cas : le faux curl ne simule pas `%{content_type}`), `4cee92ad` (politique FR/EN, épingles du spec intactes,
+  53 tests verts), `df4dcc9b` (§2bis, `git diff -U0` : un seul bloc ajouté).
+- **Relecture de la série 16, rendue** (`/code-review medium diff 2a56af33...HEAD`) : 5 constats, tous corrigés en
+  série 17 : #1 (`resource` / `issuer` lus par `jq -r` imprimés bruts), #2 (Content-Type et `Expires` de `security.txt`
+  bruts), #3 (`echo "$HEADERS_RAW"` déversait les en-têtes bruts), #4 (le test prouvait l'absence de la séquence, jamais
+  la ligne nettoyée), #5 (le filtre jq de §2bis bloquait à tort sur un Service `ExternalName`).
+- **Série de corrections 17, faite** (fil principal) : `3373b5df` (`printable_lines` pour les dumps, le texte de la page
+  et les en-têtes de cache ; `printable` sur security.txt et les métadonnées ; le code de statut des sondes à dump brut
+  nettoyé dès l'extraction, curl 8.14 acceptant `HTTP/1.1 401<ESC>]0;t<BEL> x`, mesuré ; le faux curl remplit
+  `%{content_type}` et écrit le corps sans `-o` ; nouveau cas `ctrl-received` : 10 échecs avant correction, 529 `ok`
+  après ; invariant consigné dans `outillage-smoke.md`), `d6c1aa91` (§2bis : `ExternalName` écarté sauf `externalIPs`,
+  ce que les deux portes ne cherchent pas). Coût accepté : une lettre accentuée s'imprime en autant de `?` que
+  d'octets. Contrôles : shellcheck de la CI, `check-claude-rules.sh`, `run-job.test.sh` (76 `ok`),
+  `mcp-client-register.test.sh` (105 `ok`), front (194 fichiers, 3000 tests, lint, build) verts ; back (6909 tests,
+  `back-quality` exit 0) lancé après les commits de la série 16, aucun fichier de `backend/` touché depuis.
+- **Relecture de la série 17, rendue** (`/code-review medium diff df4dcc9b...HEAD`) : 5 constats. Corrigés en série 18 :
+  #1 (antérieur, #647 : `value="$(jq -er …)"` retirait les sauts de ligne finals, `"…/api/mcp\n"` passait OK), #2 (le
+  contrôle global ne voyait qu'ESC `]` et BEL), #5 (la doc du faux curl taisait le corps sur la sortie standard). #4
+  (messages de curl sur stderr non nettoyés) mesuré puis consigné en limite acceptée. Noté sans correction : #3
+  (antérieur : sous `pipefail`, un curl qui échoue après ses en-têtes imprime les en-têtes de cache puis « aucun en-tête
+  de cache/compression » ; affichage seul, section informative, aucun OK à tort).
+- **Série de corrections 18, faite** (fil principal) : `5b8d9f1d` (`jq -ej` et un `x` de garde ôté après capture ;
+  nouveau cas `oauth-newline` ; CSI ajouté à la séquence piégée et contrôle global « aucun BEL, aucun ESC hors des
+  couleurs » ; doc du faux curl ; règle `outillage-smoke.md`). Rouge : le cas `issuer` suivi de `\n` passait OK (plus 3
+  attentes à corriger dans le test : l'audit met en minuscules les en-têtes bavards et les Content-Type, `?[2k`) ; vert :
+  531 `ok`. Mesures locales (127.0.0.1, curl 8.14.1) : une cible de redirection à octet de contrôle est refusée (sortie 3,
+  « Malformed input to a URL function ») sans écho ; un certificat auto-signé échoue sur sa chaîne sans son sujet ; avec
+  `--cacert`, un CN sans SAN discordant est répété brut. Contrôles : shellcheck de la CI, `check-claude-rules.sh`.
+- **Relecture de la série 18, rendue** (`/code-review medium diff d6c1aa91...HEAD`) : 4 constats. Corrigés en série 19 :
+  #1 important (un octet nul final disparaissait dans `$(…)`, `"…/api/mcp\u0000"` passait OK), #2 (cas `resource`,
+  sauts multiples et `x` final reçu non couverts), #3 (`control_left` retirait tout SGR, un `ESC [ 8 m` reçu passait).
+  #4 (clé en double : jq juge la dernière) consigné en limite acceptée dans la règle : le serveur répond par une
+  `JsonResponse`, un tableau PHP ne porte pas deux fois une clé.
+- **Série de corrections 19, faite** (fil principal) : `e447ab46` (filtre jq `select(explode | all(. != 0))`, message
+  « avec un octet nul » ; cas `oauth-newline`, `oauth-guard`, `oauth-nul` ; liste exacte des couleurs de l'audit
+  `0`, `1`, `1;36`, `31`, `32`, `33` ; règle). Rouge : `oauth-nul` OK à tort (1 échec, 533 `ok`) ; vert : 534 `ok`.
+  Contrôles : shellcheck de la CI, `check-claude-rules.sh`.
+- **Relecture de la série 19, rendue** (`/code-review medium diff 5b8d9f1d...HEAD`) : 6 constats, tous corrigés en série
+  20 : #1 important (un octet nul **brut** dans le corps se perdait à la capture `response="$(curl …)"`, avant jq : seul
+  `\u0000` était refusé), #2 (la règle sur-affirmait le refus de l'octet nul), #3 (le cas `oauth-nul` ne distinguait pas un
+  refus de l'octet nul d'un JSON illisible), #4 (commentaire de `CTRL_SEQ` périmé), #5 (aucun cas ne prouvait que la liste
+  exacte des couleurs compte un SGR reçu), #6 (un message pour quatre causes).
+- **Série de corrections 20, faite** (fil principal) : `d0c19ac5` (capture `| LC_ALL=C tr '\0' '\001'` comme
+  `probe_headers_body`, jq refuse alors le document ; messages selon le code de jq, 4 « champ … absent, non textuel ou avec un
+  octet nul », 5 « document … illisible ou pas un objet JSON » ; le faux curl écrit `X-Fake-Body-Raw` sur la sortie standard
+  sans `-o` ni `-D -` ; cas octet nul brut, champ non textuel, témoin `\u0001` dans l'audit du `\u0000`, garde de
+  `control_left` sur deux fichiers construits ; règle). Mesuré avant (jq 1.7) : sortie 5 pour `{`, `<html>`, `[1]`, `"s"`
+  et un `\001` brut dans une chaîne ; 4 pour un corps vide, un champ absent ou non textuel. Rouge : 535 `ok`, 3 FAIL (octet
+  nul brut OK à tort, deux messages) ; vert : 538 `ok`. Contrôles : shellcheck de la CI, `check-claude-rules.sh`.
+- **Relecture de la série 20, rendue** (`/code-review medium diff e447ab46...HEAD`) : 4 constats (2 mineurs, 2
+  antérieurs), tous corrigés en série 21 : un corps vide ou `null` se disait « champ absent » ; le refus de l'octet nul
+  brut tenait au code de sortie de jq 1.7 (jq 1.6 sort en 2 sur une erreur d'analyse) ; jq, en flux, lisait deux
+  documents à la suite et `-j` collait leurs valeurs (`{"resource":"…/api"}{"resource":"/mcp"}` passait pour la valeur
+  exacte) ; la capture n'avait pas de borne de taille.
+- **Série de corrections 21, faite** (fil principal) : `19b4fd2f` (capture bornée à 64 Kio et un octet par `head -c`,
+  garde `x`, refus au-delà ; octet nul brut, devenu `\001`, refusé en bash avant jq, quelle que soit sa version ;
+  `jq -s` exige un seul objet, tout code autre que 4 se dit « document … illisible ou pas un seul objet JSON » ; le faux
+  curl écrit `X-Fake-Body-Big` sur la sortie standard sans `-o` ni `-D -` ; cas `oauth-stream` et `oauth-big` ; règle
+  `outillage-smoke.md`). Mesuré avant (jq 1.7, `-sej`) : 5 pour `''`, un blanc, `null`, deux documents, `{`, `<html>`,
+  `[1]`, `"s"`, un `\001` brut ; 4 pour `{"a":5}`, `{}`, `\u0000` ; 0 pour une valeur valide. Rouge : 539 `ok`, 3 FAIL
+  (deux documents OK à tort, message de `null`, message du gros corps) ; vert : 542 `ok`. Contrôles : shellcheck de la
+  CI, `check-claude-rules.sh` (rc 0, revérifiés sur `19b4fd2f`).
+- **Série 21 non relue** : la pause pour redémarrage est tombée avant sa relecture (voir « Pause pour redémarrage »,
+  en tête de cette note).
+- **Question ouverte (série 15)** : le §6 bis du registre et la politique (« ne fait que transiter par la base de données »)
+  disent encore que le texte du `role` passe par la session ; c'était la 0.8.1. La règle des sessions dit qu'en 0.9 aucune
+  réponse n'y entre, mais aucun test ne l'épingle pour le prompt (seul le corpus l'est) : la sur-déclaration est sans
+  danger ; la retirer suppose d'abord un test, à décider par l'auteur.
 - **Question ouverte (série 13)** : le registre §8 ne mentionne ni la veille technique ni la traduction du backoffice
   (plateforme `anthropic` de `config/packages/ai.yaml` ; l'assistant de carrière passe par Scaleway). La politique les
   couvre par sa phrase générale (services possiblement hors UE, sans donnée personnelle d'un visiteur ou d'un compte),
@@ -292,3 +460,84 @@
   kustomize » est périmé, comme le commentaire de `k8s/base/kustomization.yaml` l. 47-52 : trois CronJobs, tous dans
   les `resources` de kustomize (l. 12-14) ; la raison tient par les Jobs hors kustomize (huit lisent `backend-config`,
   dont `mcp-client-register-job`). Antérieur à T14, non corrigé (documentation, sévérité basse).
+
+## Annexe — brouillon du corps de PR (recopié du scratchpad avant le redémarrage)
+
+À remettre à jour à l'ouverture : nombre d'`ok` de l'audit si une série 22 en ajoute, preuves relancées sur la tête.
+
+````markdown
+Tâche 14 de la spec 0007 (#653), **partie 1 seulement** : tout ce qui se livre sans préprod. La partie 2 du plan (L3 à L10 : `develop`, release, préprod, essais des vrais clients, prod) attend l'accord de l'auteur.
+
+## Summary
+
+Préprod : les trois chemins machine d'une connexion MCP sortent de la Basic Auth, rien d'autre (D-A).
+
+```diff
+ préprod, objets Ingress
+ ├── cp-ghostotof                 Basic Auth   SPA, /api/* (autorisation, consentement, compte compris)
+ ├── cp-ghostotof-oauth-metadata  sans        2 documents /.well-known/… en Exact
++└── cp-ghostotof-mcp-oauth       sans        /api/mcp, /api/oauth/token, /api/oauth/revoke en Exact
+```
+
+`PreprodBasicAuthScopeTest` et `RouteRawPathParityTest` ferment la liste (encodages, segments `.`/`..`, barres doublées) ; l'audit le prouve sur le vrai service.
+
+```diff
+ tools/audit-prod.sh
++  6quater    portée de la Basic Auth (préprod seulement)
++  6quinquies chemins machine : aucun défi Basic, 308 vers https:// au même chemin, défi Bearer exact
+```
+
+Enregistrer un client MCP sans `kubectl exec` (D-D) :
+
+```text
+tools/mcp-client-register.sh
+  crée la ConfigMap mcp-client-register (champs du client)
+  run-job.sh k8s/base/mcp-client-register-job.yaml   # Job hors kustomize
+    app:mcp:client:register (lit la ConfigMap)
+  supprime la ConfigMap (aussi sur signal)
+```
+
+Textes, FR et EN :
+
+```diff
+ « Brancher votre assistant »
++  bloc de connexion par client : procédure (liste ordonnée) ou avis (ChatGPT : palier de confiance pas encore ouvert)
+ Politique de confidentialité
++  connexions MCP, destinataires, transferts alignés sur le registre §3.4 et §8
++  PrivacyPolicyMirrorsAllowedClientDomainsTest : la politique nomme exactement app.mcp.cimd.allowed_domains
+```
+
+Docs : ADR 0006 (D-A), registre §3.4, règles `deploiement*.md` et `mcp-oauth.md`, `k8s/README.md` (« Enregistrer un client MCP »), notes de release et sort des reports des tâches 8, 9 et 12 dans `tasks/todo.md`.
+
+## Evidence
+
+Contrôles sur la tête de branche :
+
+- `make back-test` : OK, 6909 tests, 132043 assertions ; `make back-quality` (PHPStan, Rector, Psalm, `lsp:check`) : sortie 0.
+- `make front-test` : 194 fichiers, 3000 tests ; `make front-lint` et `make front-build` : sortie 0.
+- `tools/tests/audit-prod.test.sh` : 542 `ok` (3 à 4 min) ; `tools/tests/mcp-client-register.test.sh` : 105 `ok` ; `tools/tests/run-job.test.sh` : 76 `ok` ; le shellcheck du job `tools-tests` et `tools/check-claude-rules.sh` : sortie 0.
+
+Chaque correction a d'abord été vue rouge pour la bonne raison, puis verte :
+
+- `PreprodBasicAuthScopeTest` : rouge 4/7 avant l'Ingress ; `RouteRawPathParityTest` : 4 mutations vues rouges.
+- Audit, sondes 6quater et 6quinquies : 26 cas nouveaux rouges avant le code.
+- Séquences d'échappement que l'audit imprimait depuis le réseau : 2 cas, puis 10 échecs (`ctrl-received` : forme nettoyée absente, 9 lignes avec BEL), puis verts.
+- Signaux de `mcp-client-register.sh` (Ctrl-C, TERM, HUP, tube sans lecteur, avertissement de kubectl) : 3 puis 2 cas rouges avant leurs corrections.
+- Textes de la page et de la politique : 20 puis 7 échecs ; `PrivacyPolicyMirrorsAllowedClientDomainsTest` et l'unicité des identifiants de guide rouges sur mutation de `fr.ts` ; `vue-tsc` rouge sur une procédure vide.
+
+## Merge Danger
+
+**Door:** two-way
+
+Vers la mère seulement : rien n'est déployé tant que la mère ne passe pas par `develop` puis une release. Aucune migration, aucune variable d'environnement.
+
+**Blast Radius:** préprod
+
+Au premier déploiement de préprod, trois chemins y deviennent joignables sans Basic Auth : `/api/mcp` y sert le contenu anonyme et du palier de base (accepté : la préprod ne contient que du contenu publiable), `/token` et `/revoke` exigent un client enregistré. La prod n'a pas de Basic Auth : rien n'y change, hormis les textes de la page et de la politique.
+
+Closes #653 (ne ferme rien vers la mère : fermée à la main après la fusion).
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_01SexJivTrKeHyUYAtAYLBDt
+````
