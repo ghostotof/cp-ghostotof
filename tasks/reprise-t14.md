@@ -4,7 +4,7 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **07, relecture de la série 4** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : relecture de la série 1 (Tasks 3, 1, 2) — `/code-review medium` sur `diff 08589274...HEAD`
+- **État au 2026-11-30** : étape **05, série de corrections 5** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. **Prochaine action** : relecture de la série 1 (Tasks 3, 1, 2) — `/code-review medium` sur `diff 08589274...HEAD`
   + `agent-skills:security-auditor` (Basic Auth, exposition) ; puis Tasks 4A, 4B, 5, 6A, 6B.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -54,8 +54,19 @@
   `jq` sur règle sans `http` et annotations nginx hors `auth-*`, références à `PreprodBasicAuthEscapes`).
   Notés sans correction : `has_allow_method` garde un `grep -q` en fin de pipe ; SIGTERM du script sans cas propre ;
   annotations d'un autre contrôleur que ingress-nginx non listées. Question : la borne de 6 segments variables.
-  **Prochaine action** : relire la série 4 (`/code-review medium` sur `diff 271c2fc6...99434b0b` +
-  `agent-skills:security-auditor`), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes, PR vers la
+  Relue (`diff 271c2fc6...99434b0b`) : `/code-review` 4 importants (pod du Job survivant au Ctrl-C faute de
+  `--cascade=foreground` ; segment « . » seul plus jamais engendré, régression mesurée contre l'ancienne simulation ;
+  README préprod puis prod sans garde ; `has_allow_method` sous pipefail) et 4 nits ; audit S4-1 moyen (= « . »),
+  S4-2 faible (`..` intercalé après un segment statique du milieu, défaut antérieur), S4-3 info (`//`), S4-4..S4-6
+  faibles (cascade, ConfigMap orpheline si signal pendant `create`, `cp` sans `--` et liens symboliques suivis),
+  S4-7 info (`--context`), S4-9 info (Unicode invisible dans `client-id`/`name`, validation de la commande PHP),
+  S4-10 faible (sondes « . », `//`, `/healthz`, `oauth-authorization-server`), S4-12/S4-13 info.
+- **Série de corrections 5, en cours** (point fixe `cc1a714a`) : E1 recherche exhaustive bornée dans
+  `RouteRawPathParityTest` (S4-1..S4-3, toutes les méthodes de la route), E2 `audit-prod.sh` (awk unique, sondes),
+  E3 script d'enregistrement + README + `PreprodBasicAuthScopeTest` (cascade, `cm` avant `create`, `cp --` et refus
+  des liens, contexte affiché et confirmé, `&&` préprod→prod, `umask` en sous-shell, champ liste inconnu refusé,
+  préfixe et ConfigMap du contrôleur). Laissés écrits : `localhost:port` refusé par l'audit (question), S4-9, S4-14.
+  **Prochaine action** : finir la série 5, puis la relire (`diff cc1a714a...HEAD`), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes, PR vers la
   mère, fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
