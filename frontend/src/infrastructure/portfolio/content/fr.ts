@@ -97,7 +97,7 @@ const fr: PortfolioLocaleContent = {
   privacyPolicy: {
     eyebrow: 'Vie privée',
     title: 'Politique de confidentialité',
-    lastUpdated: 'Dernière mise à jour : 29 octobre 2026',
+    lastUpdated: 'Dernière mise à jour : 30 novembre 2026',
     sections: [
       {
         heading: 'Responsable du traitement',
@@ -154,6 +154,20 @@ const fr: PortfolioLocaleContent = {
         ],
       },
       {
+        heading: 'Connexions MCP',
+        paragraphs: [
+          "Si l'éditeur vous accorde un accès nominatif (palier de confiance), vous pouvez accorder à votre propre client MCP — Claude, ChatGPT, un éditeur de code… — une connexion qui lui ouvre, en votre nom, la lecture du corpus nominatif du site (le CV nominatif, le CV sans identité, les études de cas). Elle n'existe que sur votre accord explicite, donné sur une page de consentement, et vous la révoquez à tout moment dans « Mes connexions MCP ».",
+        ],
+        list: [
+          "Données enregistrées pour chaque connexion : l'identifiant de votre compte (un identifiant technique, pas votre adresse email), le client (son identifiant public et son nom), la portée accordée (la lecture du corpus nominatif), les dates d'octroi, de premier échange du code d'autorisation, de dernier usage et de révocation, et la cause de la révocation (vous-même, le client, un changement de mot de passe, la perte de l'accès de confiance, un soupçon de vol de jeton, l'expiration).",
+          "Codes d'autorisation, jetons d'accès et jetons de rafraîchissement : seule leur empreinte est conservée, jamais leur valeur.",
+          "Base légale : exécution du service demandé (article 6-1-b du RGPD) — la connexion n'existe que sur votre accord.",
+          "Durées de validité : code d'autorisation, 10 minutes ; jeton d'accès, 1 heure ; jeton de rafraîchissement, 30 jours (remplacé à chaque usage) ; connexion, expirée après 30 jours sans usage et au plus tard 90 jours après son octroi ; autorisation abandonnée (code jamais échangé), 1 heure.",
+          "Après la fin d'une connexion : les codes et jetons morts sont supprimés par une purge quotidienne ; la ligne d'une connexion révoquée ou expirée (compte, client, dates, cause) est conservée 6 mois, puis supprimée. La suppression de votre compte supprime aussi ses connexions.",
+          "Journal d'audit : l'octroi, la révocation, les refus (jeton refusé, autorisation refusée) et chaque lecture du corpus nominatif sont inscrits au journal d'audit de sécurité, avec la date, les identifiants du compte, de la connexion et du client, et l'adresse IP — jamais le contenu échangé. Ce journal est fait de lignes de journal du serveur, sans copie en base de données, bornées par la rotation de l'hébergeur ; intérêt légitime (sécurité du traitement).",
+        ],
+      },
+      {
         heading: 'Destinataires',
         paragraphs: [
           "Les données du formulaire de contact sont transmises à la boîte email de l'éditeur, via le prestataire technique d'envoi d'emails utilisé en production (Scaleway, France), qui achemine aussi les invitations de compte ; cette boîte est hébergée en France (OVHcloud). L'adresse email d'un compte sur invitation n'est visible que de l'éditeur. Lorsque vous choisissez un mot de passe, un fragment anonyme de son empreinte (5 caractères) est comparé à une base de mots de passe compromis (Have I Been Pwned) ; ni le mot de passe ni votre identité ne sont transmis. Aucune donnée n'est vendue, louée ou transmise à des tiers à des fins commerciales.",
@@ -169,7 +183,8 @@ const fr: PortfolioLocaleContent = {
       {
         heading: 'Transferts hors Union européenne',
         paragraphs: [
-          "Aucun transfert de données hors de l'Union européenne n'est effectué : l'hébergement, la base de données, l'envoi des emails et la boîte de réception de l'éditeur sont situés en France.",
+          "Le site lui-même ne transfère aucune donnée hors de l'Union européenne : l'hébergement, la base de données, l'envoi des emails et la boîte de réception de l'éditeur sont situés en France. Le fragment de cinq caractères d'une empreinte de mot de passe transmis à Have I Been Pwned ne désigne personne et n'est pas une donnée personnelle.",
+          "Ce que vous décidez vous-même est différent : le client MCP que vous connectez, et le fournisseur d'IA derrière lui (Anthropic, OpenAI ou un autre, que vous choisissez, pas l'éditeur), reçoivent les jetons de votre connexion et, à chaque appel de l'outil nominatif, le corpus nominatif que vous demandez — des données d'identité et de parcours de l'éditeur, non les vôtres. Ce fournisseur peut être établi hors de l'Union européenne ; il en répond sous sa propre responsabilité et selon ses propres conditions, que l'éditeur ne maîtrise pas. Vous restez libre de ne connecter aucun client MCP, ou de révoquer la connexion à tout moment.",
         ],
       },
     ],

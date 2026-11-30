@@ -97,7 +97,7 @@ const en: PortfolioLocaleContent = {
   privacyPolicy: {
     eyebrow: 'Privacy',
     title: 'Privacy policy',
-    lastUpdated: 'Last updated: October 29, 2026',
+    lastUpdated: 'Last updated: November 30, 2026',
     sections: [
       {
         heading: 'Data controller',
@@ -154,6 +154,20 @@ const en: PortfolioLocaleContent = {
         ],
       },
       {
+        heading: 'MCP connections',
+        paragraphs: [
+          'If the publisher grants you named access (the trusted tier), you can grant your own MCP client — Claude, ChatGPT, a code editor… — a connection that opens, on your behalf, the reading of the site’s nominative corpus (the nominative CV, the CV without identity, the case studies). It exists only with your explicit agreement, given on a consent page, and you revoke it at any time in “My MCP connections”.',
+        ],
+        list: [
+          'Data recorded for each connection: the identifier of your account (a technical identifier, not your email address), the client (its public identifier and its name), the scope granted (reading of the nominative corpus), the dates of grant, of the first exchange of the authorization code, of last use and of revocation, and the cause of the revocation (you, the client, a password change, the loss of trusted access, a suspected token theft, expiry).',
+          'Authorization codes, access tokens and refresh tokens: only their fingerprint is kept, never their value.',
+          'Legal basis: performance of the requested service (Article 6(1)(b) GDPR) — the connection exists only with your agreement.',
+          'Validity periods: authorization code, 10 minutes; access token, 1 hour; refresh token, 30 days (replaced at each use); connection, expires after 30 days without use and at most 90 days after being granted; abandoned authorization (code never exchanged), 1 hour.',
+          'After a connection ends: dead codes and tokens are deleted by a daily purge; the row of a revoked or expired connection (account, client, dates, cause) is kept for 6 months, then deleted. Deleting your account also deletes its connections.',
+          'Audit log: the grant, the revocation, the refusals (a token refused, an authorization refused) and every reading of the nominative corpus are recorded in the security audit log, with the date, the identifiers of the account, the connection and the client, and the IP address — never the content exchanged. That log is made of server log lines, with no copy in the database, bounded by the host’s log rotation; legitimate interest (security of processing).',
+        ],
+      },
+      {
         heading: 'Recipients',
         paragraphs: [
           "Contact form data is sent to the publisher's mailbox, via the email delivery provider used in production (Scaleway, France), which also delivers account invitations; that mailbox is hosted in France (OVHcloud). An invited account's email address is visible to the publisher only. When you choose a password, an anonymous fragment of its hash (5 characters) is checked against a database of compromised passwords (Have I Been Pwned); neither the password nor your identity is transmitted. No data is sold, rented, or shared with third parties for commercial purposes.",
@@ -169,7 +183,8 @@ const en: PortfolioLocaleContent = {
       {
         heading: 'Transfers outside the European Union',
         paragraphs: [
-          "No data is transferred outside the European Union: hosting, the database, email delivery and the publisher's mailbox are all located in France.",
+          'The site itself transfers no data outside the European Union: hosting, the database, email delivery and the publisher’s mailbox are all located in France. The five-character fragment of a password hash sent to Have I Been Pwned designates no one and is not personal data.',
+          'What you decide yourself is different: the MCP client you connect, and the AI provider behind it (Anthropic, OpenAI or another, which you choose, not the publisher), receive the tokens of your connection and, on each call of the nominative tool, the nominative corpus you request — the publisher’s identity and career data, not yours. That provider may be established outside the European Union; it answers for it under its own responsibility and its own terms, which the publisher does not control. You are free not to connect any MCP client, or to revoke the connection at any time.',
         ],
       },
     ],

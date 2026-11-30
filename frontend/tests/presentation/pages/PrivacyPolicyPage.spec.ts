@@ -4,11 +4,16 @@ import PrivacyPolicyPage from '../../../src/presentation/pages/PrivacyPolicyPage
 import { PORTFOLIO_CONTENT_REPOSITORY } from '../../../src/application/portfolio/usePortfolioContent'
 import { StaticPortfolioContentRepository } from '../../../src/infrastructure/portfolio/StaticPortfolioContentRepository'
 import { createAppI18n } from '../../../src/presentation/i18n'
+import { expectNoAccessibilityViolation } from '../../support/axe'
+import type { Locale } from '../../../src/domain/portfolio/entities/Locale'
 
-function mountPrivacyPolicyPage() {
+function mountPrivacyPolicyPage(locale: Locale = 'fr') {
+  const i18n = createAppI18n()
+  i18n.global.locale.value = locale
+
   return mount(PrivacyPolicyPage, {
     global: {
-      plugins: [createAppI18n()],
+      plugins: [i18n],
       provide: { [PORTFOLIO_CONTENT_REPOSITORY as symbol]: new StaticPortfolioContentRepository() },
     },
   })
@@ -52,6 +57,153 @@ describe('PrivacyPolicyPage', () => {
     const h2Titles = wrapper.findAll('h2').map((h2) => h2.text())
     for (const section of privacyPolicy.sections) {
       expect(h2Titles).toContain(section.heading)
+    }
+  })
+
+  it("ne présente aucune violation d'accessibilité", async () => {
+    await expectNoAccessibilityViolation(mountPrivacyPolicyPage())
+  })
+})
+
+/**
+ * Connexions MCP (#653, Task 5) : la politique résume le registre des traitements (§3.4, §6, §8).
+ * Les titres de section se lisent dans le catalogue ; les faits (durées, destinataires) sont
+ * des expressions courtes sur le texte rendu de la section, car c'est leur énoncé qui compte.
+ */
+interface McpFacts {
+  /** Titre attendu de la section des connexions MCP. */
+  heading: RegExp
+  /** Ce que la section nomme : compte, client, portée, dates, cause, empreinte, base légale. */
+  data: RegExp[]
+  /** Les durées de `app.mcp.lifetime.*`, de `revoked_connection_retention` et la purge. */
+  durations: RegExp[]
+  /** Les destinataires choisis par la personne, nommés dans la section des transferts. */
+  recipients: RegExp[]
+  /** L'ancienne phrase, qui ne doit plus figurer dans la section des transferts. */
+  noTransferSentence: RegExp
+  auditLog: RegExp[]
+  lastUpdated: string
+}
+
+const MCP_FACTS: Record<Locale, McpFacts> = {
+  fr: {
+    heading: /^Connexions MCP$/,
+    data: [
+      /identifiant de votre compte/,
+      /le client \(son identifiant public et son nom\)/,
+      /portée accordée/,
+      /dates d'octroi/,
+      /cause de la révocation/,
+      /seule leur empreinte est conservée, jamais leur valeur/,
+      /exécution du service demandé/,
+      /Mes connexions MCP/,
+    ],
+    durations: [
+      /code d'autorisation, 10 minutes/,
+      /jeton d'accès, 1 heure/,
+      /jeton de rafraîchissement, 30 jours/,
+      /30 jours sans usage/,
+      /90 jours/,
+      /autorisation abandonnée \(code jamais échangé\), 1 heure/,
+      /conservée 6 mois/,
+      /purge quotidienne/,
+    ],
+    recipients: [/client MCP/, /fournisseur d'IA/, /Anthropic/, /OpenAI/, /choisissez/],
+    noTransferSentence: /Aucun transfert/i,
+    auditLog: [/journal d'audit/, /lecture du corpus nominatif/],
+    lastUpdated: '30 novembre 2026',
+  },
+  en: {
+    heading: /^MCP connections$/,
+    data: [
+      /identifier of your account/,
+      /the client \(its public identifier and its name\)/,
+      /scope granted/,
+      /dates of grant/,
+      /cause of the revocation/,
+      /only their fingerprint is kept, never their value/,
+      /performance of the requested service/,
+      /My MCP connections/,
+    ],
+    durations: [
+      /authorization code, 10 minutes/,
+      /access token, 1 hour/,
+      /refresh token, 30 days/,
+      /30 days without use/,
+      /90 days/,
+      /abandoned authorization \(code never exchanged\), 1 hour/,
+      /kept for 6 months/,
+      /daily purge/,
+    ],
+    recipients: [/MCP client/, /AI provider/, /Anthropic/, /OpenAI/, /choose/],
+    noTransferSentence: /No data is transferred|No transfer/i,
+    auditLog: [/audit log/, /reading of the nominative corpus/],
+    lastUpdated: 'November 30, 2026',
+  },
+}
+
+/** Le texte rendu de la section dont le h2 porte ce titre (ses paragraphes et sa liste). */
+function renderedSectionText(wrapper: ReturnType<typeof mountPrivacyPolicyPage>, heading: string): string {
+  const h2 = wrapper.findAll('h2').find((candidate) => candidate.text() === heading)
+  expect(h2, `h2 « ${heading} » absent`).toBeDefined()
+
+  return h2?.element.parentElement?.textContent ?? ''
+}
+
+describe.each(['fr', 'en'] as const)('PrivacyPolicyPage, connexions MCP (%s)', (locale) => {
+  const facts = MCP_FACTS[locale]
+  const privacyPolicy = new StaticPortfolioContentRepository().getPrivacyPolicyContent(locale)
+
+  /** La section des connexions MCP, repérée par son sigle dans le catalogue. */
+  function mcpHeading(): string {
+    const headings = privacyPolicy.sections.map((section) => section.heading).filter((h) => h.includes('MCP'))
+    expect(headings).toHaveLength(1)
+
+    return headings[0]
+  }
+
+  /** La section des transferts, repérée par son rang : la dernière de la politique. */
+  function transfersHeading(): string {
+    return privacyPolicy.sections[privacyPolicy.sections.length - 1].heading
+  }
+
+  it('affiche la date de dernière mise à jour de ce changement', () => {
+    expect(mountPrivacyPolicyPage(locale).text()).toContain(privacyPolicy.lastUpdated)
+    expect(privacyPolicy.lastUpdated).toContain(facts.lastUpdated)
+  })
+
+  it('décrit les connexions MCP dans une section à part', () => {
+    const wrapper = mountPrivacyPolicyPage(locale)
+
+    expect(mcpHeading()).toMatch(facts.heading)
+    const text = renderedSectionText(wrapper, mcpHeading())
+    for (const fact of facts.data) {
+      expect(text).toMatch(fact)
+    }
+  })
+
+  it('donne les durées de conservation des connexions', () => {
+    const text = renderedSectionText(mountPrivacyPolicyPage(locale), mcpHeading())
+
+    for (const duration of facts.durations) {
+      expect(text).toMatch(duration)
+    }
+  })
+
+  it("ne dit plus qu'aucune donnée ne quitte l'Union européenne", () => {
+    const text = renderedSectionText(mountPrivacyPolicyPage(locale), transfersHeading())
+
+    expect(text).not.toMatch(facts.noTransferSentence)
+    for (const recipient of facts.recipients) {
+      expect(text).toMatch(recipient)
+    }
+  })
+
+  it('mentionne le journal d’audit des connexions', () => {
+    const text = renderedSectionText(mountPrivacyPolicyPage(locale), mcpHeading())
+
+    for (const fact of facts.auditLog) {
+      expect(text).toMatch(fact)
     }
   })
 })
