@@ -26,10 +26,11 @@
 #     illisible (S6-B) ;
 #   - RUN_JOB_KUBECTL, WAIT_ROLLOUT_KUBECTL, RUN_JOB_WAIT, WAIT_ROLLOUT_SLEEP,
 #     WAIT_ROLLOUT_CLOCK exportés et TMPDIR à deux-points (S6-C) ou relatif
-#     (S7-1), fonction
-#     `kubectl` exportée et kubectl en chemin relatif (S6-D) : sans effet ou
-#     refusés ;
+#     (S7-1), fonction `kubectl` exportée et kubectl en chemin relatif (S6-D) :
+#     sans effet ou refusés ;
 #   - fichier de 5 Mo : copie bornée, refus « plus de 4 Kio » (S6-I) ;
+#   - SIGINT pendant une copie bloquée (faux dd) : arrêt en moins de 3 s, sans
+#     « copie impossible » ni appel kubectl (S7-3, timeout --foreground) ;
 #   - succès : la ConfigMap créée par le script est supprimée à la fin, et ne
 #     contient que les trois fichiers attendus ;
 #   - SIGINT pendant run-job : le Job est arrêté AVANT la suppression de la
@@ -519,12 +520,13 @@ fi
 
 # signal_run <marqueur> [VAR=valeur …] : lance le script sur $VALUES, envoie un
 # SIGINT au groupe quand <marqueur> apparaît dans $FAKE_DIR ; statut dans $status,
-# stderr dans $FAKE_DIR/stderr.
+# stderr dans $FAKE_DIR/stderr, secondes entre le signal et la sortie dans
+# $FAKE_DIR/elapsed. Un PATH passé en argument l'emporte (env : le dernier gagne).
 signal_run() {
   local marker="$1"
   shift
   reset_case
-  status="$(env "$@" PATH="$TMP/bin:$PATH" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" \
+  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" \
     python3 -I - <<'PY2'
 import os, signal, subprocess, time
 p = subprocess.Popen(["bash", os.environ["TMP_SCRIPT"], "preprod", os.environ["VALUES"]],
@@ -537,8 +539,12 @@ for _ in range(100):
         break
     time.sleep(0.1)
 os.killpg(p.pid, signal.SIGINT)
+sent = time.monotonic()
 try:
-    print(p.wait(timeout=20))
+    rc = p.wait(timeout=20)
+    with open(os.path.join(os.environ["FAKE_DIR"], "elapsed"), "w") as e:
+        e.write("%.2f\n" % (time.monotonic() - sent))
+    print(rc)
 except subprocess.TimeoutExpired:
     os.killpg(p.pid, signal.SIGKILL)
     print("timeout")
@@ -594,6 +600,22 @@ reread_interrupted_stop_failed() {
     && grep -qF 'delete configmap mcp-client-register' "$FAKE_DIR/stderr"
 }
 check "Ctrl-C pendant la relecture du Job, arrêt en échec : ConfigMap laissée, commande et issue incertaine" reread_interrupted_stop_failed
+
+# --- Série 8 (S7-3) : Ctrl-C pendant la copie bornée d'un fichier de valeurs ---
+# Un `dd` bloqué (fichier lent, tube posé après le pré-contrôle) : le signal du
+# terminal l'atteint et le script s'arrête aussitôt, sans attendre les 5 s de
+# timeout ni conclure à une « copie impossible » (statut 2).
+mkdir -p "$TMP/slowdd"
+printf '#!/bin/sh\n: > "$FAKE_DIR/dd-started"\nexec sleep 30\n' > "$TMP/slowdd/dd"
+chmod +x "$TMP/slowdd/dd"
+signal_run dd-started PATH="$TMP/slowdd:$TMP/bin:$PATH"
+copy_interrupted() {
+  [ "$status" != 2 ] && [ "$status" != 0 ] && [ "$status" != timeout ] \
+    && ! grep -qF 'copie impossible' "$FAKE_DIR/stderr" \
+    && awk '{exit !($1 < 3)}' "$FAKE_DIR/elapsed" \
+    && [ ! -s "$FAKE_DIR/calls" ]
+}
+check "Ctrl-C pendant la copie (dd bloqué) : arrêt immédiat, ni « copie impossible » ni appel kubectl" copy_interrupted
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."

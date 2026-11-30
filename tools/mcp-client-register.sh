@@ -121,8 +121,12 @@ for f in client-id name redirect-uris; do
   # pré-contrôle par un tube, n'est jamais lu en entier. `dd` plutôt que
   # `head -c` : iflag=nofollow refuse un lien posé entre le pré-contrôle et la
   # copie (head le suivrait) ; fullblock lit jusqu'à 4097 octets même par
-  # morceaux. GNU coreutils (Debian, runner Ubuntu).
-  timeout 5 dd if="$SRC/$f" of="$dir/values/$f" bs=4097 count=1 iflag=nofollow,fullblock status=none 2> /dev/null \
+  # morceaux. GNU coreutils (Debian, runner Ubuntu). --foreground : timeout
+  # reste dans le groupe du terminal, donc un Ctrl-C atteint dd et arrête le
+  # script aussitôt (sans lui, timeout s'isole dans son propre groupe : le
+  # signal attend les 5 s, puis la copie passe pour impossible) ; dd n'a pas
+  # d'enfant, que --foreground laisserait hors délai.
+  timeout --foreground 5 dd if="$SRC/$f" of="$dir/values/$f" bs=4097 count=1 iflag=nofollow,fullblock status=none 2> /dev/null \
     || refuse "copie impossible : $SRC/$f."
   # Fichier ordinaire (ni lien symbolique, ni autre), non vide, d'au plus 4 Kio :
   # un lien pourrait pointer hors du dossier, un fichier énorme remplirait la
