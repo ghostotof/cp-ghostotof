@@ -195,7 +195,7 @@ kq() { kc --request-timeout=20s "$@"; }
 cm=0       # 1 dès que ce script tente le `create` : le nettoyage vérifie alors à qui est la ConfigMap
 cm_uid=""  # uid de la ConfigMap créée, lu sur la sortie du `create` quand il aboutit
 interrupted=0  # 1 dès qu'un signal arrête le script (on_signal)
-started=0  # 1 tant que l'état du Job n'est pas établi (jusqu'au retour de run-job.sh en succès, ou jusqu'à la décision après un échec)
+started=0  # 1 tant que l'état du Job n'est pas établi (jusqu'au retour de run-job.sh en succès, jusqu'à la décision après un échec, ou jusqu'à son arrêt réussi par on_signal) ; à 1, le nettoyage laisse la ConfigMap
 # Gestionnaire de champs propre à ce lancement (managedFields de l'objet créé) :
 # il désigne notre ConfigMap même quand un signal coupe le `create` avant que
 # son uid ne nous parvienne. Jamais de décision sur le texte d'une erreur
@@ -249,14 +249,27 @@ release_configmap() {
 cleanup() {
   local rc=$?
   rm -rf "${dir:?}"
-  [ "$cm" -eq 0 ] || release_configmap
+  if [ "$cm" -ne 0 ]; then
+    if [ "$started" -ne 0 ]; then
+      # Sortie pendant le lancement sans que le Job soit établi arrêté : signal
+      # que le script ne piège pas (SIGQUIT, SIGUSR1…), `set -e`. Un pod peut
+      # vivre encore : supprimer la ConfigMap le laisserait en FailedMount, ou
+      # lui ferait lire une ConfigMap disparue. Elle reste, avec la commande.
+      cm=0
+      echo "mcp-client-register.sh : sortie pendant le lancement, Job non arrêté ; ConfigMap laissée en place, l'issue est incertaine. Une fois le Job parti : $manual_delete" >&2
+    else
+      release_configmap
+    fi
+  fi
   exit "$rc"
 }
 # Arrête le Job avant que la ConfigMap ne disparaisse (voir l'en-tête).
 # shellcheck disable=SC2317
 on_signal() {
-  # Un second signal ne doit pas ré-entrer pendant l'arrêt du Job.
-  trap '' INT TERM
+  # Un second signal ne doit pas ré-entrer pendant l'arrêt du Job. HUP compris :
+  # une coupure du terminal en envoie souvent deux (noyau, puis shell de session),
+  # et l'ignorer ici le fait ignorer aussi par le kubectl de l'arrêt (hérité).
+  trap '' INT TERM HUP
   interrupted=1
   if [ "$started" -ne 0 ]; then
     # Borne réelle : --timeout=90s côté suppression, --request-timeout=100s
@@ -265,8 +278,11 @@ on_signal() {
     # Comme tools/run-job.sh : cascade au premier plan, pour attendre les pods
     # (le conteneur, en PID 1, survit jusqu'à 30 s et peut encore enregistrer).
     # 100 s de borne de requête : le delete attend jusqu'à 90 s.
-    if ! kc --request-timeout=100s -n "$NS" delete job "$JOB" --ignore-not-found \
+    if kc --request-timeout=100s -n "$NS" delete job "$JOB" --ignore-not-found \
       --cascade=foreground --wait=true --timeout=90s; then
+      # Job parti, pods compris : le nettoyage peut libérer la ConfigMap.
+      started=0
+    else
       # Un pod peut vivre encore : supprimer la ConfigMap le laisserait en FailedMount.
       cm=0
       echo "mcp-client-register.sh : l'arrêt du Job a échoué ; ConfigMap laissée en place. Une fois le Job parti : $manual_delete" >&2
@@ -278,6 +294,9 @@ on_signal() {
 trap cleanup EXIT
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
+# Coupure du terminal (SIGHUP) : non piégé, il lançait aussitôt le nettoyage, qui
+# supprimait la ConfigMap sans arrêter le Job.
+trap 'on_signal 129' HUP
 
 # Garde « Job actif ».
 existing="$(kc -n "$NS" get job "$JOB" --ignore-not-found -o name 2> "$dir/kubectl.err")" || {

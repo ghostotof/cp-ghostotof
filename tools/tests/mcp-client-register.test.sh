@@ -543,15 +543,23 @@ else
   fail "SIGINT : --request-timeout sur l'arrêt du Job et sur le nettoyage" "appels : $(tr '\n' '|' < "$FAKE_DIR/calls")"
 fi
 
-# signal_run <marqueur> [VAR=valeur …] : lance le script sur $VALUES, envoie un
-# SIGINT au groupe quand <marqueur> apparaît dans $FAKE_DIR ; statut dans $status,
-# stderr dans $FAKE_DIR/stderr, secondes entre le signal et la sortie dans
-# $FAKE_DIR/elapsed. Un PATH passé en argument l'emporte (env : le dernier gagne).
+# signal_run [-s <signal>] <marqueur> [VAR=valeur …] : lance le script sur
+# $VALUES, envoie un signal au groupe quand <marqueur> apparaît dans $FAKE_DIR ;
+# statut dans $status, stderr dans $FAKE_DIR/stderr, secondes entre le signal et
+# la sortie dans $FAKE_DIR/elapsed. Un PATH passé en argument l'emporte (env : le
+# dernier gagne).
+#   -s <signal> : son nom sans « SIG » ; INT par défaut (un Ctrl-C), HUP pour une
+#                 coupure du terminal, USR1 pour un signal que le script ne piège pas.
 signal_run() {
+  local sig=INT
+  if [ "${1-}" = -s ]; then
+    sig="$2"
+    shift 2
+  fi
   local marker="$1"
   shift
   reset_case
-  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" \
+  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" \
     python3 -I - <<'PY2'
 import os, signal, subprocess, time
 p = subprocess.Popen(["bash", os.environ["TMP_SCRIPT"], "preprod", os.environ["VALUES"]],
@@ -563,7 +571,7 @@ for _ in range(100):
     if os.path.exists(marker):
         break
     time.sleep(0.1)
-os.killpg(p.pid, signal.SIGINT)
+os.killpg(p.pid, getattr(signal, "SIG" + os.environ["SIG"]))
 sent = time.monotonic()
 try:
     rc = p.wait(timeout=20)
@@ -670,6 +678,39 @@ manual_cmd_replays() {
     && [ "$(sed -n '3p' "$TMP/argv.out")" = -n ]
 }
 check "commande de suppression affichée : le contexte (espace, apostrophe) est quoté" manual_cmd_replays
+
+# --- Série 9 (S8-2) : SIGHUP (coupure du terminal) pendant run-job ------------
+# Non piégé, il lançait aussitôt le nettoyage : la ConfigMap disparaissait sous un
+# Job jamais arrêté. Le Job est désormais arrêté d'abord, comme sur un Ctrl-C.
+signal_run -s HUP started FAKE_RUNJOB_SLEEP=30
+# Le Job arrêté, puis la ConfigMap effectivement supprimée (le faux serveur ne la
+# porte plus).
+job_stopped_then_cm_released() {
+  local job cm
+  job="$(grep -nF 'delete job backend-mcp-client-register' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
+  cm="$(grep -nF 'delete configmap' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
+  [ -n "$job" ] && [ -n "$cm" ] && [ "$job" -lt "$cm" ] && [ ! -e "$FAKE_DIR/cm-live" ]
+}
+check "SIGHUP pendant run-job : Job arrêté, puis ConfigMap supprimée" job_stopped_then_cm_released
+check "SIGHUP pendant run-job : statut 129" test "$status" = 129
+check "SIGHUP pendant run-job : issue déclarée incertaine" grep -qiF incertaine "$FAKE_DIR/stderr"
+signal_run -s HUP started FAKE_RUNJOB_SLEEP=30 FAKE_DELETE_JOB_EXIT=1
+cm_left_after_failed_stop() { cm_after_job_delete && [ -e "$FAKE_DIR/cm-live" ] && left_in_place; }
+check "SIGHUP pendant run-job, arrêt du Job en échec : ConfigMap laissée, commande manuelle" cm_left_after_failed_stop
+check "SIGHUP pendant run-job, arrêt du Job en échec : statut 129" test "$status" = 129
+
+# --- Série 9 (S8-2) : sortie pendant run-job sans arrêt du Job ------------------
+# Un signal fatal que le script ne piège pas (USR1 ; de même une sortie sous
+# `set -e`) lance le nettoyage sans que le Job soit arrêté : son état n'est pas
+# établi, la ConfigMap reste, avec la commande de suppression.
+signal_run -s USR1 started FAKE_RUNJOB_SLEEP=30
+cm_kept_while_job_unknown() {
+  local run
+  run="$(grep -n '^RUNJOB' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
+  [ -n "$run" ] && awk -v r="$run" 'NR>r && /delete configmap/ {f=1} END{exit f}' "$FAKE_DIR/calls" \
+    && [ -e "$FAKE_DIR/cm-live" ] && left_in_place
+}
+check "signal non piégé pendant run-job : ConfigMap laissée, commande manuelle" cm_kept_while_job_unknown
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."
