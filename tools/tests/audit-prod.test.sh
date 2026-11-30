@@ -62,14 +62,27 @@ if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
     for arg in "$@"; do [ "$arg" = "-H" ] && { want+="#H"; break; }; done
     [ "$r_url" = "$want" ] || continue
     r_header="${r_header//@@/$'\r\n'}"
-    dump_target="" write_format=""
+    # Une ligne `X-Fake-Body: <texte>` n'est pas un en-tête : c'est le corps, écrit (avec un saut de ligne final, comme nginx) sur la cible de `-o`.
+    fake_body="" has_fake_body=0
+    if [[ "$r_header" == *"X-Fake-Body: "* ]]; then
+      has_fake_body=1
+      fake_body="${r_header#*X-Fake-Body: }"
+      fake_body="${fake_body%%$'\r\n'*}"
+      r_header="$(printf '%s' "$r_header" | sed -e 's/X-Fake-Body: [^\r]*//' -e '/^\r\{0,1\}$/d')"
+    fi
+    dump_target="" write_format="" body_target=""
     args=("$@")
     for ((i = 0; i < ${#args[@]} - 1; i++)); do
-      case "${args[$i]}" in -D) dump_target="${args[$((i + 1))]}" ;; -w) write_format="${args[$((i + 1))]}" ;; esac
+      case "${args[$i]}" in -D) dump_target="${args[$((i + 1))]}" ;; -o) body_target="${args[$((i + 1))]}" ;; -w) write_format="${args[$((i + 1))]}" ;; esac
     done
     dump="HTTP/2 $r_code"$'\r\n'
     [ -z "$r_header" ] || dump+="$r_header"$'\r\n'
-    if [ "$dump_target" = "-" ]; then printf '%s' "$dump"; elif [ -n "$dump_target" ]; then printf '%s' "$dump" > "$dump_target"; fi
+    if [ "$dump_target" = "-" ]; then
+      printf '%s' "$dump"
+      # Sans `-o`, curl écrit le corps sur la sortie standard, après une ligne vide qui clôt les en-têtes.
+      [ "$has_fake_body" = 1 ] && [ -z "$body_target" ] && printf '\r\n%s\n' "$fake_body"
+    elif [ -n "$dump_target" ]; then printf '%s' "$dump" > "$dump_target"; fi
+    if [ "$has_fake_body" = 1 ] && [ -n "$body_target" ] && [ "$body_target" != /dev/null ]; then printf '%s\n' "$fake_body" > "$body_target"; fi
     write_format="${write_format//%\{http_code\}/$r_code}"
     write_format="${write_format//%\{redirect_url\}/$r_redirect}"
     [ -z "$write_format" ] || printf '%b' "$write_format"
@@ -644,11 +657,13 @@ SCOPE_PATHS="/ /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me
 DOT_PATHS="/api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp \
 /api/backoffice/../oauth/token /api/backoffice/%2e%2e/oauth/token /api/backoffice/../oauth/revoke \
 /api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp \
-/api/./mcp /api//mcp"
-# Sondes à segment point dont nginx peut légitimement normaliser le chemin vers une route servie SANS Basic Auth (`/healthz`, le document
-# `/.well-known/oauth-authorization-server`) : un 200 y est admis (INFO, les en-têtes ne distinguent pas la route de nginx d'une autre) ;
-# le danger est l'autre route : marqueur du SDK MCP, `Allow: POST`, défi de /api/mcp, ou tout autre statut que 404/400/401/200.
-ADMIT_PATHS="/api/backoffice/../../healthz /api/backoffice/../../.well-known/oauth-authorization-server/api/oauth"
+/api/./mcp /api//mcp /api/backoffice/../../.well-known/oauth-authorization-server/api/oauth"
+# Seule sonde à segment point dont nginx normalise légitimement le chemin vers une route servie SANS Basic Auth : `/healthz`
+# (`location = /healthz` du nginx du frontend et du sidecar du backend : 200, `text/plain`, corps `ok`). Le document du serveur
+# d'autorisation est servi par Symfony, qui reçoit l'URI BRUTE : un 200 y est une autre route, donc un ECHEC (S5-2).
+# Un 200 n'y est admis (INFO) qu'avec la signature exacte de /healthz.
+ADMIT_PATHS="/api/backoffice/../../healthz"
+HEALTHZ_SIGNATURE='Content-Type: text/plain@@X-Fake-Body: ok'
 # Les trois chemins machine : mêmes sondes (a) et (b).
 MACHINE_PATHS="/api/mcp /api/oauth/token /api/oauth/revoke"
 nominal_responses() {
@@ -850,7 +865,7 @@ done
 for dot_path in $DOT_PATHS; do
   mcp_marker='Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate'
   for mode in avec sans; do
-    for wrong in "406||Content-Type: text/plain@@$mcp_marker" "404||$mcp_marker" "401||$BEARER_CHALLENGE" "404||Allow: POST" "405||Allow: POST" "200||Content-Type: application/json" "200||Content-Type: text/html" "502||" "301||Location: /"; do
+    for wrong in "406||Content-Type: text/plain@@$mcp_marker" "404||$mcp_marker" "401||$BEARER_CHALLENGE" "404||Allow: POST" "405||Allow: POST" "200||Content-Type: application/json" "200||Content-Type: text/html" "200||$HEALTHZ_SIGNATURE" "502||" "301||Location: /"; do
       with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|$wrong" > "$TMP/responses.dot-bad"
       audit_with_responses dot-bad "$TMP/responses.dot-bad" "$mode"
       expect_failure_naming dot-bad "$TRANSPORT_SECTION" "$dot_path" "chemins machine ($mode Basic Auth) : $dot_path rendant « ${wrong%%|*} ${wrong##*|} » fait échouer l'audit"
@@ -898,7 +913,16 @@ for admit_path in $ADMIT_PATHS; do
   grep -vF "$B$admit_path|" "$TMP/responses.nominal" > "$TMP/responses.admit-none"
   audit_with_responses admit-none "$TMP/responses.admit-none"
   expect_failure_naming admit-none "$TRANSPORT_SECTION" "$admit_path" "chemins machine : aucune réponse sur $admit_path fait échouer l'audit"
-  for good in "404||Content-Type: application/json" "400||" "200||Content-Type: text/plain"; do
+  # S5-2 : un 200 n'est admis qu'avec la signature de /healthz (text/plain, corps `ok`) ; le fallback SPA (text/html), un corps autre,
+  # un corps vide, un autre type avec le bon corps sont des ECHEC.
+  for wrong in "200||Content-Type: text/html@@X-Fake-Body: <!doctype html><html></html>" "200||Content-Type: text/plain" \
+    "200||Content-Type: text/plain@@X-Fake-Body: autre chose" "200||Content-Type: text/html@@X-Fake-Body: ok" \
+    "200||Content-Type: application/json@@X-Fake-Body: ok" "200||X-Fake-Body: ok"; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|$wrong" > "$TMP/responses.admit-badsig"
+    audit_with_responses admit-badsig "$TMP/responses.admit-badsig"
+    expect_failure_naming admit-badsig "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path rendant « ${wrong#*||} » (signature autre que /healthz) fait échouer l'audit"
+  done
+  for good in "404||Content-Type: application/json" "400||" "200||$HEALTHZ_SIGNATURE" "200||Content-Type: text/plain; charset=utf-8@@X-Fake-Body: ok"; do
     with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|$good" > "$TMP/responses.admit-good"
     audit_with_responses admit-good "$TMP/responses.admit-good" avec
     expect_clean admit-good "$TRANSPORT_SECTION" "chemins machine : $admit_path rendant ${good%%|*} est admis"

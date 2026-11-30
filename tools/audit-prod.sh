@@ -433,6 +433,29 @@ probe_headers() {
   dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" "$@" -D - -o /dev/null "$url")" || return 0
   printf '%s\n' "$dump" | tr -d '\r' | awk 'NR == 1 { print $2; next } { print }'
 }
+# probe_headers_body <url> [option curl…] : comme probe_headers (un seul appel curl, `-D -`), mais le corps n'est pas jeté : après les
+# en-têtes vient une ligne `\036BODY` (séparateur U+001E) puis le corps, tronqué à 64 Kio. Sans corps, la ligne reste là, vide derrière.
+# Sert à juger la signature exacte de `/healthz` (type ET corps) sans second appel.
+probe_headers_body() {
+  local dump url="$1"
+  shift
+  dump="$(curl -q -sS "${CURL_OPTS_ANONYMOUS[@]}" "$@" -D - "$url")" || return 0
+  printf '%s\n' "${dump:0:65536}" | tr -d '\r' | awk 'NR == 1 { print $2; next } !cut && $0 == "" { cut = 1; print "\036BODY"; next } { print }'
+}
+# has_healthz_signature <corps> : lit les en-têtes (probe_headers) sur l'entrée standard ; vrai si la réponse a la signature EXACTE de
+# `/healthz`, telle que les deux nginx du dépôt la définissent (`return 200 "ok\n"` + `default_type text/plain` : docker/node/nginx.conf,
+# k8s/base/backend-nginx.conf) : une seule ligne Content-Type, de type `text/plain` (paramètres admis), et le corps `ok`.
+# Le fallback SPA (`text/html`), un JSON d'erreur, une page d'un autre amont n'ont pas cette forme.
+has_healthz_signature() {
+  [ "$1" = ok ] || return 1
+  awk '
+    { line = tolower($0) }
+    line ~ /^content-type:/ {
+      n++
+      if (line ~ /^content-type:[[:space:]]*text\/plain[[:space:]]*(;|$)/) plain = 1
+    }
+    END { exit (n == 1 && plain) ? 0 : 1 }'
+}
 # has_basic_challenge : lit probe_headers sur l'entrée standard ; vrai si une ligne WWW-Authenticate annonce Basic (casse ignorée)
 # comme schéma À N'IMPORTE QUELLE POSITION de la liste (`Bearer …, Basic realm="…"` compris). Les valeurs entre guillemets sont
 # vidées d'abord, comme quoted-string de la RFC 9110 (`"([^"\\]|\\.)*"` : un `\"` ne ferme pas la chaîne) : « Basic » dans un
@@ -524,10 +547,12 @@ check_preprod_basic_scope
 #   (c) /api/mcp sans jeton valide rend le défi Bearer EXACT (décision D-B : la forme, pas la
 #       recherche d'un nom ; `resource_metadata` pointe le document de CE site).
 # ---------------------------------------------------------------------------
-# Sondes à segment point que nginx peut normaliser vers une route servie SANS Basic Auth (`/healthz`, le document du serveur
-# d'autorisation) : un 200 y est admis (INFO) ; le danger est qu'une AUTRE route ou un autre backend réponde (marqueur du SDK MCP, `Allow: POST`,
-# défi de /api/mcp, statut autre que 404/400/401/200), ce que les mêmes contrôles que pour les autres segments point refusent.
-DOT_ADMIT_PATHS=(/api/backoffice/../../healthz /api/backoffice/../../.well-known/oauth-authorization-server/api/oauth)
+# Seule sonde à segment point que nginx normalise vers une route qu'il sert lui-même, SANS Basic Auth : `/healthz` (`location = /healthz` du nginx
+# du frontend, docker/node/nginx.conf, et du sidecar du backend, k8s/base/backend-nginx.conf : `return 200 "ok\n"`, `default_type text/plain`).
+# Un 200 n'y est admis (INFO) qu'avec cette signature exacte (Content-Type text/plain ET corps `ok`) ; tout autre 200 (fallback SPA en
+# text/html, JSON, corps autre) est un ECHEC, comme le marqueur du SDK MCP, `Allow: POST`, un défi de /api/mcp ou un statut autre que 404/400/401.
+# Le document du serveur d'autorisation n'y figure PAS : Symfony le sert et reçoit l'URI brute, un 200 par ce chemin est une autre route (S5-2).
+DOT_ADMIT_PATHS=(/api/backoffice/../../healthz)
 check_mcp_oauth_transport() {
   section "Chemins machine de la connexion MCP (attendu : sans Basic, 308 vers https, défi Bearer exact)"
   local path headers code probe target expected
@@ -564,19 +589,27 @@ check_mcp_oauth_transport() {
       printf '  \033[32mOK\033[0m      %s : aucun défi Basic, HTTP %s (réponse du backend)\n' "$path" "$code"
     fi
   done
-  # (d) segments point envoyés BRUTS (`--path-as-is` : sans lui curl les normalise avant l'envoi, la sonde ne prouverait rien) : aucun ne
-  #     doit atteindre le backend MCP. Mesuré en dev le 2026-11-30 : 404 JSON de l'application, sans le marqueur du SDK, sur les trois.
+  # (d) onze segments point envoyés BRUTS (`--path-as-is` : sans lui curl les normalise avant l'envoi, la sonde ne prouverait rien), un seul
+  #     appel curl chacun (`-D -`, corps lu dans la même réponse) : aucun ne doit atteindre le backend MCP. Ingress-nginx normalise le chemin
+  #     pour choisir l'Ingress mais relaie l'URI BRUTE : Symfony la route telle quelle, sans résoudre `..`. Mesuré en dev le 2026-11-30 : 404 JSON
+  #     de l'application, sans le marqueur du SDK, sur les dix premiers (le onzième, `/healthz`, est servi par nginx lui-même).
   #     Jamais la réponse du SDK (le marqueur). Sinon : 404/400 ; ou un défi 401 qui n'est pas celui de /api/mcp (sans `resource_metadata`),
-  #     et sur la préprod (Basic Auth portée) ce défi doit être Basic, celui de l'Ingress.
-  local dot_path admit
+  #     et sur la préprod (Basic Auth portée) ce défi doit être Basic, celui de l'Ingress. Seul cas INFO : 200 sur `/api/backoffice/../../healthz`
+  #     avec la signature exacte de /healthz (`text/plain`, corps `ok`). Tout autre 200, y compris sur le document du serveur d'autorisation
+  #     (servi par Symfony : un 200 y serait une autre route), est un ECHEC.
+  local dot_path admit body
   #     Étendu (F7) au point de jeton (`/api/oauth/token`, `/api/oauth/revoke` : un GET y rend 405 + `Allow: POST`, mesuré en dev, 404 JSON
   #     par ces chemins) et aux documents `/.well-known/oauth-*` (200 sur le chemin direct, 404 JSON par ces chemins).
   for dot_path in /api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp \
     /api/backoffice/../oauth/token /api/backoffice/%2e%2e/oauth/token /api/backoffice/../oauth/revoke \
     /api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp \
-    /api/./mcp /api//mcp \
+    /api/./mcp /api//mcp /api/backoffice/../../.well-known/oauth-authorization-server/api/oauth \
     "${DOT_ADMIT_PATHS[@]}"; do
-    headers="$(probe_headers "${BASE}${dot_path}" --path-as-is)"
+    headers="$(probe_headers_body "${BASE}${dot_path}" --path-as-is)"
+    body=""
+    case "$headers" in *$'\036BODY'*) body="${headers#*$'\036BODY'}"; headers="${headers%%$'\036BODY'*}" ;; esac
+    body="$(printf '%s' "$body")" # sans le saut de ligne final : `ok\n` de nginx vaut `ok`
+    body="${body#$'\n'}"
     code="$(head -n 1 <<< "$headers")"
     admit=0
     case " ${DOT_ADMIT_PATHS[*]} " in *" $dot_path "*) admit=1 ;; esac
@@ -591,9 +624,9 @@ check_mcp_oauth_transport() {
       FAILURES=$((FAILURES + 1))
     elif [ "$code" = "404" ] || [ "$code" = "400" ]; then
       printf '  \033[32mOK\033[0m      %s : HTTP %s (jamais la réponse du backend MCP)\n' "$dot_path" "$code"
-    elif [ "$admit" = 1 ] && [ "$code" = "200" ]; then
-      # nginx normalise ces chemins vers une route servie sans Basic Auth : admis, mais les en-têtes ne distinguent pas cette route d'une autre.
-      printf '  \033[33mINFO\033[0m    %s : HTTP 200 (route normalisée par nginx, servie sans Basic Auth ; ni marqueur MCP ni « Allow: POST », origine non prouvable par les en-têtes)\n' "$dot_path"
+    elif [ "$admit" = 1 ] && [ "$code" = "200" ] && has_healthz_signature "$body" <<< "$headers"; then
+      # nginx normalise ce chemin vers /healthz, servi sans Basic Auth : admis UNIQUEMENT avec la signature exacte de /healthz (text/plain, corps `ok`).
+      printf '  \033[33mINFO\033[0m    %s : HTTP 200 text/plain « ok » (/healthz, normalisé par nginx, servi sans Basic Auth)\n' "$dot_path"
     elif [ "$code" = "401" ] && ! grep -qi 'resource_metadata' <<< "$headers" \
       && { [ "$audit_carries_basic_auth" != 1 ] && grep -qi '^www-authenticate:' <<< "$headers" || has_basic_challenge <<< "$headers"; }; then
       printf '  \033[32mOK\033[0m      %s : HTTP 401 (défi qui n'"'"'est pas celui de /api/mcp)\n' "$dot_path"
