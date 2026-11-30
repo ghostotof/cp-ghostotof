@@ -53,6 +53,9 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         'nginx.ingress.kubernetes.io/auth-type' => 'basic',
     ];
 
+    /** Champs d'un Ingress qui sont des listes (un tableau vide n'est une liste que sous l'un d'eux). */
+    private const array LIST_FIELDS = ['rules', 'tls', 'hosts', 'paths'];
+
     /**
      * Les SEULS patchs de l'overlay qui visent un Ingress, par nom : liste
      * fermée d'opérations exactes. Toute autre forme (autre opération, autre
@@ -191,11 +194,16 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     }
 
     /** Le rappel doit faire échouer le test : une lecture qui l'accepterait est le défaut éprouvé. */
-    private function expectFailure(callable $read, string $message): void
+    private function expectFailure(callable $read, string $message, ?string $failureContains = null): void
     {
         try {
             $read();
-        } catch (AssertionFailedError) {
+        } catch (AssertionFailedError $failure) {
+            // Un échec pour une autre raison ne prouve pas la garde visée.
+            if (null !== $failureContains) {
+                self::assertStringContainsString($failureContains, $failure->getMessage(), $message);
+            }
+
             return;
         }
         self::fail($message);
@@ -471,6 +479,30 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         self::assertArrayHasKey('http', $rules[1], 'La règle d\'origine est décalée, non remplacée.');
     }
 
+    public function testAnAddOnAnIndexWithALeadingZeroFails(): void
+    {
+        // RFC 6901 : `01` n'est pas un index (kustomize le refuse aussi).
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $this->dump($this->validIngress('cp-ghostotof'))],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/spec/rules/01', 'value' => ['host' => self::PREPROD_HOST]]])]),
+        );
+
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un index à zéro initial est refusé (RFC 6901).');
+    }
+
+    public function testAnAddOnAnEmptyMapIsAKeyNotAListIndex(): void
+    {
+        // `annotations: {}` se lit `[]` en PHP : la clé `1` est une clé de table, non une insertion hors liste.
+        $ingress = $this->validIngress('cp-ghostotof');
+        $ingress['metadata']['annotations'] = [];
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $this->dump($ingress)],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/metadata/annotations/1', 'value' => 'x']])]),
+        );
+
+        self::assertSame([1 => 'x'], $this->renderedIngresses($base, $overlay)['cp-ghostotof']['metadata']['annotations']);
+    }
+
     public function testAPatchOnAMissingParentFails(): void
     {
         [$base, $overlay] = $this->tree(
@@ -493,11 +525,15 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
 
     public function testAPatchTargetKindIsComparedStrictlyEverywhere(): void
     {
-        $operations = self::INGRESS_PATCHES['cp-ghostotof-oauth-metadata'];
-        $kustomization = $this->overlayKustomization([$this->patch('cp-ghostotof', self::INGRESS_PATCHES['cp-ghostotof'], 'ingress'), $this->patch('cp-ghostotof-oauth-metadata', $operations)]);
+        // Les deux patchs attendus sont présents et justes : seul le patch en `kind: ingress` peut faire échouer.
+        $kustomization = $this->overlayKustomization([
+            $this->patch('cp-ghostotof', self::INGRESS_PATCHES['cp-ghostotof']),
+            $this->patch('cp-ghostotof-oauth-metadata', self::INGRESS_PATCHES['cp-ghostotof-oauth-metadata']),
+            $this->patch('autre', [['op' => 'replace', 'path' => '/spec/rules/0/host', 'value' => 'x.example']], 'ingress'),
+        ]);
         [, $overlay] = $this->tree([], $kustomization);
 
-        $this->expectFailure(fn () => $this->assertKnownPatches($overlay), 'Un `kind: ingress` ne se lit pas comme `Ingress` : ni vérifié, ni appliqué.');
+        $this->expectFailure(fn () => $this->assertKnownPatches($overlay), 'Un `kind: ingress` ne se lit pas comme `Ingress` : ni vérifié, ni appliqué.', 's\'écrit exactement `Ingress`');
     }
 
     /**
@@ -638,6 +674,8 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         self::assertStringStartsWith('/', $path, 'Pointeur JSON « '.$path.' » illisible.');
         $segments = array_map(static fn (string $segment): string => str_replace(['~1', '~0'], ['/', '~'], $segment), explode('/', substr($path, 1)));
         $last = array_pop($segments);
+        // Nom du champ parent : seul un champ liste connu fait d'un tableau vide une liste.
+        $parentField = [] === $segments ? '' : array_last($segments);
         self::assertArrayHasKey('value', $operation, $path.' : valeur absente.');
         $cursor = &$document;
         foreach ($segments as $segment) {
@@ -645,9 +683,12 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
             self::assertTrue(\array_key_exists($segment, $cursor) && \is_array($cursor[$segment]), $path.' : parent « '.$segment.' » absent.');
             $cursor = &$cursor[$segment];
         }
-        $isList = array_is_list($cursor) && ([] !== $cursor || '-' === $last || ctype_digit($last));
+        // `{}` et `[]` sont le même tableau PHP : un tableau vide n'est une liste que sous un champ liste connu.
+        $isList = [] === $cursor ? \in_array($parentField, self::LIST_FIELDS, true) : array_is_list($cursor);
         if ($isList) {
-            self::assertTrue('-' === $last || (ctype_digit($last) && (int) $last <= \count($cursor)), $path.' : index « '.$last.' » hors de la liste.');
+            // RFC 6901 : un index n'a pas de zéro initial (`01` est refusé, comme par kustomize).
+            $validIndex = 1 === preg_match('/^(0|[1-9][0-9]*)$/', $last);
+            self::assertTrue('-' === $last || ($validIndex && (int) $last <= \count($cursor)), $path.' : index « '.$last.' » invalide ou hors de la liste.');
             $index = '-' === $last ? \count($cursor) : (int) $last;
             if ('add' === $op) {
                 array_splice($cursor, $index, 0, [$operation['value']]);
