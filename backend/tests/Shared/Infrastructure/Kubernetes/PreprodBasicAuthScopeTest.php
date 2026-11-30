@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Tests\Shared\Infrastructure\Kubernetes;
 
 use App\Tests\Support\KubernetesManifests;
+use App\Tests\Support\PreprodBasicAuthEscapes;
+use PHPUnit\Framework\AssertionFailedError;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Yaml\Yaml;
 
@@ -37,43 +39,6 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     private const string PREPROD_HOST = 'preprod.cp-ghostotof.com';
 
     private const string AUTH_ANNOTATION = 'nginx.ingress.kubernetes.io/auth-type';
-
-    /** Liste fermée des objets Ingress de la préprod qui échappent à la Basic Auth. */
-    private const array ESCAPING = ['cp-ghostotof-healthz', 'cp-ghostotof-oauth-metadata', self::INGRESS];
-
-    /**
-     * Liste d'autorisation FERMÉE de tous les chemins que les objets hors Basic
-     * Auth peuvent porter (healthz, métadonnées OAuth, chemins machine). Un
-     * chemin de plus doit être ajouté ici, donc relu, avec sa raison.
-     */
-    private const array ESCAPING_PATHS = [
-        '/healthz',
-        '/.well-known/oauth-protected-resource/api/mcp',
-        '/.well-known/oauth-authorization-server/api/oauth',
-        '/api/mcp',
-        '/api/oauth/revoke',
-        '/api/oauth/token',
-    ];
-
-    /**
-     * Table FERMÉE des routes de chaque objet hors Basic Auth : chemin =>
-     * `service:port`, telle que l'hôte de la préprod les sert une fois les
-     * patchs de l'overlay appliqués. Un chemin ou un backend de plus se lit ici.
-     */
-    private const array ESCAPING_ROUTES = [
-        'cp-ghostotof-healthz' => [
-            '/healthz' => 'frontend:80',
-        ],
-        'cp-ghostotof-oauth-metadata' => [
-            '/.well-known/oauth-protected-resource/api/mcp' => 'backend:80',
-            '/.well-known/oauth-authorization-server/api/oauth' => 'backend:80',
-        ],
-        self::INGRESS => [
-            '/api/mcp' => 'backend:80',
-            '/api/oauth/revoke' => 'backend:80',
-            '/api/oauth/token' => 'backend:80',
-        ],
-    ];
 
     /**
      * Les annotations EXACTES de l'Ingress principal, patchs de l'overlay
@@ -119,8 +84,122 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     /** Préfixes qu'aucun objet hors Basic Auth ne peut porter (`/` seul est refusé en exact). */
     private const array FORBIDDEN_PREFIXES = ['/api/me', '/api/backoffice', '/api/oauth/authorize', '/api/oauth/consent', '/api/login', '/fr', '/en'];
 
-    /** Les chemins que le serveur appelle sans navigateur. */
-    private const array MACHINE_PATHS = ['/api/mcp', '/api/oauth/revoke', '/api/oauth/token'];
+    /**
+     * Les chemins que le serveur appelle sans navigateur : ceux de l'objet
+     * `cp-ghostotof-mcp-oauth` de la table partagée.
+     *
+     * @return list<string>
+     */
+    private function machinePaths(): array
+    {
+        $paths = array_map(strval(...), array_keys(PreprodBasicAuthEscapes::ROUTES[self::INGRESS]));
+        sort($paths);
+
+        return $paths;
+    }
+
+    /** @var list<string> */
+    private array $directories = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->directories as $directory) {
+            foreach ($this->globbed($directory.'/*/*') as $file) {
+                unlink($file);
+            }
+            foreach ($this->globbed($directory.'/*') as $folder) {
+                rmdir($folder);
+            }
+            rmdir($directory);
+        }
+        $this->directories = [];
+        parent::tearDown();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function globbed(string $pattern): array
+    {
+        $found = glob($pattern);
+
+        return false === $found ? [] : $found;
+    }
+
+    /**
+     * Une base et un overlay fabriqués dans un répertoire temporaire : de quoi
+     * éprouver la lecture elle-même par une mutation.
+     *
+     * @param array<string, string> $baseFiles manifestes de la base, par nom
+     *
+     * @return array{KubernetesManifests, KubernetesManifests}
+     */
+    private function tree(array $baseFiles, string $overlayKustomization): array
+    {
+        $root = sys_get_temp_dir().'/preprod-scope-'.bin2hex(random_bytes(6));
+        $this->directories[] = $root;
+        mkdir($root.'/base', 0o700, true);
+        mkdir($root.'/overlay', 0o700);
+        foreach ($baseFiles as $file => $content) {
+            file_put_contents($root.'/base/'.$file, $content);
+        }
+        file_put_contents($root.'/base/kustomization.yaml', $this->dump(['apiVersion' => 'kustomize.config.k8s.io/v1beta1', 'kind' => 'Kustomization', 'resources' => array_keys($baseFiles)]));
+        file_put_contents($root.'/overlay/kustomization.yaml', $overlayKustomization);
+
+        return [KubernetesManifests::in($root.'/base'), KubernetesManifests::in($root.'/overlay')];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $patches
+     */
+    private function overlayKustomization(array $patches): string
+    {
+        return $this->dump(['apiVersion' => 'kustomize.config.k8s.io/v1beta1', 'kind' => 'Kustomization', 'resources' => ['../../base'], 'patches' => $patches]);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $operations
+     *
+     * @return array<string, mixed>
+     */
+    private function patch(string $name, array $operations, string $kind = 'Ingress'): array
+    {
+        return ['target' => ['kind' => $kind, 'name' => $name], 'patch' => $this->dump($operations)];
+    }
+
+    /**
+     * Un Ingress conforme : toute mutation de test part de lui.
+     *
+     * @return array<string, mixed>
+     */
+    private function validIngress(string $name): array
+    {
+        return [
+            'apiVersion' => 'networking.k8s.io/v1',
+            'kind' => 'Ingress',
+            'metadata' => ['name' => $name, 'annotations' => ['a' => 'b']],
+            'spec' => ['ingressClassName' => 'nginx', 'rules' => [['host' => self::PREPROD_HOST, 'http' => ['paths' => []]]]],
+        ];
+    }
+
+    /**
+     * @param array<mixed> $data
+     */
+    private function dump(array $data): string
+    {
+        return Yaml::dump($data, 10, 2);
+    }
+
+    /** Le rappel doit faire échouer le test : une lecture qui l'accepterait est le défaut éprouvé. */
+    private function expectFailure(callable $read, string $message): void
+    {
+        try {
+            $read();
+        } catch (AssertionFailedError) {
+            return;
+        }
+        self::fail($message);
+    }
 
     public function testTheMainIngressKeepsTheBasicAuth(): void
     {
@@ -140,7 +219,7 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
             }
         }
         sort($escaping);
-        $expected = self::ESCAPING;
+        $expected = array_map(strval(...), array_keys(PreprodBasicAuthEscapes::ROUTES));
         sort($expected);
 
         self::assertSame($expected, $escaping, 'Un objet Ingress de préprod sans Basic Auth doit être listé ici, avec sa raison.');
@@ -164,7 +243,7 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         }
         sort($routed);
 
-        self::assertSame(self::MACHINE_PATHS, $routed);
+        self::assertSame($this->machinePaths(), $routed);
     }
 
     public function testTheRouterServesEachMachinePath(): void
@@ -175,7 +254,7 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
             $served[$route->getPath()] = true;
         }
 
-        foreach (self::MACHINE_PATHS as $path) {
+        foreach ($this->machinePaths() as $path) {
             self::assertArrayHasKey($path, $served, 'Aucune route du routeur à '.$path.' : l\'Ingress enverrait au backend un chemin qu\'il ne sert pas.');
         }
     }
@@ -213,7 +292,7 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
                     foreach (self::FORBIDDEN_PREFIXES as $prefix) {
                         self::assertFalse(str_starts_with($value, $prefix), $where.' : le préfixe '.$prefix.' doit rester derrière la Basic Auth.');
                     }
-                    self::assertContains($value, self::ESCAPING_PATHS, $where.' : chemin absent de la liste d\'autorisation fermée des objets hors Basic Auth.');
+                    self::assertContains($value, PreprodBasicAuthEscapes::paths(), $where.' : chemin absent de la liste d\'autorisation fermée des objets hors Basic Auth.');
                 }
             }
         }
@@ -236,7 +315,11 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
 
     public function testThePatchesReachOnlyTheKnownIngressOperations(): void
     {
-        $manifests = KubernetesManifests::overlay('preprod');
+        $this->assertKnownPatches(KubernetesManifests::overlay('preprod'));
+    }
+
+    private function assertKnownPatches(KubernetesManifests $manifests): void
+    {
         $seen = [];
         foreach (KubernetesManifests::entries($manifests->resource('kustomization.yaml', 'Kustomization'), 'patches') as $index => $patch) {
             $where = \sprintf('patches[%d]', $index + 1);
@@ -255,7 +338,10 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
             $target = $this->table($patch['target'] ?? null, $where.' : un patch sans `path` porte une `target`.');
             $kind = $target['kind'] ?? null;
             self::assertTrue(\is_string($kind) && 1 === preg_match('/^[A-Za-z]+$/', $kind), $where.' : `target.kind` doit être un nom littéral (un motif ou l\'absence de `kind` peut viser un Ingress).');
-            if (0 !== strcasecmp('Ingress', $kind)) {
+            if ('Ingress' !== $kind) {
+                // Une autre graphie (`ingress`) ne serait ni vérifiée ni appliquée ici : refusée.
+                self::assertNotSame(0, strcasecmp('Ingress', $kind), $where.' : `target.kind` s\'écrit exactement `Ingress`.');
+
                 continue;
             }
 
@@ -284,7 +370,7 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     public function testEachIngressOutsideTheBasicAuthIsClosedAndRoutesItsTable(): void
     {
         $ingresses = $this->renderedIngresses();
-        foreach (self::ESCAPING_ROUTES as $name => $expected) {
+        foreach (PreprodBasicAuthEscapes::ROUTES as $name => $expected) {
             self::assertArrayHasKey($name, $ingresses, $name.' : objet attendu absent.');
             $ingress = $ingresses[$name];
             $metadata = $this->table($ingress['metadata'] ?? null, $name.' : metadata.');
@@ -323,6 +409,97 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         }
     }
 
+    public function testAnIngressInsideAListIsRefused(): void
+    {
+        foreach (['List', 'IngressList'] as $kind) {
+            [$base, $overlay] = $this->tree(
+                ['ingress.yaml' => $this->dump($this->validIngress('cp-ghostotof'))."---\n".$this->dump(['apiVersion' => 'v1', 'kind' => $kind, 'items' => [$this->validIngress('hidden')]])],
+                $this->overlayKustomization([]),
+            );
+
+            $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), $kind.' : kustomize aplatit les listes, un Ingress caché dedans doit faire échouer le test.');
+        }
+    }
+
+    public function testEveryRenderedIngressIsPinnedToTheNginxClassAndThePreprodHost(): void
+    {
+        $mutations = [
+            'classe absente' => static function (array $ingress): array {
+                unset($ingress['spec']['ingressClassName']);
+
+                return $ingress;
+            },
+            'autre classe' => static function (array $ingress): array {
+                $ingress['spec']['ingressClassName'] = 'traefik';
+
+                return $ingress;
+            },
+            'autre hôte' => static function (array $ingress): array {
+                $ingress['spec']['rules'][0]['host'] = 'autre.example.com';
+
+                return $ingress;
+            },
+            'règle sans hôte' => static function (array $ingress): array {
+                unset($ingress['spec']['rules'][0]['host']);
+
+                return $ingress;
+            },
+            'defaultBackend' => static function (array $ingress): array {
+                $ingress['spec']['defaultBackend'] = ['service' => ['name' => 'backend', 'port' => ['number' => 80]]];
+
+                return $ingress;
+            },
+        ];
+        foreach ($mutations as $label => $mutate) {
+            [$base, $overlay] = $this->tree(['ingress.yaml' => $this->dump($mutate($this->validIngress('cp-ghostotof')))], $this->overlayKustomization([]));
+
+            $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), $label.' : un Ingress rendu doit être épinglé à nginx et à l\'hôte de la préprod.');
+        }
+    }
+
+    public function testAnAddOnAnArrayIndexInsertsInsteadOfReplacing(): void
+    {
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $this->dump($this->validIngress('cp-ghostotof'))],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/spec/rules/0', 'value' => ['host' => self::PREPROD_HOST]], ['op' => 'add', 'path' => '/spec/rules/-', 'value' => ['host' => self::PREPROD_HOST, 'http' => ['paths' => []]]]])]),
+        );
+
+        $rules = $this->renderedIngresses($base, $overlay)['cp-ghostotof']['spec']['rules'];
+
+        self::assertCount(3, $rules, '`add` sur un index insère (RFC 6902), `-` ajoute en fin.');
+        self::assertArrayNotHasKey('http', $rules[0], 'La règle insérée est en tête.');
+        self::assertArrayHasKey('http', $rules[1], 'La règle d\'origine est décalée, non remplacée.');
+    }
+
+    public function testAPatchOnAMissingParentFails(): void
+    {
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $this->dump($this->validIngress('cp-ghostotof'))],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/spec/tls/0/hosts', 'value' => [self::PREPROD_HOST]]])]),
+        );
+
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un parent absent ne se crée pas (RFC 6902).');
+    }
+
+    public function testAReplaceOnAMissingTargetFails(): void
+    {
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $this->dump($this->validIngress('cp-ghostotof'))],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'replace', 'path' => '/spec/rules/3/host', 'value' => self::PREPROD_HOST]])]),
+        );
+
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), '`replace` exige une cible existante (RFC 6902).');
+    }
+
+    public function testAPatchTargetKindIsComparedStrictlyEverywhere(): void
+    {
+        $operations = self::INGRESS_PATCHES['cp-ghostotof-oauth-metadata'];
+        $kustomization = $this->overlayKustomization([$this->patch('cp-ghostotof', self::INGRESS_PATCHES['cp-ghostotof'], 'ingress'), $this->patch('cp-ghostotof-oauth-metadata', $operations)]);
+        [, $overlay] = $this->tree([], $kustomization);
+
+        $this->expectFailure(fn () => $this->assertKnownPatches($overlay), 'Un `kind: ingress` ne se lit pas comme `Ingress` : ni vérifié, ni appliqué.');
+    }
+
     /**
      * Un objet est protégé seulement si `auth-type` vaut exactement `basic` ET
      * qu'un `auth-secret` non vide est posé (sur l'objet ou par un patch de
@@ -354,12 +531,14 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
      *
      * @return array<string, array<mixed>>
      */
-    private function renderedIngresses(): array
+    private function renderedIngresses(?KubernetesManifests $base = null, ?KubernetesManifests $overlay = null): array
     {
+        $base ??= KubernetesManifests::base();
+        $overlay ??= KubernetesManifests::overlay('preprod');
         $found = [];
         $sources = [
-            [KubernetesManifests::base(), KubernetesManifests::base()->resource('kustomization.yaml', 'Kustomization')],
-            [KubernetesManifests::overlay('preprod'), KubernetesManifests::overlay('preprod')->resource('kustomization.yaml', 'Kustomization')],
+            [$base, $base->resource('kustomization.yaml', 'Kustomization')],
+            [$overlay, $overlay->resource('kustomization.yaml', 'Kustomization')],
         ];
         foreach ($sources as [$manifests, $kustomization]) {
             foreach ($kustomization['resources'] ?? [] as $file) {
@@ -371,9 +550,14 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
                 // Une ressource qu'on ne lit pas pourrait porter un Ingress : refusée plutôt que sautée.
                 self::assertSame(1, preg_match('/^[A-Za-z0-9._-]+\.yaml$/', $file), 'Ressource « '.$file.' » illisible par ce test (sous-dossier, sous-kustomization ou extension autre que .yaml) : la lire ici ou la refuser.');
                 foreach ($manifests->documents($file) as $document) {
-                    if ('Ingress' === ($document['kind'] ?? null)) {
+                    $kind = $document['kind'] ?? null;
+                    // kustomize aplatit `kind: List` et `*List` : un Ingress y échapperait à ce test.
+                    self::assertFalse(\is_string($kind) && str_ends_with($kind, 'List'), $file.' : un document `kind: '.(\is_string($kind) ? $kind : '').'` peut contenir un Ingress que ce test ne lirait pas : l\'aplatir en documents.');
+                    if ('Ingress' === $kind) {
                         $name = KubernetesManifests::text($document['metadata']['name'] ?? null);
-                        $found[$name] = $this->withThePreprodPatches($name, $document);
+                        $rendered = $this->withThePreprodPatches($name, $document, $overlay);
+                        $this->assertPinned($name, $rendered);
+                        $found[$name] = $rendered;
                     }
                 }
             }
@@ -384,6 +568,38 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     }
 
     /**
+     * Tout Ingress rendu, le principal compris, vise la classe `nginx` et
+     * l'hôte de la préprod, sur chaque règle, sans `defaultBackend` : une autre
+     * classe échapperait aux annotations lues ici, une règle sans hôte vaut
+     * joker, un `defaultBackend` capterait tout l'hôte.
+     *
+     * @param array<mixed> $ingress
+     */
+    private function assertPinned(string $name, array $ingress): void
+    {
+        $spec = $this->table($ingress['spec'] ?? null, $name.' : spec.');
+        self::assertSame('nginx', $spec['ingressClassName'] ?? null, $name.' : ingressClassName `nginx` exigé.');
+        self::assertArrayNotHasKey('defaultBackend', $spec, $name.' : pas de defaultBackend, il capterait tout l\'hôte.');
+        $rules = KubernetesManifests::entries($spec, 'rules');
+        self::assertNotSame([], $rules, $name.' : au moins une règle.');
+        foreach ($rules as $index => $rule) {
+            self::assertSame(self::PREPROD_HOST, $rule['host'] ?? null, \sprintf('%s : règle %d : hôte de la préprod exigé (une règle sans hôte vaut joker).', $name, $index));
+        }
+    }
+
+    /**
+     * Le patch inline de l'overlay qui vise cet Ingress : la SEULE comparaison
+     * de cible, partagée par la lecture des annotations et l'application des
+     * opérations (`kind` strict : `ingress` n'est ni vérifié ni appliqué).
+     */
+    private function targetsIngress(mixed $patch, string $name): bool
+    {
+        $target = \is_array($patch) ? ($patch['target'] ?? null) : null;
+
+        return \is_array($target) && 'Ingress' === ($target['kind'] ?? null) && $name === ($target['name'] ?? null);
+    }
+
+    /**
      * L'Ingress tel que les patchs JSON6902 inline de l'overlay le laissent
      * (`add` et `replace` seuls : la liste fermée du test des patchs refuse le reste).
      *
@@ -391,12 +607,11 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
      *
      * @return array<mixed>
      */
-    private function withThePreprodPatches(string $name, array $ingress): array
+    private function withThePreprodPatches(string $name, array $ingress, KubernetesManifests $overlay): array
     {
-        $kustomization = KubernetesManifests::overlay('preprod')->resource('kustomization.yaml', 'Kustomization');
+        $kustomization = $overlay->resource('kustomization.yaml', 'Kustomization');
         foreach (KubernetesManifests::entries($kustomization, 'patches') as $patch) {
-            $target = $patch['target'] ?? null;
-            if (!\is_array($target) || 'Ingress' !== ($target['kind'] ?? null) || $name !== ($target['name'] ?? null)) {
+            if (!$this->targetsIngress($patch, $name)) {
                 continue;
             }
             $operations = Yaml::parse(KubernetesManifests::text($patch['patch'] ?? null));
@@ -419,19 +634,32 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
     {
         $op = KubernetesManifests::text($operation['op'] ?? null);
         self::assertContains($op, ['add', 'replace'], 'Opération « '.$op.' » non lue par ce test.');
-        $segments = array_map(static fn (string $segment): string => str_replace(['~1', '~0'], ['/', '~'], $segment), explode('/', substr(KubernetesManifests::text($operation['path'] ?? null), 1)));
+        $path = KubernetesManifests::text($operation['path'] ?? null);
+        self::assertStringStartsWith('/', $path, 'Pointeur JSON « '.$path.' » illisible.');
+        $segments = array_map(static fn (string $segment): string => str_replace(['~1', '~0'], ['/', '~'], $segment), explode('/', substr($path, 1)));
         $last = array_pop($segments);
+        self::assertArrayHasKey('value', $operation, $path.' : valeur absente.');
         $cursor = &$document;
         foreach ($segments as $segment) {
-            if (!\is_array($cursor[$segment] ?? null)) {
-                $cursor[$segment] = [];
-            }
+            // RFC 6902 : le parent doit exister, rien ne se crée en chemin.
+            self::assertTrue(\array_key_exists($segment, $cursor) && \is_array($cursor[$segment]), $path.' : parent « '.$segment.' » absent.');
             $cursor = &$cursor[$segment];
         }
-        if ('-' === $last) {
-            $cursor[] = $operation['value'] ?? null;
+        $isList = array_is_list($cursor) && ([] !== $cursor || '-' === $last || ctype_digit($last));
+        if ($isList) {
+            self::assertTrue('-' === $last || (ctype_digit($last) && (int) $last <= \count($cursor)), $path.' : index « '.$last.' » hors de la liste.');
+            $index = '-' === $last ? \count($cursor) : (int) $last;
+            if ('add' === $op) {
+                array_splice($cursor, $index, 0, [$operation['value']]);
+            } else {
+                self::assertTrue($index < \count($cursor), $path.' : `replace` exige une cible existante.');
+                $cursor[$index] = $operation['value'];
+            }
+        } elseif ('add' === $op) {
+            $cursor[$last] = $operation['value'];
         } else {
-            $cursor[$last] = $operation['value'] ?? null;
+            self::assertArrayHasKey($last, $cursor, $path.' : `replace` exige une cible existante.');
+            $cursor[$last] = $operation['value'];
         }
 
         return $document;
@@ -473,8 +701,7 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         $kustomization = KubernetesManifests::overlay('preprod')->resource('kustomization.yaml', 'Kustomization');
         $added = [];
         foreach (KubernetesManifests::entries($kustomization, 'patches') as $patch) {
-            $target = $patch['target'] ?? null;
-            if (!\is_array($target) || 'Ingress' !== ($target['kind'] ?? null) || $name !== ($target['name'] ?? null)) {
+            if (!$this->targetsIngress($patch, $name)) {
                 continue;
             }
             $operations = Yaml::parse(KubernetesManifests::text($patch['patch'] ?? null));
