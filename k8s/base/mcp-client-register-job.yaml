@@ -64,6 +64,7 @@ spec:
           # faite de blancs sautée. `client-id` et `name` subissent le même
           # assainissement ; l'un d'eux vide après coup, ou aucune redirection
           # retenue, arrête le Job avec un message qui nomme le fichier.
+          # `client-id` et `name` sur plusieurs lignes non vides sont refusés (F10).
           # `set -eu` : un fichier de la ConfigMap absent arrête le Job avec un
           # message, la console n'est jamais lancée sans `--redirect-uri`
           # (les trois fichiers sont testés avant toute lecture : un `$(…)` en
@@ -84,8 +85,14 @@ spec:
               for f in "$id_file" "$name_file" "$uris_file"; do
                 [ -r "$f" ] || { echo "fichier illisible : $f" >&2; exit 1; }
               done
-              client_id=$(clean "$(cat "$id_file")")
-              client_name=$(clean "$(cat "$name_file")")
+              # Une seule ligne non vide : un saut de ligne interne irait tel quel dans
+              # `--client-id=` ou `--name=`. Les lignes vides autour sont ignorées.
+              lines() { printf '%s\n' "$(cat "$1")" | tr -d '\r' | sed -e "1s/^$bom//" | grep '[^[:space:]]' || true; }
+              for f in "$id_file" "$name_file"; do
+                [ "$(lines "$f" | wc -l)" -le 1 ] || { echo "plusieurs lignes non vides, une seule attendue : $f" >&2; exit 1; }
+              done
+              client_id=$(clean "$(lines "$id_file")")
+              client_name=$(clean "$(lines "$name_file")")
               [ -n "$client_id" ] || { echo "client-id vide : $id_file" >&2; exit 1; }
               [ -n "$client_name" ] || { echo "name vide : $name_file" >&2; exit 1; }
               set --

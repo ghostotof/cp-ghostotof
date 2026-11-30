@@ -2241,69 +2241,37 @@ de `kubectl` ni de `tools/run-job.sh` : ils sont écrits dans trois fichiers (`c
 `mcp-client-register` (`--from-file`), montée en lecture seule sous
 `/run/config/mcp-client-register/`. La préprod d'abord.
 
+La procédure se lance **par le script `tools/mcp-client-register.sh`, jamais en collant des
+commandes** : collées dans zsh (`interactivecomments` désactivé par défaut), les apostrophes des
+commentaires, les backticks et des mots devenus commandes la cassent, et un `cm=0 # …` sans effet
+ferait supprimer par le `trap` la ConfigMap d'un autre opérateur. Le script s'exécute sous bash
+(`#!/usr/bin/env bash`) quel que soit le shell de l'opérateur.
+
 ```bash
-NS=preprod   # puis prod
-# Tout se passe dans un sous-shell : `exit` n'y ferme que lui, pas le terminal, et le `umask`
-# comme les `trap` y restent confinés. Le `trap` EXIT efface le répertoire des valeurs et la
-# ConfigMap que nous avons créée, quelle que soit la sortie (échec, Ctrl-C, SIGTERM).
-(
-  umask 077
-  dir="$(mktemp -d)" || exit 1
-  cm=0   # passe à 1 une fois la ConfigMap créée par nous : elle seule est à supprimer
-  trap 'rc=$?; rm -rf "$dir"; [ "$cm" -eq 0 ] || kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found; exit "$rc"' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  # Valeurs d'exemple : à remplacer. Sans fin de ligne pour client-id et name.
-  printf '%s' 'client.example' > "$dir/client-id"
-  printf '%s' 'Client Example' > "$dir/name"
-  printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"   # une URI par ligne
-  # Garde « Job actif » : un Job `backend-mcp-client-register` encore actif (un autre opérateur,
-  # un essai qui tourne) lit la ConfigMap ; la supprimer ou la remplacer sous lui lui ferait
-  # enregistrer le mauvais client, et `tools/run-job.sh`, qui supprime tout Job du même nom avant
-  # d'appliquer le sien, emporterait celui de l'autre en plein vol. Seul NotFound vaut « pas de
-  # Job » (`--ignore-not-found` : statut 0 et sortie vide). Toute autre erreur (Forbidden, API
-  # injoignable, jeton expiré) arrête la procédure : ne pas savoir n'est pas « il n'y a rien ».
-  # Un Job `Complete` ou `Failed` (gardé un jour par `ttlSecondsAfterFinished`) ne lit plus rien.
-  existing="$(kubectl -n "$NS" get job backend-mcp-client-register --ignore-not-found -o name 2> "$dir/kubectl.err")" || {
-    echo "Lecture du Job backend-mcp-client-register impossible (autre chose que NotFound) : arrêt." >&2
-    cat "$dir/kubectl.err" >&2
-    exit 1
-  }
-  if [ -n "$existing" ]; then
-    conditions="$(kubectl -n "$NS" get job backend-mcp-client-register \
-      -o 'jsonpath={.status.conditions[?(@.status=="True")].type}' 2> "$dir/kubectl.err")" || {
-      echo "Lecture des conditions du Job backend-mcp-client-register impossible : arrêt (le relancer)." >&2
-      cat "$dir/kubectl.err" >&2
-      exit 1
-    }
-    case " $conditions " in
-      *" Complete "*|*" Failed "*) ;;
-      *)
-        echo "Un Job backend-mcp-client-register est encore actif dans $NS : attendre sa fin avant de recommencer." >&2
-        exit 1
-        ;;
-    esac
-  fi
-  # Une ConfigMap restée d'un essai précédent ferait échouer le `create` (AlreadyExists) : le Job
-  # enregistrerait alors l'ancien client. On la supprime d'abord ; le Job ne part que si le
-  # `create` a réussi (`exit` sinon).
-  kubectl -n "$NS" delete configmap mcp-client-register --ignore-not-found || exit 1
-  kubectl -n "$NS" create configmap mcp-client-register --from-file="$dir" || {
-    echo "ConfigMap non créée : le Job n'est pas lancé." >&2
-    exit 1
-  }
-  cm=1
-  rm -rf "$dir"   # les fichiers n'ont plus d'usage une fois la ConfigMap créée
-  # L'image qui tourne, pour que le Job exécute exactement le code déployé.
-  IMAGE="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.template.spec.containers[?(@.name=="php-fpm")].image}')" || exit 1
-  # Aucun autre placeholder que l'image. 300 s : sous les 360 s d'activeDeadlineSeconds du Job.
-  rc=0
-  tools/run-job.sh "$NS" k8s/base/mcp-client-register-job.yaml "$IMAGE" 300 || rc=$?
-  # Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire) :
-  kubectl -n "$NS" logs job/backend-mcp-client-register || true
-  exit "$rc"   # le `trap` EXIT supprime la ConfigMap, succès ou échec
-)
+# 1. Un dossier privé, hors du dépôt, avec les trois fichiers (valeurs d'exemple : à remplacer).
+#    `client-id` et `name` : UNE ligne non vide chacun (le Job refuse davantage) ;
+#    `redirect-uris` : une URI par ligne, 1 à 10.
+umask 077
+dir="$(mktemp -d)"
+printf '%s' 'client.example' > "$dir/client-id"
+printf '%s' 'Client Example' > "$dir/name"
+printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"
+
+# 2. La préprod d'abord, puis la prod.
+tools/mcp-client-register.sh preprod "$dir"
+tools/mcp-client-register.sh prod "$dir"
+
+# 3. Effacer le dossier.
+rm -rf "$dir"
 ```
+
+Le script refuse (statut 2, avant tout appel au cluster) un namespace autre que `preprod` ou `prod`,
+un dossier absent et l'absence ou la vacuité de l'un des trois fichiers ; il arrête sans rien
+supprimer si la lecture du Job échoue autrement que par NotFound (Forbidden, API injoignable) ou si
+un Job `backend-mcp-client-register` est encore actif ; il refuse une image du déploiement `backend`
+vide, avant de rien écrire. Seuls les trois fichiers sont copiés dans un répertoire privé puis versés
+dans la ConfigMap. Il est couvert hors ligne par `tools/tests/mcp-client-register.test.sh` (faux
+`kubectl`, faux `run-job.sh`).
 
 **Limite acceptée : la course entre deux opérateurs simultanés.** La garde lit puis agit, sans
 verrou : deux opérateurs qui la passent à la même seconde créent chacun leur ConfigMap, le second
@@ -2311,10 +2279,13 @@ verrou : deux opérateurs qui la passent à la même seconde créent chacun leur
 verrou côté cluster n'est disponible à ce prix (le `create` d'un objet nommé en tiendrait un, mais
 la ConfigMap porte déjà le nom du Job). La procédure est celle d'un seul opérateur, rare (un client
 enregistré à la main) : se coordonner à l'oral, et relire la sortie du Job (`logs`) pour vérifier
-l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe du terminal, mesuré : statut 130, répertoire supprimé) ou un
-SIGTERM au sous-shell supprime le répertoire des valeurs et la ConfigMap — un signal envoyé au seul
-sous-shell n'agit qu'à la fin de la commande en cours, bash différant le `trap` ; un SIGKILL ou une coupure du terminal les laissent, et la procédure suivante
-supprime la ConfigMap avant d'en créer une autre.
+l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe du terminal) ou un
+SIGTERM arrête d'abord le Job (`kubectl delete job … --wait`, une fois `run-job.sh` lancé), puis supprime
+le répertoire des valeurs et la ConfigMap, et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
+sous un pod qui tourne le laisserait en `FailedMount` jusqu'à `activeDeadlineSeconds` et ferait refuser
+le rejeu (« Job encore actif »). Un signal envoyé au seul script n'agit qu'à la fin de la commande en
+cours, bash différant le `trap` ; un SIGKILL ou une coupure du terminal laissent la ConfigMap, et la
+procédure suivante la supprime avant d'en créer une autre.
 
 Le Job ne se rejoue pas (`backoffLimit: 0`) : un refus de la commande (identifiant pris, URI
 invalide) s'y lit dans les journaux, et l'on recommence depuis la création de la ConfigMap. Il

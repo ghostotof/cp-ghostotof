@@ -264,6 +264,53 @@ final class McpClientRegisterJobManifestTest extends TestCase
     }
 
     /**
+     * Un `client-id` ou un `name` sur plusieurs lignes non vides ferait passer
+     * un saut de ligne dans `--client-id=…` / `--name=…` (F10) : refusé, la
+     * console n'est pas lancée, le message nomme le fichier. Une fin de ligne
+     * ou des lignes vides autour de l'unique ligne restent acceptées.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function multiLineValues(): iterable
+    {
+        yield 'client-id sur deux lignes' => ['client-id', "a\nb"];
+        yield 'name sur deux lignes' => ['name', "Client\nExample"];
+        yield 'client-id sur deux lignes en CRLF' => ['client-id', "a\r\nb\r\n"];
+    }
+
+    #[DataProvider('multiLineValues')]
+    public function testMultiLineClientIdOrNameIsRefused(string $file, string $content): void
+    {
+        $files = [
+            'client-id' => 'client.example',
+            'name' => 'Client Example',
+            'redirect-uris' => 'https://a.example/cb',
+        ];
+        $files[$file] = $content;
+
+        [$status, $output] = $this->runRegisterCommand($files);
+
+        self::assertNotSame(0, $status, implode("\n", $output));
+        self::assertStringContainsString($file, implode("\n", $output));
+        foreach ($output as $line) {
+            self::assertStringNotContainsString('[app:mcp:client:register]', $line, 'La console ne doit pas être lancée.');
+        }
+    }
+
+    public function testSingleLineValueWithSurroundingBlankLinesIsAccepted(): void
+    {
+        [$status, $output] = $this->runRegisterCommand([
+            'client-id' => "\n  client.example  \n\n",
+            'name' => "Client Example\n",
+            'redirect-uris' => 'https://a.example/cb',
+        ]);
+
+        self::assertSame(0, $status, implode("\n", $output));
+        self::assertContains('[--client-id=client.example]', $output);
+        self::assertContains('[--name=Client Example]', $output);
+    }
+
+    /**
      * Exécute la commande du Job telle quelle sous `sh`, la console remplacée
      * par un `printf` qui rend chaque argument entre crochets.
      *
