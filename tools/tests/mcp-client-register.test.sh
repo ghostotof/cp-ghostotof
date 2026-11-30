@@ -72,6 +72,10 @@ case " $* " in
     [ "${FAKE_GET_EXIT:-0}" -eq 0 ] || { echo "Error from server (Forbidden)" >&2; exit "$FAKE_GET_EXIT"; }
     printf '%s' "${FAKE_EXISTING:-}" ;;
   *" get job backend-mcp-client-register -o "*) printf '%s' "${FAKE_CONDITIONS:-}" ;;
+  *" get job backend-mcp-client-register --ignore-not-found -o jsonpath="*)
+    # Relecture du Job après l'échec de run-job : « nom conditions », vide si NotFound.
+    printf '%s' "${FAKE_JOB_AFTER:-}"
+    [ "${FAKE_JOB_AFTER_EXIT:-0}" -eq 0 ] || { echo "Unable to connect to the server" >&2; exit "$FAKE_JOB_AFTER_EXIT"; } ;;
   *" get deploy backend "*) printf '%s' "${FAKE_IMAGE-registry.example/backend:1}" ;;
   *" create configmap "*)
     : > "$FAKE_DIR/create-started"
@@ -249,6 +253,21 @@ check "create : gestionnaire de champs unique et uid lu" create_marked
 run_case preprod "$VALUES" FAKE_RUNJOB_EXIT=3
 runjob_failed() { [ "$status" -eq 3 ] && [ "$(count 'delete configmap')" -eq 2 ]; }
 check "run-job en échec (3) : statut 3, ConfigMap supprimée" runjob_failed
+
+# Série 7, S6-B : run-job.sh sort en 1 aussi quand il n'a pas pu arrêter le Job ;
+# la ConfigMap n'est supprimée que si le Job relu est absent, Complete ou Failed.
+job_alive_cm_kept() {
+  [ "$status" -eq 1 ] && [ "$(count 'delete configmap')" -eq 1 ] \
+    && grep -qF 'kubectl --context fake-ctx -n preprod delete configmap mcp-client-register' "$TMP/out"
+}
+run_case preprod "$VALUES" FAKE_RUNJOB_EXIT=1 FAKE_JOB_AFTER='backend-mcp-client-register '
+check "run-job en échec, Job encore actif : ConfigMap laissée, commande manuelle épinglée" job_alive_cm_kept
+check "run-job en échec : la relecture du Job porte le contexte" every_call_has_context
+run_case preprod "$VALUES" FAKE_RUNJOB_EXIT=1 FAKE_JOB_AFTER_EXIT=1
+check "run-job en échec, Job illisible : ConfigMap laissée, commande manuelle épinglée" job_alive_cm_kept
+run_case preprod "$VALUES" FAKE_RUNJOB_EXIT=1 FAKE_JOB_AFTER='backend-mcp-client-register Failed'
+job_failed_cm_gone() { [ "$status" -eq 1 ] && [ "$(count 'delete configmap')" -eq 2 ]; }
+check "run-job en échec, Job Failed : ConfigMap supprimée" job_failed_cm_gone
 
 # --- Contexte épinglé (série 6, F1-1) ------------------------------------------
 run_case preprod "$VALUES"

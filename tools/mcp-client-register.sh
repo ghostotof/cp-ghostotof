@@ -41,7 +41,10 @@
 #      `create` en conflit laisse la ConfigMap de l'autre opérateur en place ;
 #   5. tools/run-job.sh (300 s, sous les 360 s d'activeDeadlineSeconds) ;
 #   6. à la sortie, quelle qu'elle soit : répertoire effacé, ConfigMap
-#      supprimée si c'est nous qui l'avons créée. Sur INT ou TERM une fois le
+#      supprimée si c'est nous qui l'avons créée. Après un échec de
+#      run-job.sh (qui sort en 1 même quand il n'a pas pu arrêter le Job), le
+#      Job est relu : actif ou illisible, la ConfigMap est LAISSÉE en place
+#      (message et commande de suppression sur stderr). Sur INT ou TERM une fois le
 #      lancement commencé, le Job est d'abord arrêté au premier plan
 #      (`delete job --cascade=foreground --wait=true --timeout=90s`, comme
 #      tools/run-job.sh ; le handler ignore les signaux suivants) :
@@ -262,6 +265,26 @@ PATH="$dir/bin:$PATH" "$ROOT/tools/run-job.sh" "$NS" "$ROOT/k8s/base/mcp-client-
 # Le Job est terminé (ou arrêté par run-job.sh) : un Ctrl-C pendant la lecture
 # des journaux ne doit pas supprimer le Job, donc ces journaux.
 started=0
+# run-job.sh sort en 1 aussi quand il n'a pas pu arrêter le Job (il peut encore
+# lire la ConfigMap et aboutir) : un code de sortie à part casserait ses deux
+# appelants qui testent `-eq 1` (sonde hba du pipeline, smoke-messenger-probe).
+# Après tout échec, on relit donc le Job : absent, Complete ou Failed, la
+# ConfigMap peut partir ; actif ou illisible, elle reste, avec la commande.
+if [ "$rc" -ne 0 ]; then
+  job_after=""
+  if job_after="$(kq -n "$NS" get job "$JOB" --ignore-not-found \
+    -o 'jsonpath={.metadata.name} {.status.conditions[?(@.status=="True")].type}' 2> /dev/null)"; then
+    job_name="${job_after%% *}"
+    job_conditions=" ${job_after#* } "
+  else
+    job_name="illisible"
+    job_conditions=""
+  fi
+  if [ -n "$job_name" ] && [[ "$job_conditions" != *" Complete "* ]] && [[ "$job_conditions" != *" Failed "* ]]; then
+    cm=0
+    echo "mcp-client-register.sh : le Job est peut-être encore actif ; ConfigMap laissée en place. Une fois le Job parti : $manual_delete" >&2
+  fi
+fi
 # Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire).
 kc -n "$NS" logs "job/$JOB" || true
 exit "$rc"
