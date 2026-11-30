@@ -138,7 +138,20 @@ final class RouteRawPathParityTest extends KernelTestCase
         foreach (PreprodBasicAuthEscapes::SYMFONY_ROUTE_NAMES as $path => $expected) {
             self::assertInstanceOf(Route::class, $collection->get($expected), $path.' : la route « '.$expected.' » n\'existe pas.');
         }
-        self::assertSame([], $this->pathsServedByAnotherRoute($collection, PreprodBasicAuthEscapes::SYMFONY_ROUTE_NAMES));
+        self::assertSame([], $this->servingOffences($collection, PreprodBasicAuthEscapes::SYMFONY_ROUTE_NAMES));
+    }
+
+    public function testAnExpectedRouteMovedToAnotherPathIsFlagged(): void
+    {
+        // Même nom, autre chemin : `/api/oauth/token` n'est plus servi par personne (404 sur
+        // toute méthode). Un refus ne sert rien, mais il dit que la table ne décrit plus le routeur.
+        $collection = new RouteCollection();
+        $collection->add('oauth_token', new Route('/api/oauth/token-moved', methods: ['POST']));
+
+        self::assertSame(
+            ['/api/oauth/token (POST) : refusé, la route « oauth_token » ne le sert pas'],
+            $this->servingOffences($collection, ['/api/oauth/token' => 'oauth_token']),
+        );
     }
 
     public function testTheGuardSeesTheRoutesAndTheirRequirements(): void
@@ -544,11 +557,61 @@ final class RouteRawPathParityTest extends KernelTestCase
     }
 
     /**
+     * Les deux moitiés de « servi par sa route » : aucune autre route ne sert le
+     * chemin (toute méthode), et la route attendue le sert bien pour chacune de
+     * ses méthodes déclarées.
+     *
+     * @param array<string, string> $expected chemin => nom de la route attendue
+     *
+     * @return list<string>
+     */
+    private function servingOffences(RouteCollection $collection, array $expected): array
+    {
+        return [...$this->pathsServedByAnotherRoute($collection, $expected), ...$this->pathsRefusedToTheirRoute($collection, $expected)];
+    }
+
+    /**
+     * Chaque chemin de $expected est-il servi par sa route pour chacune des
+     * méthodes qu'elle déclare (GET si aucune) ? Sans cette moitié, un 404 sur
+     * toute méthode passait pour sûr : la route attendue changée de chemin sous
+     * le même nom, la table de `PreprodBasicAuthEscapes` ne décrivait plus le
+     * routeur et le garde restait vert. Une AUTRE route qui sert le chemin est
+     * signalée par `pathsServedByAnotherRoute`, pas ici.
+     *
+     * @param array<string, string> $expected chemin => nom de la route attendue
+     *
+     * @return list<string>
+     */
+    private function pathsRefusedToTheirRoute(RouteCollection $collection, array $expected): array
+    {
+        $offences = [];
+        foreach ($expected as $path => $name) {
+            $route = $collection->get($name);
+            if (!$route instanceof Route) {
+                $offences[] = \sprintf('%s : la route « %s » n\'existe pas', $path, $name);
+
+                continue;
+            }
+            foreach ([] === $route->getMethods() ? ['GET'] : $route->getMethods() as $method) {
+                try {
+                    new UrlMatcher($collection, new RequestContext('', $method, self::PREPROD_HOST, 'https'))->match($path);
+                } catch (MethodNotAllowedException|ResourceNotFoundException) {
+                    $offences[] = \sprintf('%s (%s) : refusé, la route « %s » ne le sert pas', $path, $method, $name);
+                }
+            }
+        }
+
+        return $offences;
+    }
+
+    /**
      * Chaque chemin de $expected est-il servi par sa route, et par elle seule ?
      * Chaque chemin est joué avec TOUTES les méthodes de HTTP_METHODS, pas
      * seulement celles de la route attendue : une autre route sur le même chemin
      * avec une autre méthode servirait ce chemin sans que la route attendue le voie.
-     * Tout refus (méthode, absence) vaut sûr ; seule une AUTRE route fautive.
+     * Un refus (méthode, absence) n'est pas une faute ICI, seule une AUTRE route
+     * l'est : que la route attendue serve ses propres méthodes, c'est
+     * `pathsRefusedToTheirRoute` qui l'exige.
      *
      * @param array<string, string> $expected chemin => nom de la route attendue
      *
@@ -562,7 +625,7 @@ final class RouteRawPathParityTest extends KernelTestCase
                 try {
                     $match = new UrlMatcher($collection, new RequestContext('', $method, self::PREPROD_HOST, 'https'))->match($path);
                 } catch (MethodNotAllowedException|ResourceNotFoundException) {
-                    continue; // un refus ne sert rien : sûr
+                    continue; // un refus : jugé par pathsRefusedToTheirRoute
                 }
                 if ($name !== $match['_route']) {
                     $offences[] = \sprintf('%s (%s) : servi par « %s » et non par « %s »', $path, $method, $match['_route'], $name);
