@@ -149,7 +149,6 @@ case "$real_kubectl" in
   /*) ;;
   *) refuse "kubectl résolu en chemin relatif ($real_kubectl) : PATH à corriger." ;;
 esac
-[ "$real_kubectl" != "$dir/bin/kubectl" ] || refuse "kubectl résolu sur le shim de ce script : PATH à corriger."
 context="$("$real_kubectl" config current-context 2> /dev/null)" || context=""
 [ -n "$context" ] || refuse "contexte kubectl courant illisible : rien n'est écrit."
 expected="$context/$NS"
