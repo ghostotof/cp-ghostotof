@@ -103,8 +103,9 @@ if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
     # Sans `-o` ni `-D -`, curl écrit le corps seul sur la sortie standard, avant la valeur de `-w` (la page d'accueil brute, le corps
     # de security.txt, les métadonnées OAuth).
     if [ "$has_fake_body" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then printf '%s\n' "$fake_body"; fi
-    # De même pour un corps brut (un octet nul dans les métadonnées OAuth).
+    # De même pour un corps brut (un octet nul dans les métadonnées OAuth) ou un gros corps.
     if [ "$has_raw" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then printf '%b' "$raw_body"; fi
+    if [ "$has_big" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then head -c "$big_n" /dev/zero | tr '\0' x; fi
     # `%{content_type}` : la valeur du dernier en-tête Content-Type de la réponse, vide sans lui, comme curl.
     r_type="$(printf '%s\n' "${r_header//$'\r'/}" | sed -n 's/^[Cc]ontent-[Tt]ype:[[:space:]]*//p' | tail -1)"
     write_format="${write_format//%\{http_code\}/$r_code}"
@@ -927,7 +928,8 @@ expect_no_control_sequence ctrl-received "Métadonnées OAuth" "resource: $B/api
 # Métadonnées OAuth : la valeur se compare à l'octet près, comme le client. Un saut de ligne final (`\n` dans le JSON) en fait une
 # autre valeur, qu'une substitution `$(…)` retirerait en silence ; la garde `x` qui l'en empêche ne mange pas un `x` reçu ; un
 # octet nul, qu'aucune variable bash ne peut garder, fait refuser la valeur, échappé (`\u0000`) comme brut ; la valeur exacte
-# passe. Le message dit la cause : champ absent ou non textuel (jq sort 4), document illisible (jq sort 5).
+# passe. Le message dit la cause : champ absent ou non textuel (jq sort 4), document illisible ou pas un seul objet JSON (vide,
+# `null`, deux documents à la suite, que jq lirait comme un flux et dont il collerait les valeurs), réponse de plus de 64 Kio.
 # oauth_responses <resource> <issuer> : les réponses nominales, les deux documents servis avec ces valeurs (texte JSON).
 oauth_responses() {
   cat "$TMP/responses.nominal"
@@ -965,6 +967,29 @@ expect_failure_naming oauth-raw "Métadonnées OAuth" "document /.well-known/oau
   "métadonnées OAuth : un octet nul brut rend le document illisible (bash le perdrait à la capture)"
 expect_failure_naming oauth-raw "Métadonnées OAuth" "champ issuer absent, non textuel ou avec un octet nul" \
   "métadonnées OAuth : un champ non textuel se dit tel, distinct d'un document illisible"
+# Deux documents à la suite : jq, en flux, collerait `…/api` et `/mcp` en la valeur exacte ; `null` n'est pas un objet.
+{
+  cat "$TMP/responses.nominal"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"resource":"%s"}{"resource":"/mcp"}\n' \
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: null\n' "$B/.well-known/oauth-authorization-server/api/oauth"
+} > "$TMP/responses.oauth-stream"
+audit_with_responses oauth-stream "$TMP/responses.oauth-stream"
+expect_failure_naming oauth-stream "Métadonnées OAuth" "document /.well-known/oauth-protected-resource/api/mcp illisible" \
+  "métadonnées OAuth : deux documents à la suite sont refusés (jq collerait leurs valeurs en la valeur exacte)"
+expect_failure_naming oauth-stream "Métadonnées OAuth" "document /.well-known/oauth-authorization-server/api/oauth illisible" \
+  "métadonnées OAuth : un document « null » se dit illisible, pas « champ absent »"
+# Une réponse de plus de 64 Kio s'arrête là : ni jq, ni code lu dans un corps tronqué ; l'autre document passe.
+{
+  cat "$TMP/responses.nominal"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body-Big: 70000\n' "$B/.well-known/oauth-protected-resource/api/mcp"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"issuer":"%s"}\n' \
+    "$B/.well-known/oauth-authorization-server/api/oauth" "$B/api/oauth"
+} > "$TMP/responses.oauth-big"
+audit_with_responses oauth-big "$TMP/responses.oauth-big"
+expect_failure_naming oauth-big "Métadonnées OAuth" "réponse de plus de 64 Kio sur /.well-known/oauth-protected-resource/api/mcp" \
+  "métadonnées OAuth : une réponse de plus de 64 Kio est refusée avant toute lecture"
+expect_printed_clean oauth-big "Métadonnées OAuth" OK "issuer: $B/api/oauth" "métadonnées OAuth : le document voisin passe"
 
 # Guillemet échappé (RFC 9110 : une quoted-string admet `\"`). Faux négatif : le Basic suit une valeur qui se termine par `\""` ;
 # faux positif : « Basic » reste DANS la valeur, dont le `\"` ne ferme pas la chaîne.
