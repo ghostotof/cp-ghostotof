@@ -46,6 +46,9 @@
 - 2026-11-30, réponses aux questions du plan : **D-A validée** (trois chemins `Exact` : `/api/mcp`, `/api/oauth/token`,
   `/api/oauth/revoke`, écart assumé au ticket) ; **D-E validée** (ChatGPT : la page dit que le palier de confiance n'y est
   pas encore ouvert ; mesure en préprod, puis ticket séparé avec audit sécurité, à ouvrir après la mesure).
+- 2026-11-30, série 1 : « enchaîne les corrections si la relecture trouve quelque chose » ; « corrige aussi les remarques
+  mineures à risque réel » ; « enchaîne sur la Task 4A après les corrections » ; « enchaîne sur la Task 4B après la 4A »
+  (4A et 4B relues ensemble, sur leur seul diff).
 - Ne vaut que jusqu'à la mère : tout pas vers `develop`, une release ou la préprod (L3 et suivantes) attend
   l'accord explicite de l'utilisateur.
 
@@ -61,6 +64,9 @@
 
 ## Constats écrits non corrigés
 
+- Relecture série 1 (`/code-review medium`, `diff 08589274...514571cc`) : 1 important (README : ConfigMap résiduelle non
+  détectée, enregistrement avec d'anciennes valeurs) et 8 mineurs, tous à corriger (décision ci-dessus) sauf l'ADR 0006,
+  amendé par la Task 6A. Audit sécurité : premier agent arrêté par saturation de contexte, relancé (shell seul).
 - Task 3 : `testItReadsItsParametersFromTheMountedConfigMap` vérifie la présence de `--no-interaction`, pas que la
   commande **finit** par `exec php bin/console app:mcp:client:register --no-interaction` (plan, Step 1) — faible.
 - Task 3 : compteurs du README modifiés (dix-huit objets, neuf Jobs, seize pod specs) non recomptés — faible, à la relecture.
