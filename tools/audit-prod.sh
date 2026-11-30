@@ -111,6 +111,11 @@ DIG_TIMEOUT=(+time=3 +tries=1)
 
 # Petit helper d'affichage pour séparer visuellement les sections
 section() { printf '\n\033[1;36m=== %s ===\033[0m\n' "$1"; }
+# printable <valeur> : la valeur à imprimer, chaque octet hors de l'ASCII imprimable remplacé par `?`. Une valeur reçue du
+# réseau (cible d'une redirection, défi WWW-Authenticate, Content-Type) peut porter une séquence d'échappement qui réécrirait
+# le terminal de l'opérateur, jusqu'à masquer un ECHEC ; le `?` montre qu'un octet a été retiré, sans l'exécuter. Les C1 encodés
+# en UTF-8 (U+0080 à U+009F) tombent avec le reste. Seul l'affichage est nettoyé : les comparaisons jugent la valeur brute.
+printable() { printf '%s' "$1" | LC_ALL=C tr -c '\040-\176' '?'; }
 
 # ---------------------------------------------------------------------------
 # 1. DNS : où pointe réellement le domaine ?
@@ -155,7 +160,7 @@ for url in "http://${DOMAIN}" "http://www.${DOMAIN}" "https://www.${DOMAIN}"; do
   if [ "$code" = "401" ] && [ "$audit_carries_basic_auth" -eq 1 ]; then
     hint=" (l'hôte demande la Basic Auth : la sonde part sans elle, #750)"
   fi
-  printf '%-32s -> %s %s%s\n' "$url" "$code" "$target" "$hint"
+  printf '%-32s -> %s %s%s\n' "$url" "$code" "$(printable "${target:-}")" "$hint"
 done
 
 # ---------------------------------------------------------------------------
@@ -382,9 +387,9 @@ check_oauth_metadata() {
   # admettrait `application/json-patch+json`.
   case "$content_type" in
     application/json|application/json\;*)
-      printf '  \033[32mOK\033[0m      Content-Type: %s\n' "$content_type" ;;
+      printf '  \033[32mOK\033[0m      Content-Type: %s\n' "$(printable "$content_type")" ;;
     *)
-      printf '  \033[31mECHEC\033[0m   Content-Type: %s   <-- application/json attendu !\n' "${content_type:-absent}"
+      printf '  \033[31mECHEC\033[0m   Content-Type: %s   <-- application/json attendu !\n' "$(printable "${content_type:-absent}")"
       FAILURES=$((FAILURES + 1)) ;;
   esac
 
@@ -648,7 +653,7 @@ check_mcp_oauth_transport() {
       # nginx normalise ce chemin vers /healthz, servi sans Basic Auth : admis UNIQUEMENT avec la signature exacte de /healthz (text/plain, corps `ok`).
       printf '  \033[33mINFO\033[0m    %s : HTTP 200 text/plain « ok » (/healthz, normalisé par nginx, servi sans Basic Auth)\n' "$dot_path"
     elif [ "$code" = "401" ] && ! grep -qi 'resource_metadata' <<< "$headers" \
-      && { [ "$audit_carries_basic_auth" != 1 ] && grep -qi '^www-authenticate:' <<< "$headers" || has_basic_challenge <<< "$headers"; }; then
+      && { { [ "$audit_carries_basic_auth" != 1 ] && grep -qi '^www-authenticate:' <<< "$headers"; } || has_basic_challenge <<< "$headers"; }; then
       printf '  \033[32mOK\033[0m      %s : HTTP 401 (défi qui n'"'"'est pas celui de /api/mcp)\n' "$dot_path"
     else
       printf '  \033[31mECHEC\033[0m   %s : HTTP %s   <-- attendu 404/400 (ou, derrière l'"'"'Ingress, un défi qui n'"'"'est pas celui de /api/mcp) !\n' "$dot_path" "${code:-?}"
@@ -665,7 +670,7 @@ check_mcp_oauth_transport() {
       printf '  \033[32mOK\033[0m      http://%s%s : 308 vers %s\n' "$DOMAIN" "$path" "$expected"
     else
       printf '  \033[31mECHEC\033[0m   http://%s%s : HTTP %s vers %s   <-- attendu 308 vers %s !\n' \
-        "$DOMAIN" "$path" "${code:-?}" "${target:-(aucune)}" "$expected"
+        "$DOMAIN" "$path" "${code:-?}" "$(printable "${target:-(aucune)}")" "$expected"
       FAILURES=$((FAILURES + 1))
     fi
   done
@@ -680,7 +685,7 @@ check_mcp_oauth_transport() {
   if [ "$challenge_lines" = "1" ] && [ "$challenge" = "$expected" ]; then
     printf '  \033[32mOK\033[0m      /api/mcp avec un jeton invalide : défi Bearer exact\n'
   else
-    printf '  \033[31mECHEC\033[0m   /api/mcp avec un jeton invalide : %s ligne(s) WWW-Authenticate, défi %s   <-- attendu : une ligne, %s\n' "$challenge_lines" "${challenge:-(aucun)}" "$expected"
+    printf '  \033[31mECHEC\033[0m   /api/mcp avec un jeton invalide : %s ligne(s) WWW-Authenticate, défi %s   <-- attendu : une ligne, %s\n' "$challenge_lines" "$(printable "${challenge:-(aucun)}")" "$expected"
     FAILURES=$((FAILURES + 1))
   fi
 }

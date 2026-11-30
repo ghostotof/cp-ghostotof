@@ -837,6 +837,30 @@ with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||$BEARER
 audit_with_responses bearer-two "$TMP/responses.bearer-two"
 expect_failure_naming bearer-two "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer exact : un second WWW-Authenticate fait échouer l'audit"
 
+# Une valeur reçue du réseau (cible d'une redirection, défi WWW-Authenticate) s'imprime sans caractères de contrôle : une
+# séquence d'échappement (ici OSC, titre de fenêtre, close par BEL) réécrirait le terminal de l'opérateur et pourrait y
+# masquer un ECHEC. Trois points d'impression : la section « Redirections », la sonde (b) et la sonde (c).
+CTRL_SEQ=$'\033]0;audit-vert\007'
+expect_no_control_sequence() {
+  local text
+  text="$(section_of "$1" "$TRANSPORT_SECTION")"
+  if [ "$rc" -eq 1 ] && grep 'ECHEC' <<< "$text" | grep -qF -- "$2" \
+    && ! grep -qF -- $'\033]' "$TMP/$1.out" && ! grep -qF -- $'\007' "$TMP/$1.out"; then
+    pass "$3"
+  else
+    fail "$3" "rc=$rc ; séquence de contrôle imprimée ou ECHEC absent : $(grep -c $'\007' "$TMP/$1.out") BEL"
+  fi
+}
+{
+  with_response "$TMP/responses.nominal" "$H/api/mcp" "$H/api/mcp|308|https://ailleurs.invalid/${CTRL_SEQ}|"
+  printf '%s|301|%s|\n' "$H" "https://ailleurs.invalid/${CTRL_SEQ}"
+} > "$TMP/responses.ctrl-redirect"
+audit_with_responses ctrl-redirect "$TMP/responses.ctrl-redirect"
+expect_no_control_sequence ctrl-redirect "ailleurs.invalid" "redirection : la cible reçue s'imprime sans caractère de contrôle (sonde (b) et « Redirections »)"
+with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||WWW-Authenticate: Bearer ${CTRL_SEQ}" > "$TMP/responses.ctrl-bearer"
+audit_with_responses ctrl-bearer "$TMP/responses.ctrl-bearer"
+expect_no_control_sequence ctrl-bearer "/api/mcp" "défi Bearer : la valeur reçue s'imprime sans caractère de contrôle"
+
 # Guillemet échappé (RFC 9110 : une quoted-string admet `\"`). Faux négatif : le Basic suit une valeur qui se termine par `\""` ;
 # faux positif : « Basic » reste DANS la valeur, dont le `\"` ne ferme pas la chaîne.
 with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||Allow: POST@@"'WWW-Authenticate: Bearer error="x\"", Basic realm="y"' > "$TMP/responses.machine-escaped"
