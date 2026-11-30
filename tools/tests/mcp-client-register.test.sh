@@ -32,7 +32,10 @@
 #   - succès : la ConfigMap créée par le script est supprimée à la fin, et ne
 #     contient que les trois fichiers attendus ;
 #   - SIGINT pendant run-job : le Job est arrêté AVANT la suppression de la
-#     ConfigMap, le répertoire temporaire est supprimé, statut 130.
+#     ConfigMap, le répertoire temporaire est supprimé, statut 130 ;
+#   - SIGINT pendant la relecture du Job après un run-job en échec (série 8) :
+#     le Job est arrêté avant toute suppression de la ConfigMap, l'issue est
+#     déclarée incertaine ; arrêt en échec, la ConfigMap reste, avec sa commande.
 #
 # Usage :  tools/tests/mcp-client-register.test.sh
 # ---------------------------------------------------------------------------
@@ -84,6 +87,8 @@ case " $* " in
   *" get job backend-mcp-client-register -o "*) printf '%s' "${FAKE_CONDITIONS:-}" ;;
   *" get job backend-mcp-client-register --ignore-not-found -o jsonpath="*)
     # Relecture du Job après l'échec de run-job : « nom conditions », vide si NotFound.
+    : > "$FAKE_DIR/job-after-started"
+    [ -z "${FAKE_JOB_AFTER_SLEEP:-}" ] || sleep "$FAKE_JOB_AFTER_SLEEP"
     printf '%s' "${FAKE_JOB_AFTER:-}"
     [ "${FAKE_JOB_AFTER_EXIT:-0}" -eq 0 ] || { echo "Unable to connect to the server" >&2; exit "$FAKE_JOB_AFTER_EXIT"; } ;;
   *" get deploy backend "*) printf '%s' "${FAKE_IMAGE-registry.example/backend:1}" ;;
@@ -554,6 +559,33 @@ logs_phase() {
   [ "$status" = 130 ] && [ "$(count 'delete job')" -eq 0 ] && ! grep -qiF 'incertaine' "$FAKE_DIR/stderr"
 }
 check "Ctrl-C pendant logs : le Job terminé n'est pas supprimé, issue non déclarée incertaine" logs_phase
+
+# --- Série 8 : Ctrl-C pendant la relecture du Job, après un run-job.sh en échec ---
+# L'état du Job n'est pas encore établi : la ConfigMap ne disparaît pas sous un Job
+# peut-être actif. Le Job est d'abord arrêté, l'issue déclarée incertaine.
+signal_run job-after-started FAKE_RUNJOB_EXIT=1 FAKE_JOB_AFTER_SLEEP=30
+# Aucune suppression de ConfigMap après run-job.sh qui précède l'arrêt du Job.
+no_cm_delete_before_job_stop() {
+  local run job
+  run="$(grep -n '^RUNJOB' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
+  job="$(grep -nF 'delete job' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
+  [ -n "$run" ] && [ -n "$job" ] \
+    && awk -v r="$run" -v j="$job" 'NR>r && NR<j && /delete configmap/ {f=1} END{exit f}' "$FAKE_DIR/calls"
+}
+reread_interrupted() {
+  [ "$status" = 130 ] && no_cm_delete_before_job_stop && grep -qiF 'incertaine' "$FAKE_DIR/stderr"
+}
+check "Ctrl-C pendant la relecture du Job : Job arrêté avant toute suppression de ConfigMap, issue incertaine" reread_interrupted
+signal_run job-after-started FAKE_RUNJOB_EXIT=1 FAKE_JOB_AFTER_SLEEP=30 FAKE_DELETE_JOB_EXIT=1
+reread_interrupted_stop_failed() {
+  local run
+  run="$(grep -n '^RUNJOB' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
+  [ "$status" = 130 ] && [ "$(count 'delete job')" -eq 1 ] \
+    && awk -v r="$run" 'NR>r && /delete configmap/ {f=1} END{exit f}' "$FAKE_DIR/calls" \
+    && grep -qiF 'incertaine' "$FAKE_DIR/stderr" \
+    && grep -qF 'delete configmap mcp-client-register' "$FAKE_DIR/stderr"
+}
+check "Ctrl-C pendant la relecture du Job, arrêt en échec : ConfigMap laissée, commande et issue incertaine" reread_interrupted_stop_failed
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."

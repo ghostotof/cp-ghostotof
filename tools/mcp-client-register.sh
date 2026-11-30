@@ -61,8 +61,11 @@
 #      (« Job encore actif »). Si cet arrêt échoue, la ConfigMap est LAISSÉE en
 #      place (message et commande de suppression sur stderr). Les kubectl du
 #      gestionnaire et du nettoyage ont --request-timeout (20 s ; 100 s pour
-#      l'arrêt du Job, qui attend jusqu'à 90 s). Une fois run-job.sh revenu,
-#      un signal ne supprime plus le Job (ses journaux restent lisibles).
+#      l'arrêt du Job, qui attend jusqu'à 90 s). Après un échec de
+#      run-job.sh, un signal reçu pendant la relecture du Job l'arrête aussi
+#      d'abord (son état n'est pas établi). Une fois run-job.sh revenu en
+#      succès, ou la relecture décidée, un signal ne supprime plus le Job (ses
+#      journaux restent lisibles).
 #      Statut 130 (INT) ou 143 (TERM).
 #
 # Limite acceptée : la garde lit puis agit, sans verrou ; deux opérateurs
@@ -168,7 +171,7 @@ kq() { kc --request-timeout=20s "$@"; }
 
 cm=0       # 1 dès que ce script tente le `create` : le nettoyage vérifie alors à qui est la ConfigMap
 cm_uid=""  # uid de la ConfigMap créée, lu sur la sortie du `create` quand il aboutit
-started=0  # 1 tant que le Job de run-job.sh existe peut-être (0 dès son retour)
+started=0  # 1 tant que l'état du Job n'est pas établi (jusqu'au retour de run-job.sh en succès, ou jusqu'à la décision après un échec)
 # Gestionnaire de champs propre à ce lancement (managedFields de l'objet créé) :
 # il désigne notre ConfigMap même quand un signal coupe le `create` avant que
 # son uid ne nous parvienne. Jamais de décision sur le texte d'une erreur
@@ -305,9 +308,6 @@ env -u WAIT_ROLLOUT_SLEEP -u WAIT_ROLLOUT_CLOCK \
   WAIT_ROLLOUT_KUBECTL="$dir/bin/kubectl" \
   RUN_JOB_WAIT="$ROOT/tools/wait-rollout.sh" \
   "$ROOT/tools/run-job.sh" "$NS" "$ROOT/k8s/base/mcp-client-register-job.yaml" "$IMAGE" 300 || rc=$?
-# Le Job est terminé (ou arrêté par run-job.sh) : un Ctrl-C pendant la lecture
-# des journaux ne doit pas supprimer le Job, donc ces journaux.
-started=0
 # run-job.sh sort en 1 aussi quand il n'a pas pu arrêter le Job (il peut encore
 # lire la ConfigMap et aboutir) : un code de sortie à part casserait ses deux
 # appelants qui testent `-eq 1` (sonde hba du pipeline, smoke-messenger-probe).
@@ -328,6 +328,12 @@ if [ "$rc" -ne 0 ]; then
     echo "mcp-client-register.sh : le Job est peut-être encore actif ; ConfigMap laissée en place. Une fois le Job parti : $manual_delete" >&2
   fi
 fi
+# `started` reste à 1 jusqu'à cette décision : un signal reçu pendant la relecture
+# (jusqu'à 20 s) arrête d'abord le Job, dont l'état n'est pas établi, et ne
+# laisse partir la ConfigMap que si cet arrêt aboutit (on_signal). Le Job est
+# désormais terminé, arrêté ou laissé avec sa commande : un Ctrl-C pendant la
+# lecture des journaux ne doit plus le supprimer, donc ces journaux.
+started=0
 # Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire).
 kc -n "$NS" logs "job/$JOB" || true
 exit "$rc"
