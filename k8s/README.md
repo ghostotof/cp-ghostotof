@@ -677,6 +677,22 @@ apparaître le temps d'un renouvellement : il ne vaut qu'avec un chemin
 d'annotations à `-`), et disparaît à la fin du challenge ; toute autre ligne reste
 bloquante.
 
+Même vérification, deuxième porte (#653) : la Basic Auth ne couvre que ce qui passe par
+ingress-nginx. Un Service `NodePort` ou `LoadBalancer`, ou un `externalIPs`, ouvrirait
+`backend` (ou tout autre pod) sans passer par aucun Ingress. Aucun manifeste du dépôt n'en
+déclare (tous les Services sont `ClusterIP` par défaut) ; la commande voit aussi ce qui
+aurait été posé à la main. `hostNetwork` et `hostPort` n'ont pas besoin d'être lus : le
+label `enforce: baseline` du namespace les refuse.
+
+```bash
+kubectl get svc -n preprod -o json | jq -r '
+  .items[]
+  | select(.spec.type != "ClusterIP" or ((.spec.externalIPs // []) | length) > 0)
+  | [.metadata.name, .spec.type, ((.spec.externalIPs // []) | join(","))] | @tsv'
+```
+
+Sortie attendue : **vide**. Toute ligne arrête la release.
+
 Basic Auth choisie plutôt qu'un allowlist par IP
 source (`whitelist-source-range`) : une IP mobile (4G/5G) vient du CGNAT de
 l'opérateur, partagée et changeante — impossible à allowlister sans soit
