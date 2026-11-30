@@ -199,7 +199,9 @@ started=0  # 1 tant que l'état du Job n'est pas établi (jusqu'au retour de run
 # exists », sans le mot AlreadyExists).
 owner="mcp-client-register-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 [[ "$owner" =~ ^mcp-client-register-[0-9a-f]{16}$ ]] || refuse "aléa illisible (/dev/urandom) : rien n'est écrit."
-manual_delete="kubectl --context $context -n $NS delete configmap mcp-client-register"
+# Contexte quoté : la commande affichée se colle telle quelle dans un shell,
+# même avec une espace ou une apostrophe dans le nom du contexte.
+manual_delete="kubectl --context $(quote "$context") -n $NS delete configmap mcp-client-register"
 
 # Supprime la ConfigMap si, et seulement si, c'est celle que ce script a créée :
 # même uid que celle que le `create` a rendue, ou, si cet uid n'est pas connu

@@ -38,6 +38,8 @@
 #     contient que les trois fichiers attendus ;
 #   - SIGINT pendant run-job : le Job est arrêté AVANT la suppression de la
 #     ConfigMap, le répertoire temporaire est supprimé, statut 130 ;
+#   - commande de suppression affichée : contexte quoté, rejouable telle quelle
+#     avec une espace et une apostrophe (série 8) ;
 #   - SIGINT pendant la relecture du Job après un run-job en échec (série 8) :
 #     le Job est arrêté avant toute suppression de la ConfigMap, l'issue est
 #     déclarée incertaine ; arrêt en échec, la ConfigMap reste, avec sa commande.
@@ -266,7 +268,7 @@ check "ConfigMap remplacée (autre uid) : le nettoyage ne la supprime pas, et le
 run_case preprod "$VALUES" FAKE_CM_GET_EXIT=1
 cm_unreadable_kept() {
   [ "$status" -eq 0 ] && [ "$(count 'delete configmap')" -eq 1 ] \
-    && grep -qF 'kubectl --context fake-ctx -n preprod delete configmap mcp-client-register' "$TMP/out"
+    && grep -qF "kubectl --context 'fake-ctx' -n preprod delete configmap mcp-client-register" "$TMP/out"
 }
 check "ConfigMap illisible au nettoyage : gardée, commande manuelle épinglée" cm_unreadable_kept
 
@@ -286,7 +288,7 @@ check "run-job en échec (3) : statut 3, ConfigMap supprimée" runjob_failed
 # la ConfigMap n'est supprimée que si le Job relu est absent, Complete ou Failed.
 job_alive_cm_kept() {
   [ "$status" -eq 1 ] && [ "$(count 'delete configmap')" -eq 1 ] \
-    && grep -qF 'kubectl --context fake-ctx -n preprod delete configmap mcp-client-register' "$TMP/out"
+    && grep -qF "kubectl --context 'fake-ctx' -n preprod delete configmap mcp-client-register" "$TMP/out"
 }
 run_case preprod "$VALUES" FAKE_RUNJOB_EXIT=1 FAKE_JOB_AFTER='backend-mcp-client-register '
 check "run-job en échec, Job encore actif : ConfigMap laissée, commande manuelle épinglée" job_alive_cm_kept
@@ -585,7 +587,7 @@ cm_after_job_delete() {
 check "delete du Job en échec : aucune suppression de ConfigMap après lui" cm_after_job_delete
 left_in_place() {
   grep -qF 'ConfigMap laissée en place' "$FAKE_DIR/stderr" \
-    && grep -qF 'kubectl --context fake-ctx -n preprod delete configmap mcp-client-register' "$FAKE_DIR/stderr"
+    && grep -qF "kubectl --context 'fake-ctx' -n preprod delete configmap mcp-client-register" "$FAKE_DIR/stderr"
 }
 check "delete du Job en échec : message ConfigMap laissée en place, commande manuelle épinglée" left_in_place
 check "delete du Job en échec : statut 130" test "$status" = 130
@@ -650,6 +652,24 @@ create_cut_warned() {
     && [ "$(count 'delete configmap')" -eq 1 ]
 }
 check "Ctrl-C pendant le create, ConfigMap introuvable : commande préventive, rien supprimé" create_cut_warned
+
+# --- Série 8 (nit) : la commande de suppression affichée se recopie telle quelle ---
+# Un contexte contenant une espace et une apostrophe : la commande, collée dans
+# un shell, passe exactement ce contexte à kubectl (un seul argument).
+FAKE_CONTEXT="ctx d'essai" CONFIRM="ctx d'essai/preprod" run_case preprod "$VALUES" FAKE_CONTEXT="ctx d'essai" FAKE_CM_GET_EXIT=1
+mkdir -p "$TMP/argv"
+printf '#!/bin/sh\nfor a; do printf "%%s\\n" "$a"; done\n' > "$TMP/argv/kubectl"
+chmod +x "$TMP/argv/kubectl"
+manual_cmd_replays() {
+  local cmd
+  cmd="$(grep -F 'une fois le Job parti : ' "$TMP/out" | tail -1)"
+  cmd="${cmd##*une fois le Job parti : }"
+  [ -n "$cmd" ] || return 1
+  PATH="$TMP/argv:$PATH" bash -c "$cmd" > "$TMP/argv.out" 2> /dev/null || return 1
+  [ "$(sed -n '2p' "$TMP/argv.out")" = "ctx d'essai" ] && [ "$(sed -n '1p' "$TMP/argv.out")" = --context ] \
+    && [ "$(sed -n '3p' "$TMP/argv.out")" = -n ]
+}
+check "commande de suppression affichée : le contexte (espace, apostrophe) est quoté" manual_cmd_replays
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."
