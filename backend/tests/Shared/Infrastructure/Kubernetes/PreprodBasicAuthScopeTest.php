@@ -536,6 +536,23 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « '.$step.' » sous une table non vide aux clés entières ne se traite pas en liste.', 'liste ou table, impossible à décider sans deviner');
     }
 
+    #[DataProvider('numericOrDashStepsUnderAnEmptyNonListField')]
+    public function testANumericOrDashStepUnderAListFieldHoldingATableFails(string $step): void
+    {
+        // `paths` est un champ de LIST_FIELDS, mais le manifeste y écrit une table : son nom dit
+        // liste, sa forme dit table. `array_splice` y insérerait une clé `0` à côté de `a` sans
+        // rien dire (S6-H) : le rejeu refuse plutôt que de deviner.
+        $yaml = $this->dump($this->validIngress('cp-ghostotof'));
+        self::assertSame(1, substr_count($yaml, "paths: {}\n"), 'Chemins du manifeste de départ introuvables.');
+        $yaml = str_replace("paths: {}\n", "paths: {a: b}\n", $yaml);
+        [$base, $overlay] = $this->tree(
+            ['ingress.yaml' => $yaml],
+            $this->overlayKustomization([$this->patch('cp-ghostotof', [['op' => 'add', 'path' => '/spec/rules/0/http/paths/'.$step, 'value' => 'x']])]),
+        );
+
+        $this->expectFailure(fn (): array => $this->renderedIngresses($base, $overlay), 'Un pas « '.$step.' » sous un champ liste qui tient une table ne s\'y insère pas.', 'tient une table');
+    }
+
     public function testANonNumericStepUnderAnEmptyListFieldFails(): void
     {
         // `rules: []` est une liste (champ de LIST_FIELDS) : une clé de table dessous est une erreur, non une table devinée.
@@ -733,10 +750,14 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
         // tableau ne dit jamais liste ou table. Seul le NOM du champ décide : un champ de LIST_FIELDS
         // est une liste et n'accepte qu'un index ou `-` ; tout autre champ est une table et n'accepte
         // ni index numérique ni `-` (ambigus), qu'il soit vide ou non. Sinon : relecture du patch.
+        // La forme ne sert qu'à refuser : un champ liste qui tient une table non vide échoue aussi.
         $numericOrDash = '-' === $last || 1 === preg_match('/^[0-9]+$/', $last);
         $isList = \in_array($parentField, self::LIST_FIELDS, true);
         self::assertTrue($isList === $numericOrDash, $path.' : pas « '.$last.' » sous le champ « '.$parentField.' » : liste ou table, impossible à décider sans deviner ; relecture du patch requise.');
         if ($isList) {
+            // Le nom dit liste, mais le manifeste peut y écrire une table (`paths: {a: b}`) :
+            // `array_splice` y glisserait une clé `0` sans rien dire. Échec fermé (S6-H).
+            self::assertTrue(array_is_list($cursor), $path.' : le champ liste « '.$parentField.' » tient une table ; relecture du patch requise.');
             // RFC 6901 : un index n'a pas de zéro initial (`01` est refusé, comme par kustomize).
             $validIndex = 1 === preg_match('/^(0|[1-9][0-9]*)$/', $last);
             self::assertTrue('-' === $last || ($validIndex && (int) $last <= \count($cursor)), $path.' : index « '.$last.' » invalide ou hors de la liste.');
