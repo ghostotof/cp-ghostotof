@@ -21,12 +21,18 @@ FAILURES=0   # compteur global, à déclarer en haut du script
 # d'une sonde (section 3) lit ce drapeau, jamais SMOKE_AUTH_CONFIG, qu'une valeur héritée de l'environnement peut poser sans
 # que l'audit porte quoi que ce soit (CR14-3).
 audit_carries_basic_auth=0
-DOMAIN="${1:-cp-ghostotof.com}"
+DOMAIN="${1-cp-ghostotof.com}"   # `-` et non `:-` : un argument vide est refusé plus bas, pas remplacé par le défaut
 # Le nom d'hôte DNS est insensible à la casse et le point final désigne le même hôte : normalisé (minuscules, points finaux
 # retirés) AVANT le `case` de la portée de la préprod et avant toute URL, `Preprod.…` ou `preprod.….` ne contournent pas la branche
 # `preprod.*`. (`${x,,}` : bash 4, déjà requis par `[[ -v … ]]` plus bas.)
 DOMAIN="${DOMAIN,,}"
 while [[ "$DOMAIN" == *. ]]; do DOMAIN="${DOMAIN%.}"; done
+# Après normalisation, `.`, `..` ou un argument vide donneraient `BASE=https://` : l'audit sonderait une URL invalide. Un nom d'hôte est fait
+# de segments (lettres, chiffres, `-` sauf en bord) séparés par des points, avec au moins un point et aucun segment vide.
+if [[ ! "$DOMAIN" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+  printf 'Domaine « %s » refusé : ce n'"'"'est pas un nom d'"'"'hôte (segments de lettres, chiffres et -, séparés par des points, au moins un point).\n' "$DOMAIN" >&2
+  exit 2
+fi
 BASE="https://${DOMAIN}"
 
 # Chaque appel de curl commence par `-q` (R169, Q6) : curl ne lit alors aucun `.curlrc` (sous `CURL_HOME`, `XDG_CONFIG_HOME` ou
@@ -444,7 +450,18 @@ has_allow_method() {
 # (valeurs par défaut, le bundle n'y touche pas) pose sur toute réponse de /api/mcp, le 406 compris : aucun en-tête de nginx ni du frontend.
 # La valeur se lit par JETONS séparés par des virgules (blancs rognés, casse ignorée), comme has_allow_method : `X-Mcp-Session-Id-Proxy` n'est pas `Mcp-Session-Id`.
 has_mcp_backend_marker() {
-  grep -iE '^access-control-expose-headers:' | sed -E 's/^[^:]*://' | tr ',' '\n' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g' | grep -qixF -- 'mcp-session-id'
+  # Un seul awk, qui lit tout : sous `pipefail`, un `grep -q` sorti avant la fin de `sed`/`tr` donnait SIGPIPE (141), donc un faux « absent ».
+  awk '
+    tolower($0) ~ /^access-control-expose-headers:/ {
+      value = $0
+      sub(/^[^:]*:/, "", value)
+      count = split(value, tokens, ",")
+      for (i = 1; i <= count; i++) {
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", tokens[i])
+        if (tolower(tokens[i]) == "mcp-session-id") found = 1
+      }
+    }
+    END { exit found ? 0 : 1 }'
 }
 
 check_preprod_basic_scope() {
@@ -529,7 +546,11 @@ check_mcp_oauth_transport() {
   #     Jamais la réponse du SDK (le marqueur). Sinon : 404/400 ; ou un défi 401 qui n'est pas celui de /api/mcp (sans `resource_metadata`),
   #     et sur la préprod (Basic Auth portée) ce défi doit être Basic, celui de l'Ingress.
   local dot_path
-  for dot_path in /api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp; do
+  #     Étendu (F7) au point de jeton (`/api/oauth/token`, `/api/oauth/revoke` : un GET y rend 405 + `Allow: POST`, mesuré en dev, 404 JSON
+  #     par ces chemins) et aux documents `/.well-known/oauth-*` (200 sur le chemin direct, 404 JSON par ces chemins).
+  for dot_path in /api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp \
+    /api/backoffice/../oauth/token /api/backoffice/%2e%2e/oauth/token /api/backoffice/../oauth/revoke \
+    /api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp; do
     headers="$(probe_headers "${BASE}${dot_path}" --path-as-is)"
     code="$(head -n 1 <<< "$headers")"
     if [ -z "$headers" ]; then
@@ -537,6 +558,9 @@ check_mcp_oauth_transport() {
       FAILURES=$((FAILURES + 1))
     elif has_mcp_backend_marker <<< "$headers"; then
       printf '  \033[31mECHEC\033[0m   %s : HTTP %s avec le marqueur du backend MCP   <-- un segment point atteint /api/mcp !\n' "$dot_path" "$code"
+      FAILURES=$((FAILURES + 1))
+    elif has_allow_method POST <<< "$headers"; then
+      printf '  \033[31mECHEC\033[0m   %s : HTTP %s avec « Allow: POST »   <-- un segment point atteint le point de jeton ou de révocation !\n' "$dot_path" "$code"
       FAILURES=$((FAILURES + 1))
     elif [ "$code" = "404" ] || [ "$code" = "400" ]; then
       printf '  \033[32mOK\033[0m      %s : HTTP %s (jamais la réponse du backend MCP)\n' "$dot_path" "$code"

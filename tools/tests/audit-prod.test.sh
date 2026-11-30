@@ -112,7 +112,7 @@ run_audit() {
   mkdir -p "$TMP/$name.tmpdir"
   set +e
   LC_ALL=C FAKE_CALLS="$TMP/$name.calls" TMPDIR="$TMP/$name.tmpdir" PATH="$TMP/bin:$PATH" \
-    "$@" "${RUN_SCRIPT:-$TMP/$name/tools/audit-prod.sh}" "${AUDIT_TEST_DOMAIN:-example.invalid}" >"$TMP/$name.out" 2>"$TMP/$name.err"
+    "$@" "${RUN_SCRIPT:-$TMP/$name/tools/audit-prod.sh}" "${AUDIT_TEST_DOMAIN-example.invalid}" >"$TMP/$name.out" 2>"$TMP/$name.err"
   rc=$?
   set -e
 }
@@ -299,7 +299,10 @@ while IFS= read -r line; do
       | https://example.invalid/api/oauth | https://example.invalid/api/oauth/ \
       | https://example.invalid/api/mcp | https://example.invalid/api/oauth/token | https://example.invalid/api/oauth/revoke \
       | https://example.invalid/api/backoffice/../mcp | https://example.invalid/api/backoffice/%2e%2e/mcp \
-      | https://example.invalid/api/x/..%2Fmcp) continue ;;
+      | https://example.invalid/api/x/..%2Fmcp | https://example.invalid/api/backoffice/../oauth/token \
+      | https://example.invalid/api/backoffice/%2e%2e/oauth/token | https://example.invalid/api/backoffice/../oauth/revoke \
+      | https://example.invalid/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp \
+      | https://example.invalid/api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp) continue ;;
   esac
   [ -n "$line" ] && ! has_k <<< "$line" && without_k+="$line | "
 done <<< "$apex_calls"
@@ -633,8 +636,11 @@ TRANSPORT_SECTION='Chemins machine de la connexion MCP'
 # Les chemins de 6quater (liste fermée) : la SPA, le compte, puis les voisins immédiats des chemins `Exact` de l'Ingress.
 SCOPE_PATHS="/ /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections /api/login_check /api/backoffice \
 /api/mcp/ /api/oauth/token/ /api/oauth/tokenx /api/oauth/revoke/ /api/oauth/revokex /api/mcpx /api/oauth /api/oauth/"
-# Les trois chemins à segment point (envoyés bruts, `--path-as-is`) : aucun ne doit rendre la réponse du backend MCP.
-DOT_PATHS="/api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp"
+# Les chemins à segment point (envoyés bruts, `--path-as-is`) : aucun ne doit rendre la réponse du backend MCP, ni celle du point de
+# jeton ou de révocation (405 + `Allow: POST`), ni le document `/.well-known/oauth-*` (200). Mesuré en dev le 2026-11-30 : 404 JSON partout.
+DOT_PATHS="/api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp \
+/api/backoffice/../oauth/token /api/backoffice/%2e%2e/oauth/token /api/backoffice/../oauth/revoke \
+/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp"
 # Les trois chemins machine : mêmes sondes (a) et (b).
 MACHINE_PATHS="/api/mcp /api/oauth/token /api/oauth/revoke"
 nominal_responses() {
@@ -836,7 +842,7 @@ done
 for dot_path in $DOT_PATHS; do
   mcp_marker='Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate'
   for mode in avec sans; do
-    for wrong in "406||Content-Type: text/plain@@$mcp_marker" "404||$mcp_marker" "401||$BEARER_CHALLENGE" "200||Content-Type: text/html" "502||" "301||Location: /"; do
+    for wrong in "406||Content-Type: text/plain@@$mcp_marker" "404||$mcp_marker" "401||$BEARER_CHALLENGE" "404||Allow: POST" "405||Allow: POST" "200||Content-Type: application/json" "200||Content-Type: text/html" "502||" "301||Location: /"; do
       with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|$wrong" > "$TMP/responses.dot-bad"
       audit_with_responses dot-bad "$TMP/responses.dot-bad" "$mode"
       expect_failure_naming dot-bad "$TRANSPORT_SECTION" "$dot_path" "chemins machine ($mode Basic Auth) : $dot_path rendant « ${wrong%%|*} ${wrong##*|} » fait échouer l'audit"
@@ -867,6 +873,28 @@ for dot_path in $DOT_PATHS; do
     pass "chemins machine : la sonde de $dot_path part avec --path-as-is, en un appel"
   else
     fail "chemins machine : forme de la sonde de $dot_path" "appels : ${dot_calls:-aucun}"
+  fi
+done
+
+# Le marqueur se lit d'un seul bloc : sous `pipefail`, un `grep -q` qui sort avant la fin de `sed`/`tr` donnait SIGPIPE (141) et un
+# faux « absent ». Une liste longue dont le jeton est en tête le provoque ; la fonction est extraite du script et jouée sous pipefail.
+marker_fn="$(sed -n '/^has_mcp_backend_marker() {/,/^}/p' "$TOOLS/audit-prod.sh")"
+big_expose="$( { printf 'Access-Control-Expose-Headers: Mcp-Session-Id'; yes ', X-Pad' | head -n 200000 | tr -d '\n'; printf '\n'; } )"
+if ( set -o pipefail; eval "$marker_fn"; printf '%s\n' "$big_expose" | has_mcp_backend_marker ); then
+  pass "marqueur MCP : un jeton en tête d'une très longue liste est vu sous pipefail (pas de SIGPIPE)"
+else
+  fail "marqueur MCP : lecture sous pipefail" "le marqueur en tête d'une liste de 200 000 jetons n'est pas vu (SIGPIPE ?)"
+fi
+
+# Un domaine qui ne ressemble pas à un nom d'hôte (vide, fait de points, segment vide, tiret en bord de segment, schéma, chemin) : sortie 2,
+# un message, et aucun appel à curl, dig ni openssl (sinon l'audit sonderait `https://` ou une URL invalide).
+for bad_domain in '' . .. ... a..b -x.com x-.com .com a.com/x 'https://a.com' 'a b.com' localhost; do
+  copy_tools domain-bad reelle
+  AUDIT_TEST_DOMAIN="$bad_domain" run_audit domain-bad
+  if [ "$rc" -eq 2 ] && [ ! -s "$TMP/domain-bad.calls" ] && grep -q 'nom d.hôte' "$TMP/domain-bad.err"; then
+    pass "domaine « $bad_domain » : refusé (sortie 2, message, aucun appel d'outil)"
+  else
+    fail "domaine « $bad_domain » refusé" "rc=$rc ; appels : $(cat "$TMP/domain-bad.calls") ; stderr : $(cat "$TMP/domain-bad.err")"
   fi
 done
 
@@ -925,6 +953,8 @@ done
 for probe_url in "$B/" "$B/fr/oauth/consent" "$B/api/oauth/authorize" "$B/api/oauth/consent" "$B/api/me/mcp-connections" "$B/api/login_check" "$B/api/backoffice" "$B/api/mcp/" "$B/api/oauth/token/" "$B/api/oauth/tokenx" "$B/api/mcp" \
   "$B/api/oauth/revoke/" "$B/api/oauth/revokex" "$B/api/mcpx" "$B/api/oauth" "$B/api/oauth/" \
   "$B/api/oauth/token" "$B/api/oauth/revoke" "$B/api/backoffice/../mcp" "$B/api/backoffice/%2e%2e/mcp" "$B/api/x/..%2Fmcp" "$H/.well-known/oauth-protected-resource/api/mcp" \
+  "$B/api/backoffice/../oauth/token" "$B/api/backoffice/%2e%2e/oauth/token" "$B/api/backoffice/../oauth/revoke" \
+  "$B/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp" "$B/api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp" \
   "$H/.well-known/oauth-authorization-server/api/oauth" "$H/api/oauth/token" "$H/api/mcp" "$H/api/oauth/revoke"; do
   probes_seen="$(probe_calls scope-ok "$probe_url")"
   if [ -z "$probes_seen" ]; then
