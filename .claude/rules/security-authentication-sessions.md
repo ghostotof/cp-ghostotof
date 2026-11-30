@@ -279,8 +279,12 @@ paths:
     `all` the deleted account would answer « Username could not be found. » (the `all` mutation was proved red by the
     indistinguishability test). `account_status` keeps the `UserNotFoundException` masked — the same test stays green
     under it, measured — and only unmasks an `AccountStatusException`, which would then answer its own message. The value
-    itself is pinned by `ExposeSecurityErrorsIsPinnedTest`, read by reflection on the `AuthenticatorManager` of each of the
-    four firewalls (`api`, `login`, `mcp`, `oauth`), where Symfony consults it — red under `account_status`, measured. **Never
+    itself is pinned by `ExposeSecurityErrorsIsPinnedTest`, read by reflection on the `AuthenticatorManager` of every
+    firewall of the `security.firewalls` parameter (never a list written in the test: SecurityBundle builds one manager
+    per firewall, those without an authenticator included — `oauth`, the two metadata documents —, and a `security:
+    false` firewall, none today, turns it red instead of being skipped), where Symfony consults it — red under
+    `account_status`, measured. A `ReflectionException` after a Symfony upgrade means « find where the value moved »,
+    never « delete the test ». **Never
     change this value, never make `SessionOfAnotherAccountException`
     a `CustomUserMessage*` exception nor change its message key, without rereading #732.**
   - **Every refusal is audited** (`session-refused-for-another-account`, `.claude/rules/security-authentication-audit.md`);
