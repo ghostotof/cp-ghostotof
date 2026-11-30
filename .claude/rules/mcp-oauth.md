@@ -319,7 +319,9 @@ paths:
   ingress-nginx applies `auth-*` annotations to every path of one object, and preprod's Basic Auth sits on
   the main one; a client cannot answer a Basic Auth. Each overlay patches the host only (the main Ingress's,
   whose certificate covers it). `/api/mcp`, `/api/oauth/token` and `/api/oauth/revoke` leave it through a third Ingress
-  (`overlays/preprod/ingress-mcp-oauth.yaml`, #653; `k8s/README.md` §2bis).
+  (`overlays/preprod/ingress-mcp-oauth.yaml`, #653; `k8s/README.md` §2bis); `/api/oauth/authorize` and the consent
+  page stay behind it — the person's browser answers it —, and `PreprodBasicAuthScopeTest` closes the list
+  (`.claude/rules/deploiement.md`, « A third Ingress object in preprod only »).
   `OAuthMetadataIngressTest` pins paths against `OAuthEndpoints` and the router, no annotation nor
   certificate, and that no overlay patches anything else. **The frontend answers a real 404** under
   `/.well-known/` for those paths and the RFC roots and `openid-configuration` (never the SPA's 200,

@@ -4,7 +4,7 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **05, Tasks 4A à 5 et série de corrections 12 faites** (relecture de 4A–5 et de la série 12 en cours, voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
+- **État au 2026-11-30** : étape **05 close, Tasks 1 à 6B et séries de corrections 12 à 14 faites** ; prochaine : les quatre relectures complètes (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
   ci-dessous.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -190,8 +190,35 @@
   commentaires (stderr relayé jusqu'à 100 s après l'annonce, `readlink -f` requis, `CDPATH=''` défensif) ;
   mutation : sans `readlink -f` ni `CDPATH=''`, les cas CDPATH et lien échouent. 104 `ok`, aussi sous un TMPDIR
   lié ; `run-job.test.sh`, shellcheck complet verts.
-  **Prochaine action** : relire 4A–5 et la série 12 (`/code-review medium diff 15de64bb...HEAD`), corriger, puis
-  Tasks 6A, 6B, relectures complètes (point fixe `08589274`), PR vers la mère, fusion quand tout est vert.
+  **Prochaine action** (dépassée, voir ci-dessous) : relire 4A–5 et la série 12, corriger, puis Tasks 6A, 6B.
+- **Relecture de 4A–5 et de la série 12, rendue** : constats corrigés par la série 13 (textes de la politique et de la
+  page alignés sur le registre ; avis ChatGPT en paragraphe, titres h3 distincts du bloc de connexion).
+- **Task 6A, faite** (`5c083669`) : ADR 0006 (D-A, l'ancienne phrase « lève Basic Auth sur les seuls chemins MCP et
+  OAuth » remplacée) et registre §3.4 (exception Basic Auth de préprod, date d'alignement).
+- **Série de corrections 13, faite** (agent sonnet/high) : `ec6882d8` (11 textes FR/EN de la politique et de la page,
+  rouges d'abord : 20 échecs) et `94da5a56` (`byClient` en union `steps`/`note`, `clientHeadingPrefix` « Depuis » /
+  « From », 7 échecs rouges). Écart justifié : le titre EN réel est « Set up your client », pas « Configure your
+  client ». Front : lint, 194 fichiers et 3000 tests, build, `ConnectAssistantPageMirrorsCatalogueTest` verts.
+- **Task 6B, faite** (fil principal, commitée avec cette note) : `.claude/rules/deploiement.md` (troisième objet Ingress
+  de préprod, dix-huit pod specs, neuf Jobs hors kustomize), `.claude/rules/deploiement-pipeline.md` (Job lu d'une
+  ConfigMap, délais 300/360), `.claude/rules/mcp-oauth.md` (autorisation et consentement derrière la Basic Auth),
+  `tasks/todo.md` (notes de release T14, sort des reports de T8, T9, T12) ; `check-claude-rules.sh` vert.
+- **Relecture de la série 13, rendue** (`/code-review medium diff 5c083669...HEAD`) : 1 important, 7 mineurs. Corrigés
+  par la série 14 : #1 (la politique comptait « deux services » hors UE, la veille en appelle d'autres), #2 (aucune
+  garde de parité entre la politique et `app.mcp.cimd.allowed_domains`), #7 (`steps` pouvait être vide). Écartés : #3
+  (OpenAI en exemple, cohérent avec le registre §8), #4 (avis en texte brut, comme les autres avis), #6 (le résumé renvoie
+  à la politique). Non corrigé : #5 (préfixe du titre joint dans le gabarit, risque faible). Antérieur, à signaler : #8
+  (PhpStorm passe par Claude Code en terminal).
+- **Série de corrections 14, faite** (fil principal) : `47660401` (transferts reformulés FR/EN, spec rouge puis vert,
+  littéraux de formulation gardés), `0f7904c4` (`PrivacyPolicyMirrorsAllowedClientDomainsTest`, rouge sur mutation de
+  fr.ts), `f61dc6aa` (tuple non vide, `vue-tsc` rouge sur une procédure vide). Contrôles : front lint, 3000 tests,
+  build ; `make back-quality` exit 0 ; `make back-test` OK, 6909 tests.
+  **Prochaine action** : les quatre relectures complètes (`diff 08589274...HEAD`), corriger, PR vers la mère, fusion
+  quand tout est vert.
+- **Question ouverte (série 13)** : le registre §8 ne mentionne ni la veille technique ni la traduction du backoffice
+  (plateforme `anthropic` de `config/packages/ai.yaml` ; l'assistant de carrière passe par Scaleway). La politique les
+  couvre par sa phrase générale (services possiblement hors UE, sans donnée personnelle d'un visiteur ou d'un compte),
+  en ne nommant que la veille ; compléter le registre, et nommer ou non Anthropic, revient à l'auteur.
 
 ## Ce qui conditionne le plan
 
@@ -260,4 +287,8 @@
 - Audit série 1, I3 : ingress-nginx n'est plus maintenu → ticket de migration à proposer à la clôture.
 - Relecture série 8 : S8-3, S8-4, S8-5, S8-6, S8-8, S8-9 et les nits `timeout -k` / `$NS` (détail dans la série 8
   ci-dessus) ; faux positif `{"0": a}` de la garde « table » accepté (échec fermé).
-- ADR 0006 l. 533-534 périmé (« lève Basic Auth sur les seuls chemins MCP et OAuth ») : à corriger par la Task 6A.
+- ~~ADR 0006 l. 533-534 périmé (« lève Basic Auth sur les seuls chemins MCP et OAuth »)~~ : corrigé par la Task 6A (`5c083669`).
+- Règle `deploiement.md`, puce `backend-config` : « migrate-job, seed-job and both CronJobs, all deliberately outside
+  kustomize » est périmé, comme le commentaire de `k8s/base/kustomization.yaml` l. 47-52 : trois CronJobs, tous dans
+  les `resources` de kustomize (l. 12-14) ; la raison tient par les Jobs hors kustomize (huit lisent `backend-config`,
+  dont `mcp-client-register-job`). Antérieur à T14, non corrigé (documentation, sévérité basse).

@@ -32,7 +32,7 @@ paths:
 
 | Rule | Bullets |
 |---|---|
-| this file | `tests/Support/KubernetesManifests`, `watch-refresh-cronjob.yaml` in `resources:`, the OAuth metadata Ingress, the two ConfigMaps' hashing, Xdebug, ServiceAccount tokens and Pod Security Admission, Postgres/RabbitMQ state on a PVC, the ACME solvers behind the NetworkPolicies, the daily certificate check (#719) |
+| this file | `tests/Support/KubernetesManifests`, `watch-refresh-cronjob.yaml` in `resources:`, the OAuth metadata Ingress, preprod's MCP Ingress and the closed list of what escapes its Basic Auth (#653), the two ConfigMaps' hashing, Xdebug, ServiceAccount tokens and Pod Security Admission, Postgres/RabbitMQ state on a PVC, the ACME solvers behind the NetworkPolicies, the daily certificate check (#719) |
 | `deploiement-pipeline.md` | migrations as a Job, what « never `kubectl exec` » covers (#520), the migration before the rollout, one rule for every Job's deadline, ExternalSecrets synced first, `smoke-test-preprod`'s message probe, deploy waits failing early, `DEPLOY_MAINTENANCE_WINDOW` |
 | `deploiement-postgres.md` | the two PostgreSQL roles (#575), the bootstrap superuser reachable from the pod only (#593) |
 | `deploiement-etat-hors-pod.md` | no application state on the pod's filesystem (ADR 0005): cache pools, locks, rate limiters, `lock_timeout` and `ConsoleLockWaitBoundTest` |
@@ -89,6 +89,20 @@ paths:
   documents escape it (`k8s/README.md` §2bis); `/api/mcp`, `/api/oauth/token` and `/api/oauth/revoke` escape it
   too (#653, `ingress-mcp-oauth.yaml`). `tools/audit-prod.sh` §6ter reads both documents **without** it. Details:
   `.claude/rules/mcp-oauth.md`.
+- **A third Ingress object in preprod only, `overlays/preprod/ingress-mcp-oauth.yaml`, and the closed list of what
+  escapes the Basic Auth** (#653, decision D-A, ADR 0006 amended 2026-11-30). The paths a **server** calls —
+  `/api/mcp`, `/api/oauth/token`, `/api/oauth/revoke` — route to `backend:80` in `Exact` (they capture no
+  neighbour), without annotation nor `tls`, for the reason above: an MCP client cannot answer a Basic Auth.
+  `/api/oauth/authorize` and the consent page open in the person's browser, which answers it: they **stay behind**
+  it. Prod has no Basic Auth, hence no such object. **The list of objects outside the Basic Auth is closed**:
+  `PreprodBasicAuthScopeTest` (`backend/tests/Shared/Infrastructure/Kubernetes/`) reads the overlay file by file
+  (kustomize is not in the dev container) and applies its patches itself, requires the main Ingress's exact
+  annotations (`satisfy`, `whitelist-source-range` or a snippet undoing the Basic Auth are refused by
+  construction), refuses any other object escaping it, pins each escaping object's path table against the
+  router, the nginx class and the preprod host, and keeps the authorization, consent and account routes behind
+  it — a future annotation-free Ingress added for another need turns it red. `tools/audit-prod.sh` probes the
+  same split on the served preprod (`k8s/README.md` §2bis). To revisit when the VPN access to preprod (#339)
+  lands.
 - **The three backend CronJobs copy their shared settings, on purpose** (#673, decided 2026-10-21): `cache-prune`,
   `messenger-purge` and `watch-refresh` repeat concurrency, histories, `backoffLimit`, the whole pod spec but its
   container (ServiceAccount token, `securityContext`, `seed-cache-system`, volumes) and the container but its name,
@@ -124,8 +138,8 @@ paths:
   trigger travels in a **cookie** — Xdebug 3.5 does not read HTTP headers, and nginx logs the query string.
   Production receives none of this. Procedure in `k8s/README.md`.
 - **No pod mounts a ServiceAccount token, and both namespaces carry Pod Security Admission labels**
-  (audit A17). `automountServiceAccountToken: false` on all seventeen pod specs (the hourly `cache-prune-cronjob.yaml`, #644, among them), the eight Jobs outside kustomize
-  included (`postgres-hba-probe-job.yaml`, #596, among them) — none of them talks to the Kubernetes API (RabbitMQ does no peer discovery here, ESO runs in
+  (audit A17). `automountServiceAccountToken: false` on all eighteen pod specs (the hourly `cache-prune-cronjob.yaml`, #644, among them), the nine Jobs outside kustomize
+  included (`postgres-hba-probe-job.yaml`, #596, and `mcp-client-register-job.yaml`, #653, among them) — none of them talks to the Kubernetes API (RabbitMQ does no peer discovery here, ESO runs in
   its own namespace), so the default `default`-SA token was pure standing credential. The `preprod` and
   `prod` `Namespace` objects set `enforce: baseline` with `audit`/`warn: restricted`: RabbitMQ declares no
   container `securityContext` (constat A18, accepted — v0.5.0 already put it in `CrashLoopBackOff` by
