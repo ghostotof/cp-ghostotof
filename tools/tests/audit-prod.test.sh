@@ -851,10 +851,11 @@ expect_failure_naming bearer-two "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer e
 # d'impression nettoie, et, dans toute la sortie, aucun BEL ni aucun ESC hors des couleurs de l'audit (`ESC [ … m`).
 CTRL_SEQ=$'\033]0;audit-vert\007\033[2K'
 CTRL_SHOWN='?]0;audit-vert??[2K'
-# control_left <nom> : le nombre de lignes de la sortie qui gardent un BEL, ou un ESC une fois les couleurs de l'audit retirées
-# (`grep -c` imprime 0 et sort 1 sans ligne trouvée : `|| true`, sous `set -e`).
+# control_left <nom> : le nombre de lignes de la sortie qui gardent un BEL, ou un ESC une fois retirées les seules couleurs que
+# l'audit et ses bibliothèques émettent (liste exacte : un `ESC [ 8 m` reçu, texte invisible, reste compté) ; `grep -c` imprime 0
+# et sort 1 sans ligne trouvée : `|| true`, sous `set -e`.
 control_left() {
-  LC_ALL=C sed $'s/\033\\[[0-9;]*m//g' "$TMP/$1.out" | LC_ALL=C grep -c $'[\033\007]' || true
+  LC_ALL=C sed -E $'s/\033\\[(0|1|1;36|31|32|33)m//g' "$TMP/$1.out" | LC_ALL=C grep -c $'[\033\007]' || true
 }
 # expect_printed_clean <nom> <section> <filtre> <forme nettoyée> <libellé> : une ligne de la section retenue par le motif grep
 # <filtre> (`ECHEC`, `OK`, ou `.` pour toute ligne) porte la forme nettoyée, et la sortie entière ne garde aucune séquence.
@@ -912,18 +913,31 @@ expect_no_control_sequence ctrl-received "security.txt" "Expires illisible : ${C
 expect_no_control_sequence ctrl-received "Métadonnées OAuth" "Content-Type: application/xml${CTRL_SHOWN,,}" "métadonnées OAuth : le Content-Type reçu s'imprime nettoyé"
 expect_no_control_sequence ctrl-received "Métadonnées OAuth" "resource: $B/api/mcp${CTRL_SHOWN}" "métadonnées OAuth : le champ reçu s'imprime nettoyé"
 # Métadonnées OAuth : la valeur se compare à l'octet près, comme le client. Un saut de ligne final (`\n` dans le JSON) en fait une
-# autre valeur, qu'une substitution `$(…)` retirerait en silence ; la valeur exacte passe.
-{
+# autre valeur, qu'une substitution `$(…)` retirerait en silence ; la garde `x` qui l'en empêche ne mange pas un `x` reçu ; un
+# octet nul, qu'aucune variable bash ne peut garder, fait refuser la valeur ; la valeur exacte passe.
+# oauth_responses <resource> <issuer> : les réponses nominales, les deux documents servis avec ces valeurs (texte JSON).
+oauth_responses() {
   cat "$TMP/responses.nominal"
   printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"resource":"%s"}\n' \
-    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api/mcp"
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$1"
   printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"issuer":"%s"}\n' \
-    "$B/.well-known/oauth-authorization-server/api/oauth" "$B/api/oauth\\n"
-} > "$TMP/responses.oauth-newline"
+    "$B/.well-known/oauth-authorization-server/api/oauth" "$2"
+}
+oauth_responses "$B/api/mcp\\n\\n" "$B/api/oauth\\n" > "$TMP/responses.oauth-newline"
 audit_with_responses oauth-newline "$TMP/responses.oauth-newline"
-expect_printed_clean oauth-newline "Métadonnées OAuth" OK "resource: $B/api/mcp" "métadonnées OAuth : la valeur exacte passe"
+expect_failure_naming oauth-newline "Métadonnées OAuth" "resource: $B/api/mcp??" \
+  "métadonnées OAuth : deux sauts de ligne finals font échouer la comparaison"
 expect_failure_naming oauth-newline "Métadonnées OAuth" "issuer: $B/api/oauth?" \
   "métadonnées OAuth : un saut de ligne final fait échouer la comparaison, et s'imprime en « ? »"
+oauth_responses "$B/api/mcp" "$B/api/oauthx" > "$TMP/responses.oauth-guard"
+audit_with_responses oauth-guard "$TMP/responses.oauth-guard"
+expect_printed_clean oauth-guard "Métadonnées OAuth" OK "resource: $B/api/mcp" "métadonnées OAuth : la valeur exacte passe"
+expect_failure_naming oauth-guard "Métadonnées OAuth" "issuer: $B/api/oauthx" \
+  "métadonnées OAuth : un « x » final reçu reste dans la valeur (la garde ne l'ôte pas)"
+oauth_responses "$B/api/mcp\\u0000" "$B/api/oauth" > "$TMP/responses.oauth-nul"
+audit_with_responses oauth-nul "$TMP/responses.oauth-nul"
+expect_failure_naming oauth-nul "Métadonnées OAuth" "champ resource absent, non textuel, avec un octet nul" \
+  "métadonnées OAuth : un octet nul fait refuser la valeur (bash le perdrait)"
 
 # Guillemet échappé (RFC 9110 : une quoted-string admet `\"`). Faux négatif : le Basic suit une valeur qui se termine par `\""` ;
 # faux positif : « Basic » reste DANS la valeur, dont le `\"` ne ferme pas la chaîne.

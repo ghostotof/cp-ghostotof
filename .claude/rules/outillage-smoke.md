@@ -282,14 +282,17 @@ the Basic identifier would leave in clear on the `http://` probes.
   `HTTP/1.1 401<ESC>]0;t<BEL> x`, measured), which changes no outcome: it is only compared to numbers. Not cleaned: a `-w` value
   (`%{http_code}`, `%{size_download}`: digits), `openssl` and `dig` output (they escape what they print, measured for a certificate
   subject: ESC prints `\1B`). A new print of a received value goes through one of the two; the `ctrl-*` cases of the test (an OSC
-  then a CSI) require the cleaned form at each print site, and no BEL nor ESC outside the audit's colours in the whole output.
+  then a CSI) require the cleaned form at each print site, and no BEL nor ESC in the whole output once the colours the audit and its libraries emit are removed — an exact list
+  (`0`, `1`, `1;36`, `31`, `32`, `33`), so a received `ESC [ 8 m` (invisible text) still counts: a new colour joins the list.
   Accepted cost: a non-ASCII letter prints one `?` per byte. Not cleaned either, accepted: curl's own messages on stderr. Measured
   with curl 8.14.1: a redirect target with a control byte is refused (exit 3) without echoing it, an untrusted certificate fails
   on its chain without its subject; only a certificate the operator's store trusts, with no SAN and a CN that does not match, has
   its CN echoed raw, and a public CA must give a certificate a SAN (CA/Browser Forum baseline requirements).
 - **A JSON field read by `jq` keeps its trailing line breaks** (#653): `jq -ej` (no line break added) and a guard `x` after it,
-  removed once captured — `$(…)` alone drops them, and `"…/api/mcp\n"` would pass for `…/api/mcp`. The comparison then judges the
-  exact bytes, as the client does.
+  removed once captured — `$(…)` alone drops them, and `"…/api/mcp\n"` would pass for `…/api/mcp`. A value holding a NUL byte is
+  refused by the filter (`select(explode | all(. != 0))`): no bash variable keeps one, `$(…)` drops it with a warning. The
+  comparison then judges the exact bytes, as the client does. Accepted limit: a document with the key twice is judged on jq's
+  reading (the last one); our server encodes a PHP array, which cannot hold a key twice.
 - The test's fake `curl` reads `FAKE_CURL_RESPONSES` (lines `URL|CODE|REDIRECT|HEADER`: `HTTP/2 CODE` and the header go to
   `-D`'s target, `-w`'s `%{http_code}`, `%{redirect_url}` and `%{content_type}` are filled, an `X-Fake-Body` goes to stdout before
   `-w`'s value when the call has neither `-o` nor `-D -`, exit 0; an unlisted URL keeps the exit 7; `@@` in the header

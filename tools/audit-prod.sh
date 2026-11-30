@@ -405,9 +405,11 @@ check_oauth_metadata() {
     return
   fi
   # `-j` : la chaîne brute, sans saut de ligne ajouté ; le `x` de garde empêche `$(…)` de retirer les sauts de ligne finals de la
-  # valeur (`"…/api/mcp\n"` passerait pour `…/api/mcp`), puis s'ôte.
-  if ! value="$(jq -ej --arg field "$field" '.[$field] | strings' <<< "$body" 2> /dev/null && printf x)"; then
-    printf '  \033[31mECHEC\033[0m   champ %s absent, non textuel ou JSON illisible   <-- à vérifier !\n' "$field"
+  # valeur (`"…/api/mcp\n"` passerait pour `…/api/mcp`), puis s'ôte. Un octet nul, qu'aucune variable bash ne garde (`$(…)` le
+  # jette), fait refuser la valeur dès jq.
+  if ! value="$(jq -ej --arg field "$field" '.[$field] | strings | select(explode | all(. != 0))' <<< "$body" 2> /dev/null \
+    && printf x)"; then
+    printf '  \033[31mECHEC\033[0m   champ %s absent, non textuel, avec un octet nul ou JSON illisible   <-- à vérifier !\n' "$field"
     FAILURES=$((FAILURES + 1))
     return
   fi
