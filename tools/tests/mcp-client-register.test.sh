@@ -52,6 +52,9 @@ TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$TOOLS/mcp-client-register.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP:?}"' EXIT
+# Chemin physique de TMP : le script calcule sa racine par `cd -P` et `pwd -P`,
+# un TMPDIR derrière un lien symbolique la donnerait sinon sous un autre nom.
+troot="$(cd "$TMP" && pwd -P)"
 
 failures=0
 pass() { printf '  ok   %s\n' "$1"; }
@@ -65,6 +68,22 @@ cp "$SCRIPT" "$TMP/tools/mcp-client-register.sh" 2> /dev/null || true
 cat > "$TMP/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_DIR/calls"
+# FAKE_GO : imiter le vrai kubectl (Go), mesuré sur kubectl 1.35. Un INT ou un
+# HUP ignoré par le parent le reste ; un TERM ignoré, non (Go le rétablit : le
+# kubectl meurt) ; une écriture sur fd 1 ou 2 dans un tube sans lecteur le tue
+# par SIGPIPE, même ignoré. Un bash ne peut pas rétablir un signal ignoré à son
+# entrée : l'attente et l'écriture passent donc par python3, qui le peut, et dont
+# le statut (143, 141) devient celui du faux kubectl.
+pause() {
+  if [ -n "${FAKE_GO:-}" ]; then
+    python3 -I -c 'import signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_DFL); time.sleep(float(sys.argv[1]))' "$1"
+  else
+    sleep "$1"
+  fi
+}
+go_print() { # sortie de kubectl après un succès (« … deleted »), sous FAKE_GO seulement
+  [ -z "${FAKE_GO:-}" ] || python3 -I -c 'import signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); sys.stdout.write(sys.argv[1] + "\n"); sys.stdout.flush()' "$1"
+}
 # Tout appel autre que la lecture du contexte doit porter le contexte confirmé :
 # sinon un `use-context` lancé ailleurs le ferait partir sur un autre cluster.
 case " $* " in
@@ -86,7 +105,8 @@ case " $* " in
     fi ;;
   *" delete job "*)
     : > "$FAKE_DIR/delete-job-started"
-    [ -z "${FAKE_DELETE_SLEEP:-}" ] || sleep "$FAKE_DELETE_SLEEP"
+    [ -z "${FAKE_DELETE_SLEEP:-}" ] || pause "$FAKE_DELETE_SLEEP" || exit $?
+    [ "${FAKE_DELETE_JOB_EXIT:-0}" -ne 0 ] || go_print 'job.batch "backend-mcp-client-register" deleted' || exit $?
     exit "${FAKE_DELETE_JOB_EXIT:-0}" ;;
   *" get job backend-mcp-client-register --ignore-not-found -o name "*)
     [ "${FAKE_GET_EXIT:-0}" -eq 0 ] || { echo "Error from server (Forbidden)" >&2; exit "$FAKE_GET_EXIT"; }
@@ -125,7 +145,7 @@ case " $* " in
     # Lecture du nettoyage (release_configmap) : marqueur, puis attente
     # éventuelle (FAKE_CM_GET_SLEEP), pour qu'un signal la trouve en cours.
     : > "$FAKE_DIR/cm-get-started"
-    [ -z "${FAKE_CM_GET_SLEEP:-}" ] || sleep "$FAKE_CM_GET_SLEEP"
+    [ -z "${FAKE_CM_GET_SLEEP:-}" ] || pause "$FAKE_CM_GET_SLEEP" || exit $?
     # FAKE_CM_LIVE : la ConfigMap vue par `get` (« uid gestionnaire… »), par
     # exemple celle d'un autre opérateur ; sinon celle que le create a posée.
     if [ -n "${FAKE_CM_LIVE+x}" ]; then printf '%s' "$FAKE_CM_LIVE"
@@ -139,9 +159,10 @@ case " $* " in
     case " $* " in
       *" --request-timeout=20s "*)
         : > "$FAKE_DIR/cm-delete-started"
-        [ -z "${FAKE_CM_DELETE_SLEEP:-}" ] || sleep "$FAKE_CM_DELETE_SLEEP" ;;
+        [ -z "${FAKE_CM_DELETE_SLEEP:-}" ] || pause "$FAKE_CM_DELETE_SLEEP" || exit $? ;;
     esac
-    rm -f "$FAKE_DIR/cm-live" ;;
+    rm -f "$FAKE_DIR/cm-live"
+    go_print 'configmap "mcp-client-register" deleted' || exit $? ;;
   *" logs "*)
     : > "$FAKE_DIR/logs-started"
     [ -z "${FAKE_LOGS_SLEEP:-}" ] || sleep "$FAKE_LOGS_SLEEP"
@@ -333,7 +354,7 @@ not_hijacked() {
   [ "$status" -eq 0 ] && [ ! -e "$FAKE_DIR/hostile" ] && every_call_has_context \
     && calls | grep -qF -- '--context fake-ctx get runjob-probe' \
     && calls | grep -qF -- '--context fake-ctx get wait-probe' \
-    && calls | grep -qxF "RUNJOB-ENV wait=$TMP/tools/wait-rollout.sh sleep=<absent> clock=<absent>"
+    && calls | grep -qxF "RUNJOB-ENV wait=$troot/tools/wait-rollout.sh sleep=<absent> clock=<absent>"
 }
 for hostile in RUN_JOB_KUBECTL="$TMP/hostile/kubectl" WAIT_ROLLOUT_KUBECTL="$TMP/hostile/kubectl" \
   RUN_JOB_WAIT="$TMP/hostile/wait" WAIT_ROLLOUT_SLEEP="$TMP/hostile/wait" WAIT_ROLLOUT_CLOCK="$TMP/hostile/wait"; do
@@ -573,19 +594,20 @@ fi
 #        `… 2>&1 | tee journal`, tee tué par le même Ctrl-C) : toute écriture y
 #        lève SIGPIPE. Même réserve que -t.
 signal_run() {
-  local sig=INT tty="" pipe=""
+  local sig=INT tty="" pipe="" pipe_out=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       -s) sig="$2"; shift 2 ;;
       -t) tty=1; shift ;;
       -p) pipe=1; shift ;;
+      -o) pipe_out=1; shift ;; # avec -p : stdout dans le même tube (`2>&1 | tee`)
       *) break ;;
     esac
   done
   local marker="$1"
   shift
   reset_case
-  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" HANGUP_TTY="$tty" BROKEN_PIPE="$pipe" \
+  status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" HANGUP_TTY="$tty" BROKEN_PIPE="$pipe" PIPE_STDOUT="$pipe_out" \
     python3 -I - <<'PY2'
 import os, pty, signal, subprocess, time
 err_path = os.path.join(os.environ["FAKE_DIR"], "stderr")
@@ -599,8 +621,9 @@ elif os.environ["BROKEN_PIPE"]:
     open(err_path, "wb").close()
 else:
     err = open(err_path, "wb")
+out = err if os.environ["PIPE_STDOUT"] else subprocess.DEVNULL
 p = subprocess.Popen(["bash", os.environ["TMP_SCRIPT"], "preprod", os.environ["VALUES"]],
-                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                     stdin=subprocess.PIPE, stdout=out,
                      stderr=err, start_new_session=True)
 if master is not None:
     os.close(err)
@@ -765,10 +788,27 @@ cm_released_anyway() {
   del="$(grep -nF 'delete configmap' "$FAKE_DIR/calls" | tail -1 | cut -d: -f1)"
   [ -n "$get" ] && [ -n "$del" ] && [ "$get" -lt "$del" ] && [ ! -e "$FAKE_DIR/cm-live" ]
 }
-signal_run cm-get-started FAKE_CM_GET_SLEEP=2
+signal_run cm-get-started FAKE_GO=1 FAKE_CM_GET_SLEEP=2
 check "Ctrl-C pendant la lecture de la ConfigMap au nettoyage : elle est quand même supprimée" cm_released_anyway
-signal_run cm-delete-started FAKE_CM_DELETE_SLEEP=2
+signal_run cm-delete-started FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
 check "Ctrl-C pendant la suppression de la ConfigMap au nettoyage : elle a quand même lieu" cm_released_anyway
+# Série 10 : HUP suit le chemin du Ctrl-C (kubectl le garde ignoré). TERM, non :
+# Go le rétablit, le kubectl en cours meurt ; la ConfigMap reste, jamais sans un
+# mot (la commande qui la supprime sur stderr).
+signal_run -s HUP cm-get-started FAKE_GO=1 FAKE_CM_GET_SLEEP=2
+check "SIGHUP pendant la lecture de la ConfigMap au nettoyage : elle est quand même supprimée" cm_released_anyway
+signal_run -s HUP cm-delete-started FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
+check "SIGHUP pendant la suppression de la ConfigMap au nettoyage : elle a quand même lieu" cm_released_anyway
+cm_kept_with_word() { # <motif du message attendu>
+  [ -e "$FAKE_DIR/cm-live" ] && grep -qF -- "$1" "$FAKE_DIR/stderr" \
+    && grep -qF -- "-n preprod delete configmap mcp-client-register" "$FAKE_DIR/stderr"
+}
+signal_run -s TERM cm-get-started FAKE_GO=1 FAKE_CM_GET_SLEEP=2
+check "SIGTERM pendant la lecture de la ConfigMap au nettoyage : laissée, avec la commande" \
+  cm_kept_with_word "lecture de la ConfigMap impossible"
+signal_run -s TERM cm-delete-started FAKE_GO=1 FAKE_CM_DELETE_SLEEP=2
+check "SIGTERM pendant la suppression de la ConfigMap au nettoyage : laissée, avec la commande" \
+  cm_kept_with_word "suppression de la ConfigMap non confirmée"
 
 # --- Série 9 (S8-7) : CDPATH exporté --------------------------------------------
 # Lancé par un chemin relatif (tools/…), `cd tools/..` consulterait CDPATH : un
@@ -776,17 +816,25 @@ check "Ctrl-C pendant la suppression de la ConfigMap au nettoyage : elle a quand
 # chemin sur stdout, donc dans ROOT). run-job.sh et le manifeste restent ceux de
 # la racine du script.
 mkdir -p "$TMP/leurre/tools"
-troot="$(cd "$TMP" && pwd -P)"
 reset_case
 status=0
 (cd "$TMP" && env PATH="$TMP/bin:$PATH" CDPATH="$TMP/leurre" bash tools/mcp-client-register.sh preprod "$VALUES" \
   < <(printf '%s\n' fake-ctx/preprod) > "$TMP/out" 2>&1) || status=$?
-cdpath_ignored() {
+root_is_script_repo() {
   [ "$status" -eq 0 ] \
     && grep -qxF "RUNJOB preprod $troot/k8s/base/mcp-client-register-job.yaml registry.example/backend:1 300" "$FAKE_DIR/calls" \
     && grep -qxF "RUNJOB-ENV wait=$troot/tools/wait-rollout.sh sleep=<absent> clock=<absent>" "$FAKE_DIR/calls"
 }
-check "CDPATH exporté : run-job.sh, wait-rollout.sh et le manifeste restent ceux du dépôt" cdpath_ignored
+check "CDPATH exporté : run-job.sh, wait-rollout.sh et le manifeste restent ceux du dépôt" root_is_script_repo
+# Série 10 : lancé par un tools/ en lien symbolique, `tools/..` logique remontait
+# au dossier du lien, sans k8s/ ; `cd -P` remonte à la racine du script.
+mkdir -p "$TMP/lien"
+ln -s "$TMP/tools" "$TMP/lien/tools"
+reset_case
+status=0
+env PATH="$TMP/bin:$PATH" bash "$TMP/lien/tools/mcp-client-register.sh" preprod "$VALUES" \
+  < <(printf '%s\n' fake-ctx/preprod) > "$TMP/out" 2>&1 || status=$?
+check "tools/ en lien symbolique : run-job.sh, wait-rollout.sh et le manifeste restent ceux du dépôt" root_is_script_repo
 
 # --- Série 9 : stderr en échec (terminal raccroché) + SIGHUP pendant run-job ---
 # Après une coupure du terminal, chaque message des gestionnaires échoue (EIO) :
@@ -802,6 +850,12 @@ check "SIGHUP, terminal raccroché : statut 129" test "$status" = 129
 signal_run -p started FAKE_RUNJOB_SLEEP=30
 check "Ctrl-C, stderr en tube sans lecteur : Job arrêté, puis ConfigMap supprimée" job_stopped_then_cm_released
 check "Ctrl-C, stderr en tube sans lecteur : statut 130" test "$status" = 130
+# Série 10 : `2>&1 | tee` met aussi stdout dans le tube. kubectl y écrit son
+# « deleted », et Go meurt alors de SIGPIPE, même ignoré : l'arrêt réussi
+# passait pour un échec, ConfigMap laissée.
+signal_run -p -o started FAKE_GO=1 FAKE_RUNJOB_SLEEP=30
+check "Ctrl-C, stdout et stderr en tube sans lecteur : Job arrêté, puis ConfigMap supprimée" job_stopped_then_cm_released
+check "Ctrl-C, stdout et stderr en tube sans lecteur : statut 130" test "$status" = 130
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures échec(s)."

@@ -79,9 +79,12 @@
 #      run-job.sh, un signal reçu pendant la relecture du Job l'arrête aussi
 #      d'abord (son état n'est pas établi). Une fois run-job.sh revenu en
 #      succès, ou la relecture décidée, un signal ne supprime plus le Job (ses
-#      journaux restent lisibles). Le nettoyage ignore INT, TERM et HUP : un
-#      Ctrl-C pendant la libération ne laisse pas la ConfigMap sans un mot (au
-#      plus deux requêtes de 20 s). Une sortie pendant le lancement sans que
+#      journaux restent lisibles). Le nettoyage ignore INT, TERM et HUP et va
+#      au bout : deux appels kubectl, 20 s par requête (une découverte d'API
+#      hors cache en ajoute). Ses kubectl gardent INT et HUP ignorés, pas TERM
+#      (Go le rétablit) : un TERM envoyé au groupe pendant la libération coupe
+#      le kubectl en cours, et la ConfigMap reste, jamais sans un mot (message
+#      et commande de suppression sur stderr). Une sortie pendant le lancement sans que
 #      le Job soit établi arrêté (signal non piégé comme SIGQUIT, `set -e`)
 #      laisse la ConfigMap (message et commande de suppression sur stderr).
 #      Statut 130 (INT), 143 (TERM) ou 129 (HUP).
@@ -115,8 +118,10 @@ esac
 # un CDPATH exporté ; un répertoire contenant tools/ y deviendrait la racine (et
 # cd en écrirait le chemin sur stdout, donc dans ROOT). Vide plutôt que nu
 # (`CDPATH= cd`, même effet) : shellcheck y voit une affectation ratée (SC1007).
-# `pwd -P` : chemin physique.
-ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# `cd -P` puis `pwd -P` : chemin physique, `..` compris. Lancé par un tools/ en
+# lien symbolique, un `..` logique remonterait au dossier du lien, pas au dépôt
+# du script (ni run-job.sh ni le manifeste n'y sont).
+ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 JOB=backend-mcp-client-register
 
 # Copie D'ABORD, contrôles ENSUITE sur les copies (jamais la source relue) : un
@@ -254,7 +259,14 @@ release_configmap() {
     echo "mcp-client-register.sh : la ConfigMap n'a pas été créée par ce lancement : laissée en place." >&2
     return 0
   fi
-  kq -n "$NS" delete configmap mcp-client-register --ignore-not-found || true
+  # stdout vers /dev/null : kubectl y écrit « deleted » une fois la suppression faite.
+  # Dans un tube sans lecteur (`2>&1 | tee`, tee tué par le Ctrl-C), Go meurt alors
+  # de SIGPIPE, même ignoré (fd 1 et 2) : la suppression faite passerait pour un
+  # échec. Un échec (API injoignable, kubectl tué par un TERM, que Go ne garde pas
+  # ignoré) laisse peut-être la ConfigMap : jamais sans un mot.
+  if ! kq -n "$NS" delete configmap mcp-client-register --ignore-not-found > /dev/null; then
+    echo "mcp-client-register.sh : suppression de la ConfigMap non confirmée ; si elle existe encore : $manual_delete" >&2
+  fi
 }
 
 # shellcheck disable=SC2317  # appelées par trap, shellcheck ne le voit pas
@@ -262,11 +274,13 @@ cleanup() {
   local rc=$?
   # Un Ctrl-C (ou TERM, HUP) pendant la lecture ou la suppression de la
   # ConfigMap couperait le kubectl et sortirait par on_signal : ConfigMap laissée,
-  # sans un mot. Le nettoyage va donc au bout, signaux ignorés (hérité par ses
-  # kubectl) ; sa durée reste bornée par les --request-timeout=20s de kq (deux
-  # requêtes au plus). PIPE n'y est pas ignoré : la libération n'écrit rien avant
-  # son delete ; un SIGPIPE n'y coupe qu'un message de ConfigMap laissée, et le
-  # statut de sortie.
+  # sans un mot. Le nettoyage va donc au bout, signaux ignorés. Ses kubectl
+  # gardent INT et HUP ignorés (hérités) ; TERM, non : Go le rétablit, un TERM au
+  # groupe tue le kubectl en cours, et release_configmap le dit avec la commande
+  # (ConfigMap laissée, échec fermé). Durée : deux appels kq, --request-timeout=20s
+  # par requête (une découverte d'API hors cache en ajoute). PIPE n'y est pas
+  # ignoré : la libération n'écrit rien avant son delete ; un SIGPIPE n'y coupe
+  # qu'un message de ConfigMap laissée, et le statut de sortie.
   trap '' INT TERM HUP
   # Au mieux, sans `set -e` (voir on_signal) : un message en échec (terminal
   # raccroché) ou un `rm` refusé ne doit pas faire sauter la libération.
@@ -294,7 +308,10 @@ on_signal() {
   # et l'ignorer ici le fait ignorer aussi par le kubectl de l'arrêt (hérité).
   # PIPE : stderr peut être un tube dont le lecteur est parti (`2>&1 | tee`, tee
   # tué par le même Ctrl-C) ; le premier message lèverait SIGPIPE, qui lancerait
-  # le nettoyage avant l'arrêt du Job. Ignoré, l'écriture échoue seulement (EPIPE).
+  # le nettoyage avant l'arrêt du Job. Ignoré, l'écriture échoue seulement (EPIPE)
+  # — pour bash : kubectl (Go) meurt de SIGPIPE même ignoré, d'où le stdout de
+  # l'arrêt vers /dev/null. Go ne garde pas non plus TERM ignoré : un second TERM
+  # au groupe tue l'arrêt en cours, qui échoue (ConfigMap laissée, avec la commande).
   trap '' INT TERM HUP PIPE
   # Au mieux, sans `set -e` : après une coupure du terminal, toute écriture sur
   # stderr échoue (EIO), et le premier message ferait sortir avant l'arrêt du
@@ -312,8 +329,10 @@ on_signal() {
     # Comme tools/run-job.sh : cascade au premier plan, pour attendre les pods
     # (le conteneur, en PID 1, survit jusqu'à 30 s et peut encore enregistrer).
     # 100 s de borne de requête : le delete attend jusqu'à 90 s.
+    # stdout vers /dev/null : son « deleted » tuerait kubectl dans un tube sans
+    # lecteur, et l'arrêt passerait pour un échec.
     if kc --request-timeout=100s -n "$NS" delete job "$JOB" --ignore-not-found \
-      --cascade=foreground --wait=true --timeout=90s; then
+      --cascade=foreground --wait=true --timeout=90s > /dev/null; then
       # Job parti, pods compris : le nettoyage peut libérer la ConfigMap.
       started=0
     else

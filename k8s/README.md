@@ -2387,8 +2387,11 @@ ignore SIGINT, il continuerait pendant l'arrêt du Job. Une coupure du terminal 
 d'un Ctrl-C, même quand stderr ne s'écrit plus (terminal raccroché, `| tee` interrompu) : le Job est
 arrêté, puis la ConfigMap supprimée, ou laissée en place si l'arrêt échoue. La commande qui la
 supprime est alors perdue avec le terminal : à la reconnexion, relire `get job` et
-`get configmap mcp-client-register` avant de recommencer. Un Ctrl-C, un SIGTERM ou un SIGHUP reçu pendant cette
-suppression est ignoré, le nettoyage va au bout (deux requêtes de 20 s au plus). Une autre sortie pendant le
+`get configmap mcp-client-register` avant de recommencer. Un Ctrl-C ou un SIGHUP reçu pendant cette
+suppression est ignoré, le nettoyage va au bout (deux appels `kubectl`, 20 s par requête, une découverte
+d'API hors cache en ajoute). Un SIGTERM l'est du script, pas de `kubectl`, qui le rétablit (Go) : envoyé
+au groupe, il coupe l'appel en cours, et la ConfigMap reste, annoncée avec la commande qui la supprime ;
+de même pour un second SIGTERM pendant l'arrêt du Job. Une autre sortie pendant le
 lancement, le Job non arrêté (signal non piégé comme SIGQUIT, erreur), laisse la ConfigMap avec la
 même commande. Seule une interruption que le script ne voit pas (SIGKILL) la laisse sans un mot, et
 la procédure suivante la supprime avant d'en créer une autre.
