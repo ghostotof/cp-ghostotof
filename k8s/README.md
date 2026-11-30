@@ -2358,8 +2358,8 @@ verrou : deux opérateurs qui la passent à la même seconde créent chacun leur
 verrou côté cluster n'est disponible à ce prix (le `create` d'un objet nommé en tiendrait un, mais
 la ConfigMap porte déjà le nom du Job). La procédure est celle d'un seul opérateur, rare (un client
 enregistré à la main) : se coordonner à l'oral, et relire la sortie du Job (`logs`) pour vérifier
-l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe de premier plan du terminal) ou un
-SIGTERM envoyé au groupe du script (`kill -TERM -- -<pgid>`) arrête d'abord le Job au premier plan (`kubectl delete job … --cascade=foreground --wait=true
+l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe de premier plan du terminal), un
+SIGTERM envoyé au groupe du script (`kill -TERM -- -<pgid>`) ou une coupure du terminal (SIGHUP) arrête d'abord le Job au premier plan (`kubectl delete job … --cascade=foreground --wait=true
 --timeout=90s`, comme `tools/run-job.sh`, une fois `run-job.sh` lancé : le pod, qui survit jusqu'à
 30 s, peut sinon encore enregistrer le client ; un second signal est ignoré pendant cet arrêt, qui
 est annoncé sur stderr avant l'attente : « arrêt du Job en cours (environ 100 s au plus) »), puis
@@ -2368,7 +2368,7 @@ supprime
 le répertoire des valeurs et la ConfigMap si c'est la nôtre (un signal reçu pendant le `create` ne la
 laisse donc pas sur le cluster : notre gestionnaire de champs la désigne ; si le `create` interrompu
 n'a encore rien laissé de lisible, le script la dit introuvable et donne à titre préventif la commande
-qui la supprime, la requête pouvant être traitée après coup), et sort en 130 (INT) ou 143 (TERM) : supprimer la ConfigMap
+qui la supprime, la requête pouvant être traitée après coup), et sort en 130 (INT), 143 (TERM) ou 129 (HUP) : supprimer la ConfigMap
 sous un pod qui tourne le laisserait en `FailedMount` jusqu'à `activeDeadlineSeconds` et ferait refuser
 le rejeu (« Job encore actif »). **Si cet arrêt du Job échoue** (au-delà d'environ 100 s, API qui refuse), la
 ConfigMap est **laissée en place** et le script l'annonce sur stderr avec la commande qui la supprime
@@ -2383,8 +2383,15 @@ décidée, un Ctrl-C ne supprime plus le Job, donc ses journaux. Un SIGTERM envo
 pendant `run-job.sh`, le Job n'est arrêté qu'à la fin de celui-ci (son attente de 300 s, puis son
 propre arrêt du Job), et l'est alors même terminé en succès, l'issue déclarée incertaine ; viser le
 groupe. `run-job.sh` n'est pas lancé en arrière-plan pour autant : un bash non interactif y
-ignore SIGINT, il continuerait pendant l'arrêt du Job. Un SIGKILL ou une coupure du terminal laissent la ConfigMap, et la
-procédure suivante la supprime avant d'en créer une autre.
+ignore SIGINT, il continuerait pendant l'arrêt du Job. Une coupure du terminal suit donc le chemin
+d'un Ctrl-C, même quand stderr ne s'écrit plus (terminal raccroché, `| tee` interrompu) : le Job est
+arrêté, puis la ConfigMap supprimée, ou laissée en place si l'arrêt échoue. La commande qui la
+supprime est alors perdue avec le terminal : à la reconnexion, relire `get job` et
+`get configmap mcp-client-register` avant de recommencer. Un Ctrl-C, un SIGTERM ou un SIGHUP reçu pendant cette
+suppression est ignoré, le nettoyage va au bout (deux requêtes de 20 s au plus). Une autre sortie pendant le
+lancement, le Job non arrêté (signal non piégé comme SIGQUIT, erreur), laisse la ConfigMap avec la
+même commande. Seule une interruption que le script ne voit pas (SIGKILL) la laisse sans un mot, et
+la procédure suivante la supprime avant d'en créer une autre.
 
 Le Job ne se rejoue pas (`backoffLimit: 0`) : un refus de la commande (identifiant pris, URI
 invalide) s'y lit dans les journaux, et l'on recommence depuis la création de la ConfigMap. Il

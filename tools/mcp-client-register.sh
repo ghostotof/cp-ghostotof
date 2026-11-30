@@ -63,11 +63,13 @@
 #      run-job.sh (qui sort en 1 même quand il n'a pas pu arrêter le Job), le
 #      Job est relu : actif ou illisible, la ConfigMap est LAISSÉE en place
 #      (message et commande de suppression sur stderr). Sur un Ctrl-C (SIGINT
-#      au groupe de premier plan) ou un SIGTERM au groupe
-#      (`kill -TERM -- -<pgid>`) une fois le lancement commencé, le Job est
-#      d'abord arrêté au premier plan
+#      au groupe de premier plan), un SIGTERM au groupe
+#      (`kill -TERM -- -<pgid>`) ou une coupure du terminal (SIGHUP) une fois
+#      le lancement commencé, le Job est d'abord arrêté au premier plan
 #      (`delete job --cascade=foreground --wait=true --timeout=90s`, comme
-#      tools/run-job.sh ; le handler ignore les signaux suivants) :
+#      tools/run-job.sh ; le handler ignore les signaux suivants, et SIGPIPE :
+#      un message qui échoue, terminal raccroché ou tube sans lecteur, ne
+#      coupe pas l'arrêt ; il est alors perdu) :
 #      supprimer la ConfigMap sous un pod qui tourne le laisserait en
 #      FailedMount jusqu'à activeDeadlineSeconds et ferait refuser le rejeu
 #      (« Job encore actif »). Si cet arrêt échoue, la ConfigMap est LAISSÉE en
@@ -77,15 +79,20 @@
 #      run-job.sh, un signal reçu pendant la relecture du Job l'arrête aussi
 #      d'abord (son état n'est pas établi). Une fois run-job.sh revenu en
 #      succès, ou la relecture décidée, un signal ne supprime plus le Job (ses
-#      journaux restent lisibles).
-#      Statut 130 (INT) ou 143 (TERM).
+#      journaux restent lisibles). Le nettoyage ignore INT, TERM et HUP : un
+#      Ctrl-C pendant la libération ne laisse pas la ConfigMap sans un mot (au
+#      plus deux requêtes de 20 s). Une sortie pendant le lancement sans que
+#      le Job soit établi arrêté (signal non piégé comme SIGQUIT, `set -e`)
+#      laisse la ConfigMap (message et commande de suppression sur stderr).
+#      Statut 130 (INT), 143 (TERM) ou 129 (HUP).
 #
 # Limite acceptée : la garde lit puis agit, sans verrou ; deux opérateurs
 # simultanés se coordonnent à l'oral (k8s/README.md).
 # Limite de bash : un trap n'agit qu'au retour de la commande au premier plan.
 # Un SIGTERM envoyé au seul PID du script (`kill -TERM <pid>`) attend donc la
-# fin de run-job.sh, puis arrête le Job comme les autres ; Ctrl-C ou
-# `kill -TERM -- -<pgid>` atteignent aussi run-job.sh et agissent aussitôt.
+# fin de run-job.sh, puis arrête le Job comme les autres ; Ctrl-C,
+# `kill -TERM -- -<pgid>` ou la coupure du terminal (SIGHUP au groupe de
+# premier plan) atteignent aussi run-job.sh et agissent aussitôt.
 #
 # Usage :  tools/mcp-client-register.sh <preprod|prod> <dossier>
 # ---------------------------------------------------------------------------
