@@ -4,7 +4,7 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **05, série de corrections 6** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
+- **État au 2026-11-30** : étape **05, série de corrections 7** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
   ci-dessous.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -73,11 +73,21 @@
   audit 0 critique/haut/moyen, 7 faibles (S5-1 `.`/`..`/vide dans le répertoire statique non simulé ; S5-2 200 admis
   à tort sur `oauth-authorization-server` ; S5-3 autre route, autre méthode, même chemin ; S5-4 = contexte ; S5-5
   TOCTOU démontré ; S5-6 = AlreadyExists ; S5-7 `trap ''` hérité, pas de `--request-timeout`) et 9 infos.
-- **Série de corrections 6, en cours** (point fixe `756edfcf`) : F1 script + README (S5-4..S5-8, S5-16, zsh dans
-  les blocs à coller), F2 `RouteRawPathParityTest` (S5-1, S5-3, HEAD/OPTIONS, S5-9..S5-14), F3 `audit-prod.sh`
-  (S5-2, `/healthz` 200 seulement `text/plain` `ok`, commentaire de la sonde (d)). Laissé écrit : S5-15 (301 de
-  barre finale en prod, rien servi).
-  **Prochaine action** : finir la série 6, la relire (`diff 756edfcf...HEAD`), puis Tasks 4A, 4B, 5 (relues en une
+- **Série de corrections 6, faite** (point fixe `756edfcf`, contrôlée par le fil principal) : `e64219ba` + `20559abd`
+  (F1 : `kc()` et shim `kubectl` en tête du `PATH` de `run-job.sh`, confirmation `contexte/namespace`, `AlreadyExists`
+  → `cm=0`, `cm=0` si l'arrêt du Job échoue sur signal, `--request-timeout`, copie `cp -P` avant l'invite, `started=0`
+  après `run-job` ; README sans commentaire dans les blocs), `6e4f2613` + `73d5a301` (F2 : échec fermé sur `.`, `..`,
+  `//`, `%` ; sept méthodes ; vecteur `index.php` ; `$statics`/`$directorySegments` retirés de l'alphabet ; liste ou
+  table décidée par le nom du champ), `a8f74b20` (F3 : 200 admis seulement sur `/healthz` à sa signature exacte).
+  Relue (`diff 756edfcf...a8f74b20`) : audit S6-A **moyen** (le vrai kubectl 1.35 écrit « already exists », pas
+  `AlreadyExists` : S5-6 toujours ouvert, faux kubectl du test menteur), S6-B (échec d'arrêt dans `run-job.sh` →
+  ConfigMap supprimée), S6-C (`RUN_JOB_KUBECTL`/`WAIT_ROLLOUT_KUBECTL` exportés ou `TMPDIR` à `:` contournent le shim),
+  S6-D (fonction `kubectl` exportée → boucle), S6-E (route large non signalée sans `$directorySegments`), infos S6-F..N ;
+  `/code-review` 2 importants (le test ne prouve plus que la route attendue sert son chemin ; = S6-C) et 7 mineurs.
+- **Série de corrections 7, en cours** (point fixe `a8f74b20`) : G1 script + `run-job.sh` + README (S6-A..D, S6-I,
+  S6-K..M), G2 tests PHP (route attendue servie, S6-E..H, barre finale, fixture YAML), G3 `audit-prod.sh` (S6-N).
+  Laissé écrit : S6-J (kubeconfig non figé : un `set-context` concurrent ; figer exigerait d'écrire des jetons).
+  **Prochaine action** : finir la série 7, la relire (`diff a8f74b20...HEAD`), puis Tasks 4A, 4B, 5 (relues en une
   série), 6A, 6B, relectures complètes, PR vers la mère, fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
