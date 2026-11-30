@@ -146,7 +146,12 @@
   `started=0` après un arrêt réussi, `trap '' INT TERM HUP` en tête de `cleanup`, `CDPATH=` pour `ROOT`, gestionnaires
   robustes à un stderr en échec, en-tête et README corrigés (statut 129, la coupure du terminal n'est plus « laissée »).
   I2 (fil principal) : faux awk par chemin absolu, commentaire `annotations: []` dans `PreprodBasicAuthScopeTest`.
-  **Prochaine action** : I1, I2, relire la série 9 (`/code-review medium diff <note>...HEAD`, sans auditeur : ni auth,
+  **Série 9 écrite** : I1 `8b8a5d6a` (SIGHUP), `ec1b330f` (Ctrl-C pendant le nettoyage), `cd4f84f7` (CDPATH),
+  `a8f47691` (stderr en échec), `793e9b0a` (SIGPIPE ignoré par `on_signal`, hors brief, séparable), `39745044` (docs) ;
+  I2 `93db224a` (faux awk par `PB_REAL_AWK`, SC2034 de `pb_run` neutralisé avec sa raison : le job shellcheck de la
+  Pipeline l'aurait refusé, limite `annotations: []`). Vérifié : `mcp-client-register.test.sh`, `run-job.test.sh`,
+  `audit-prod.test.sh` verts, `PreprodBasicAuthScopeTest` vert, shellcheck complet de la Pipeline rc 0.
+  **Prochaine action** : relire la série 9 (`/code-review medium diff dcc776ff...HEAD`, sans auditeur : ni auth,
   ni session, ni CSRF, ni cookies), puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes (point
   fixe `08589274`), PR vers la mère, fusion quand tout est vert.
 
