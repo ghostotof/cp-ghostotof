@@ -4,7 +4,7 @@
 
 ## Où en est la tâche
 
-- **État au 2026-11-30** : étape **05, PAUSE (reboot) après la série de corrections 7 ; relecture de la série 7 à moitié faite** (voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
+- **État au 2026-11-30** : étape **05, série de corrections 8** (relecture de la série 7 close, voir plus bas). Historique : étape **04 close** — plan `tasks/plan-t14-livrer-phase-2.md` commité (`6b0da56a`, 8 tâches de partie 1 : 1, 2, 3, 4A, 4B, 5, 6A, 6B ; partie 2 : étapes L1 à L10, préprod). Contrôlé par le fil principal (aucun marqueur, arbre propre). Étape **05** : un agent par tâche (sonnet/high), l'un après l'autre. Prochaine action : voir la dernière série
   ci-dessous.
   - **Task 1 faite** : `0170f633` — Ingress `cp-ghostotof-mcp-oauth` (3 chemins `Exact`), `PreprodBasicAuthScopeTest` (7 tests,
     rouge 4/7 pour la bonne raison, vert contrôlé). Écarts : routeur contrôlé par chemin et non par nom de route ; rendu lu
@@ -105,16 +105,31 @@
     découpe sur CRLFCRLF seul, un LF nu donne `has_body=0` (`:452`) ; `pathsRefusedToTheirRoute` laisse passer une autre
     exception de `match()` sans message (`RouteRawPathParityTest.php:652`) ; pre_existing : réponse 1xx/103 ou 200 de
     proxy lue comme finale (`:453`).
-  - Audit sécurité (opus) **interrompu par la pause, à relancer** sur le même diff (le scratchpad ne survit pas au
-    reboot : régénérer `git diff a8f74b20...ce6da77c -- . ':!tasks'`).
+  - Audit sécurité (opus) **fait** (relancé après le reboot) : 0 critique, 0 haut, 0 moyen. L'important ci-dessus
+    classé faible (pire effet : ConfigMap supprimée sous un Job actif, FailedMount, message « issue incertaine » absent).
+    Infos : S7-1 `$dir` relatif admis (`TMPDIR` relatif ; seul `:` refusé) ; S7-2 `[ "$real_kubectl" != "$dir/bin/kubectl" ]`
+    contrôle mort (avant le `mkdir`) ; S7-3 `timeout 5 dd` sans `--foreground` : Ctrl-C ignoré jusqu'à 15 s ; S7-4 (faible,
+    confiance basse) Ctrl-C pendant le `create` traité par l'API après la relecture → ConfigMap restée sans message ;
+    S7-5 README « rien d'exporté ne le détourne » faux (`BASH_FUNC_type%%` détourne `type -P`, vérifié) ; S7-6 SIGTERM au
+    seul PID différé jusqu'à la fin de `run-job.sh` (README « d'abord » faux) ; S7-7 `PreprodBasicAuthScopeTest` : pas
+    non numérique sous une séquence hors `LIST_FIELDS` rejoué comme une clé (kustomize échoue). RAS sur
+    `RouteRawPathParityTest` et `probe_headers_body`.
   - Petit ajout noté : une ligne sur le protocole de `probe_headers_body` (garde `x`, code `illisible`) dans
     `.claude/rules/outillage-smoke.md`.
   - Laissés écrits (G1/G2/G3) : course relecture→suppression par nom (pas de précondition d'uid au `delete`) ; nom du
     fournisseur `numericOrDashStepsUnderAnEmptyNonListField` ; `RedirectableUrlMatcher` non simulé ; corps lent < 64 Kio
     retarde la sonde de 15 s au plus ; un 404 avec U+001E dans un en-tête échoue (échec fermé voulu).
-  **Prochaine action** : relancer l'audit sécurité (opus) de la série 7, puis série de corrections 8 (l'important +
-  nits à risque réel + la ligne de règle), la relire (`diff ce6da77c...HEAD`), puis Tasks 4A, 4B, 5 (relues en une
-  série), 6A, 6B, relectures complètes, PR vers la mère, fusion quand tout est vert.
+  **Relecture de la série 7 close** (point fixe de la suivante : `ce6da77c`).
+- **Série de corrections 8, en cours** : H1 (opus, cran gardé de G1) `tools/mcp-client-register.sh`, son test,
+  `k8s/README.md` : l'important (`started`/`cm` après échec de `run-job.sh`), S7-1, S7-2, S7-3, S7-4 (message si
+  interrompu), S7-5 + `env -u BASH_ENV` et promesse réduite à kubectl, S7-6 (README : SIGTERM au groupe), contexte cité
+  dans `manual_delete`. H2 (sonnet) `tools/audit-prod.sh` (`local -x` réduit à `LC_ALL`), son test,
+  `.claude/rules/outillage-smoke.md` (protocole de `probe_headers_body`), `PreprodBasicAuthScopeTest` (S7-7).
+  Laissés écrits : managedFields en `-o jsonpath` non vérifié sur kubectl 1.35 (échec fermé : ConfigMap laissée) ;
+  découpe CRLFCRLF seule (échec fermé) ; exception de `match()` sans message (échec fermé) ; 1xx/103 préexistant.
+  **Prochaine action** : H1 puis H2, relire la série 8 (`/code-review medium diff ce6da77c...HEAD` + auditeur opus),
+  puis Tasks 4A, 4B, 5 (relues en une série), 6A, 6B, relectures complètes (point fixe `08589274`), PR vers la mère,
+  fusion quand tout est vert.
 
 ## Ce qui conditionne le plan
 
