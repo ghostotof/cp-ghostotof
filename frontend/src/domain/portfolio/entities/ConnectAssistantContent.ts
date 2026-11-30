@@ -1,8 +1,9 @@
 /**
- * Contenu de la page « Brancher votre assistant » (spec 0007, phase 1) : comment
- * ajouter le serveur MCP du site à un client MCP, ce qu'il sert par palier et ce
- * qu'il ne sert jamais. Contenu statique par langue : il décrit le serveur, il
- * n'est pas éditable au backoffice.
+ * Contenu de la page « Brancher votre assistant » (spec 0007, phase 2) : comment
+ * ajouter le serveur MCP du site à un client MCP, ce qu'il sert par palier sans
+ * connexion (anonyme et de base) et ce qu'il ne sert jamais, puis comment le
+ * palier de confiance s'ouvre par une connexion MCP. Contenu statique par
+ * langue : il décrit le serveur, il n'est pas éditable au backoffice.
  *
  * Les configurations à copier n'y figurent pas en texte : elles portent l'URL du
  * serveur, connue à l'exécution seulement (l'origine de la page). Le contenu dit
@@ -71,6 +72,19 @@ export interface ConnectAssistantContent {
   readonly privacy: {
     readonly text: string
     readonly linkLabel: string
+  }
+  /**
+   * La connexion au palier de confiance (D-E), à part de `served` : `served`
+   * ne liste que ce qui est servi sans connexion. Une entrée par client qui en
+   * a une à décrire, `guideId` renvoyant au guide de `clients.guides`.
+   */
+  readonly connection: {
+    readonly heading: string
+    readonly paragraphs: readonly string[]
+    readonly byClient: readonly {
+      readonly guideId: 'claude-code' | 'claude-apps' | 'chatgpt' | 'phpstorm'
+      readonly steps: readonly string[]
+    }[]
   }
   readonly clients: {
     readonly heading: string

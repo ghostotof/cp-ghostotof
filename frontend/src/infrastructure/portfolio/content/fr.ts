@@ -229,21 +229,54 @@ const fr: PortfolioLocaleContent = {
           'Arguments : `role`, la description du poste (texte libre, 500 caractères au plus), et `locale`, `fr` (par défaut) ou `en`.',
       },
     },
-    // « Pas encore ouverte » : vrai en phase 1 seulement. La phase 2 de la spec
-    // 0007 (« Page « Brancher votre assistant » complétée ») réécrit cet élément
-    // en ouvrant la connexion MCP.
     neverServed: {
       heading: 'Ce que le serveur ne sert jamais',
       items: [
-        "Rien de nominatif sans connexion MCP : ni nom, ni employeurs, ni chronologie professionnelle, ni CV nominatif. L'outil `get_nominative_corpus` est listé, mais répond qu'une connexion MCP est requise ; cette connexion, réservée au palier de confiance, n'est pas encore ouverte.",
+        "Rien de nominatif sans connexion MCP : ni nom, ni employeurs, ni chronologie professionnelle, ni CV nominatif. L'outil `get_nominative_corpus` le sert sur une connexion du palier de confiance, et seulement là.",
         "Aucune écriture : le serveur ne fait que lire. Il n'envoie pas le formulaire de contact à votre place ; il vous en donne l'adresse.",
         "Aucun appel de modèle : le site ne fait tourner aucune IA pour vous répondre.",
         "Jamais le PDF du CV.",
       ],
     },
     privacy: {
-      text: "Chaque appel est inscrit au journal technique du site avec une adresse IP tronquée et le nom que votre logiciel déclare, jamais avec le texte que votre assistant envoie. Le détail est dans la politique de confidentialité.",
+      text: "Chaque appel est inscrit au journal technique du site avec une adresse IP tronquée et le nom que votre logiciel déclare, jamais avec le texte que votre assistant envoie. L'ouverture, l'usage refusé et la révocation d'une connexion sont inscrits au journal d'audit des connexions, lui non plus sans texte de votre assistant. Le détail est dans la politique de confidentialité.",
       linkLabel: 'Lire la politique de confidentialité',
+    },
+    connection: {
+      heading: 'Se connecter au palier de confiance',
+      paragraphs: [
+        "Le palier de confiance s'ouvre sur invitation de l'auteur du site. Votre client ouvre alors une page de connexion du site, puis une page de consentement qui nomme ce client et ce qu'il recevra.",
+        "Vous révoquez la connexion à tout moment dans « Mes connexions MCP ». Une connexion inutilisée pendant 30 jours expire, et aucune ne dure plus de 90 jours : passé ce délai, il faut la rouvrir.",
+      ],
+      byClient: [
+        {
+          guideId: 'claude-code',
+          steps: [
+            'Dans une session, lancez `/mcp`, choisissez `cp-ghostotof`, puis « Authenticate » ; ou, dans un terminal, lancez `claude mcp login cp-ghostotof`.',
+            'Le navigateur ouvre la page de connexion du site, puis celle du consentement.',
+          ],
+        },
+        {
+          guideId: 'claude-apps',
+          steps: [
+            'Cliquez sur « Se connecter » sur le connecteur personnalisé ajouté plus haut.',
+            'Connectez-vous, puis donnez votre consentement dans la fenêtre qui s\'ouvre.',
+          ],
+        },
+        {
+          guideId: 'chatgpt',
+          steps: [
+            "Le palier de confiance n'y est pas encore ouvert.",
+            'Les paliers anonyme et de base restent servis, comme décrit plus haut.',
+          ],
+        },
+        {
+          guideId: 'phpstorm',
+          steps: [
+            "Lancez Claude Code dans le terminal de l'IDE, puis suivez les étapes de Claude Code.",
+          ],
+        },
+      ],
     },
     clients: {
       heading: 'Configurer votre client',

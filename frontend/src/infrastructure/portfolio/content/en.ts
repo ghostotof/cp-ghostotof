@@ -229,21 +229,54 @@ const en: PortfolioLocaleContent = {
           'Arguments: `role`, the role’s description (free text, 500 characters at most), and `locale`, `fr` (the default) or `en`.',
       },
     },
-    // « Pas encore ouverte » : vrai en phase 1 seulement. La phase 2 de la spec
-    // 0007 (« Page « Brancher votre assistant » complétée ») réécrit cet élément
-    // en ouvrant la connexion MCP.
     neverServed: {
       heading: 'What the server never serves',
       items: [
-        'Nothing nominative without an MCP connection: no name, no employers, no career history, no nominative CV. The `get_nominative_corpus` tool is listed, but answers that an MCP connection is required; that connection, reserved for the trusted tier, is not open yet.',
+        'Nothing nominative without an MCP connection: no name, no employers, no career history, no nominative CV. The `get_nominative_corpus` tool serves it on a trusted-tier connection, and only there.',
         'No write: the server only reads. It does not send the contact form on your behalf; it gives you its address.',
         'No model call: the site runs no AI to answer you.',
         'Never the CV’s PDF.',
       ],
     },
     privacy: {
-      text: 'Each call is written to the site’s technical log with a truncated IP address and the name your software declares, never with the text your assistant sends. The details are in the privacy policy.',
+      text: 'Each call is written to the site’s technical log with a truncated IP address and the name your software declares, never with the text your assistant sends. Opening, refusing the use of, and revoking a connection are written to the audit log of connections, which does not hold your assistant’s text either. The details are in the privacy policy.',
       linkLabel: 'Read the privacy policy',
+    },
+    connection: {
+      heading: 'Connecting at the trusted tier',
+      paragraphs: [
+        'The trusted tier opens by invitation from the site’s author. Your client then opens a sign-in page of the site, followed by a consent page that names that client and what it will receive.',
+        'You can revoke the connection at any time in “My MCP connections”. A connection left unused for 30 days expires, and none lasts longer than 90 days: after that, it has to be opened again.',
+      ],
+      byClient: [
+        {
+          guideId: 'claude-code',
+          steps: [
+            'In a session, run `/mcp`, choose `cp-ghostotof`, then “Authenticate”; or, in a terminal, run `claude mcp login cp-ghostotof`.',
+            'The browser opens the site’s sign-in page, then the consent page.',
+          ],
+        },
+        {
+          guideId: 'claude-apps',
+          steps: [
+            'Click “Connect” on the custom connector you added above.',
+            'Sign in, then give your consent in the window that opens.',
+          ],
+        },
+        {
+          guideId: 'chatgpt',
+          steps: [
+            'The trusted tier is not open there yet.',
+            'The anonymous and base tiers are still served, as described above.',
+          ],
+        },
+        {
+          guideId: 'phpstorm',
+          steps: [
+            'Start Claude Code in the IDE’s terminal, then follow the Claude Code steps.',
+          ],
+        },
+      ],
     },
     clients: {
       heading: 'Set up your client',
