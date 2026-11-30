@@ -804,7 +804,9 @@ final class PreprodBasicAuthScopeTest extends KernelTestCase
             // non vide aux seules clés entières (`{"0": a}`, `array_is_list`) est refusée aussi.
             // Limite acceptée : une liste vide (`annotations: []`) est lue `[]`, comme une table
             // vide, et passe. Aucun chemin ne s'ouvre pour autant : kustomize échoue bruyamment sur
-            // un `add` d'une clé texte dans une liste, le rendu n'est jamais produit.
+            // un `add` d'une clé texte dans une liste, le rendu n'est jamais produit. Une clé entière
+            // (`/metadata/annotations/0`), elle, y est ajoutée et le rendu tient une liste : l'API la
+            // refuse (`annotations` est une `map[string]string`), l'application échoue sans rien ouvrir.
             self::assertTrue([] === $cursor || !array_is_list($cursor), $path.' : le champ table « '.$parentField.' » tient une liste ; relecture du patch requise.');
             if ('add' === $op) {
                 $cursor[$last] = $operation['value'];
