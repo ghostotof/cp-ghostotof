@@ -280,6 +280,12 @@ cm_has_three_files() { [ "$(cat "$FAKE_DIR/cm-files")" = 'client-id name redirec
 check "NotFound : la ConfigMap ne porte que les trois fichiers" cm_has_three_files
 tmpdir_gone() { [ ! -e "$(cat "$FAKE_DIR/cm-dir")" ]; }
 check "NotFound : le répertoire temporaire est supprimé" tmpdir_gone
+# La relecture finale des journaux est bornée comme tout appel d'après le
+# lancement : une API muette ne doit pas retenir un enregistrement réussi.
+logs_bounded() {
+  [ "$(count ' logs job/')" -eq 1 ] && calls | grep -F ' logs job/' | grep -qF -- '--request-timeout=20s'
+}
+check "journaux du Job relus avec --request-timeout=20s" logs_bounded
 
 run_case preprod "$VALUES" FAKE_EXISTING=job.batch/backend-mcp-client-register FAKE_CONDITIONS=Complete
 check "Job Complete : suivi, ConfigMap supprimée" succeeded_and_cleaned

@@ -74,8 +74,9 @@
 #      FailedMount jusqu'à activeDeadlineSeconds et ferait refuser le rejeu
 #      (« Job encore actif »). Si cet arrêt échoue, la ConfigMap est LAISSÉE en
 #      place (message et commande de suppression sur stderr). Les kubectl du
-#      gestionnaire et du nettoyage ont --request-timeout (20 s ; 100 s pour
-#      l'arrêt du Job, qui attend jusqu'à 90 s). Après un échec de
+#      gestionnaire et du nettoyage, comme la relecture finale des journaux,
+#      ont --request-timeout (20 s ; 100 s pour l'arrêt du Job, qui attend
+#      jusqu'à 90 s). Après un échec de
 #      run-job.sh, un signal reçu pendant la relecture du Job l'arrête aussi
 #      d'abord (son état n'est pas établi). Une fois run-job.sh revenu en
 #      succès, ou la relecture décidée, un signal ne supprime plus le Job (ses
@@ -478,5 +479,7 @@ fi
 # lecture des journaux ne doit plus le supprimer, donc ces journaux.
 started=0
 # Les journaux du pod du Job (run-job.sh les imprime déjà ; pour les relire).
-kc -n "$NS" logs "job/$JOB" || true
+# Bornés comme tout appel d'après le lancement : une API devenue muette ne doit
+# pas retenir, jusqu'au Ctrl-C, un enregistrement qui a réussi.
+kq -n "$NS" logs "job/$JOB" || true
 exit "$rc"
