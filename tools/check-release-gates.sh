@@ -18,7 +18,7 @@
 #   3. chaque job qui suit directement `deploy-preprod`, `rollback-preprod`
 #      excepté, est un check requis de `main`. Un job rouge mais non requis
 #      laisserait fusionner la PR de release, puis la garde 3 de `deploy-prod`
-#      (un run `success` exigé) refuserait APRÈS l'avancée de `main`;
+#      (un run `success` exigé) refuserait APRÈS l'avancée de `main` ;
 #   4. chaque job de qualité dont dépend la release — ancêtre, direct ou
 #      transitif (`needs`), de `release-version` ou de `deploy-prod` — est un
 #      check requis de `develop` (DEVELOP_REQUIRED_CHECKS). Un job rouge mais
@@ -189,10 +189,14 @@ ancestors_of() {
 }
 
 # ---- règle 1 : les sondes hors des ancêtres du rollback ------------------------
+# Capturé d'abord : une substitution de processus (`< <(…)`) perdrait le code de
+# sortie du parcours, que `set -e` ne verrait pas.
+rollback_ancestors="$(ancestors_of "$ROLLBACK_JOB")" || exit 2
 declare -A ancestor=()
 while read -r job; do
+  [ -n "$job" ] || continue
   ancestor["$job"]=1
-done < <(ancestors_of "$ROLLBACK_JOB")
+done <<<"$rollback_ancestors"
 
 for manifest in "${NO_ROLLBACK_PROBES[@]}"; do
   launchers="$(awk -v m="$manifest" '$1 == "RUN" && $3 == m { print $2 }' <<<"$facts" | sort -u)"
@@ -238,21 +242,27 @@ done
 # n'écrire qu'une erreur par job.
 declare -A release_roots=()
 for root in "$VERSION_JOB" "$PROD_JOB"; do
+  root_ancestors="$(ancestors_of "$root")" || exit 2
   while read -r job; do
+    [ -n "$job" ] || continue
     release_roots["$job"]="${release_roots[$job]:+${release_roots[$job]}, }$root"
-  done < <(ancestors_of "$root")
+  done <<<"$root_ancestors"
 done
 
 develop_set=" $(printf '%s' "$develop_checks" | tr -s '[:space:]' ' ') "
-for job in "${!release_roots[@]}"; do
-  case "$excluded" in
-    *" $job "*) continue ;;
-  esac
-  case "$develop_set" in
-    *" $job "*) ;;
-    *) errors+=("job $job : la release en dépend (${release_roots[$job]}) mais il n'est pas un check requis de develop (DEVELOP_REQUIRED_CHECKS)") ;;
-  esac
-done
+# Racines sans `needs` : tableau vide, que `set -u` refuse de développer avant
+# bash 4.4.
+if [ "${#release_roots[@]}" -gt 0 ]; then
+  for job in "${!release_roots[@]}"; do
+    case "$excluded" in
+      *" $job "*) continue ;;
+    esac
+    case "$develop_set" in
+      *" $job "*) ;;
+      *) errors+=("job $job : la release en dépend (${release_roots[$job]}) mais il n'est pas un check requis de develop (DEVELOP_REQUIRED_CHECKS)") ;;
+    esac
+  done
+fi
 
 if [ "${#errors[@]}" -gt 0 ]; then
   printf '%s\n' "${errors[@]}" | sort
