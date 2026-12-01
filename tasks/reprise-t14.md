@@ -94,9 +94,21 @@
   section « Avant fusion » sur la durée), suivi portfolio en version 57. Pipeline **46557945464** sur `5b1ec848` : tous
   les jobs verts sauf `tools-tests`, de nouveau coupé à 10 min, sans aucun FAIL (1 618 `ok`). Le premier audit y a pris
   7 min 13 s. `mergeable_state` : `unstable`.
-- **Prochaine action, à la reprise** : appliquer la décision de l'utilisateur sur la question 13. Ensuite, attendre que
-  la Pipeline soit `success` et la PR `clean`, puis fusionner vers la mère, supprimer la branche, fermer #653 en disant
-  que L3 à L10 restent, et lancer `gh run watch` sur la mère. **S'arrêter avant L3.**
+- **Reprise du 2026-12-01 (après la pause), question 13 tranchée : option C.** Pipeline **46559337588** sur `7f73c541` :
+  même résultat (`tools-tests` seul `cancelled` au plafond, 02:12:50 → 02:23:04). Lu en lecture seule : le ruleset
+  `develop — PR et phase 1` exige `tools-tests` (comme `DEVELOP_REQUIRED_CHECKS` de `tools/github-settings.sh`) ; celui
+  de `main` exige les trois checks de la préprod ; la mère `feature/379-mcp-paliers` n'est pas protégée (aucune règle).
+  Aucun ruleset ni `github-settings.sh` n'est modifié : ajouter `tools-audit-test` aux checks requis de `develop` est
+  une action à confirmer par l'utilisateur (sans elle, une PR vers `develop` pourrait fusionner avec l'audit rouge ;
+  les déploiements l'attendent quand même par leurs `needs`). Cela ne bloque pas la fusion vers la mère.
+- **Prochaine action** : étape 05, série 26 (agent sonnet/high) — job `tools-audit-test` (lance
+  `tools/tests/audit-prod.test.sh` une fois, `timeout-minutes: 15`, commentaire « habituel ~7 min »), les deux
+  lancements de l'audit retirés de `tools-tests`, exclusion nommée et commentée de l'audit dans
+  `git-config-isolation.test.sh`, `tools-audit-test` ajouté aux deux `needs` qui citent `tools-tests` (l. 535 et 1069),
+  commentaire « habituel » de `tools-tests` corrigé, phrases de `release.md` et `flux-git-et-release.md` sur « tous les
+  `*.test.sh` dans `tools-tests` » précisées. Puis relecture `/code-review medium diff 7f73c541...HEAD`, corps de la
+  PR #787, push, Pipeline `success` et PR `clean`, fusion vers la mère, branche supprimée, #653 fermée (L3 à L10
+  restent), `gh run watch` sur la mère, suivi portfolio. **S'arrêter avant L3.**
 
 ## Pause pour redémarrage (2026-11-30)
 
@@ -157,7 +169,8 @@ scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR es
       double antérieure à T14) et le commentaire « habituel ~20 s » est périmé ; le job a pris 3 min 24 s sur la mère
       (run 46357570863), le test d'audit seul prend 3 à 4 min en local et a gagné des cas : mesurer sur la première
       Pipeline de la PR (plafond 10 min). **Mesuré le 2026-12-01, bloquant** : le job atteint le plafond (Pipeline
-      46555290528) ; options A à E dans « Mesure de `tools-tests` » en tête de note.
+      46555290528) ; options A à E dans « Mesure de `tools-tests` » en tête de note. **Tranchée le 2026-12-01 :
+      option C** (job parallèle dédié, l'audit lancé une seule fois, plafond 15 min ; voir « Décisions »).
   14. Index de `.claude/CLAUDE.md` (ligne `outillage-smoke.md`) non mis à jour, laissé à l'auteur ; `mcp.md` et
       `mcp-oauth.md` à ~90 % du plafond.
   15. I3 : ticket de migration d'ingress-nginx (plus maintenu) à proposer à la clôture.
@@ -523,6 +536,14 @@ scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR es
 - 2026-11-30, audit de sécurité de la série 1, C1 (`/api/mcp` hors Basic Auth sert en préprod le contenu anonyme et du
   palier de base) : **« Écrire la règle »** — la préprod ne contient que du contenu publiable (README §2bis,
   `paliers-et-exposition.md`).
+- 2026-12-01, question 13 : **option C**. Un job parallèle dédié (`tools-audit-test`) lance
+  `tools/tests/audit-prod.test.sh` une seule fois, `timeout-minutes: 15` et commentaire « habituel » mesuré, avec les
+  seuls prérequis d'outillage de ce test ; dans `tools-tests`, les deux lancements de l'audit retirés et
+  `git-config-isolation.test.sh` ne le rejoue plus (exclusion nommée et commentée, l'isolation des autres suites
+  intacte) ; commentaire « habituel » de `tools-tests` corrigé d'après la mesure ; le nouveau job ajouté partout où un
+  `needs:` cite `tools-tests` ; aucun ruleset modifié (un check requis à ajouter est une action à confirmer). Question
+  17 : garder le défaut, la laisser ouverte. Puis pousser, attendre la Pipeline verte, fusionner vers la mère,
+  supprimer la branche, fermer #653, `gh run watch` sur la mère, suivi portfolio ; s'arrêter avant L3.
 - Ne vaut que jusqu'à la mère : tout pas vers `develop`, une release ou la préprod (L3 et suivantes) attend
   l'accord explicite de l'utilisateur.
 
