@@ -90,9 +90,13 @@
   **critère d'arrêt atteint**, pas de micro-série 26. Le relecteur a refait les rouges (sans trap TERM ou HUP : 110 ok ;
   sans `kill -s` : 5 FAIL) et recoupé les durées sur le journal. Faible, sur la note seule : estimations des options B
   et C trop optimistes, corrigées ci-dessus. Nits écrits dans « Constats écrits non corrigés ».
-- **Prochaine action** : push, corps de la PR #787 mis à jour, puis **pause propre** sur la question 13
-  (`tools-tests` ne peut pas passer sous 10 min sans une décision sur `pipeline.yml` ou le test). Fusion, fermeture de
-  #653 et `gh run watch` de la mère : après la décision. **S'arrêter avant L3.**
+- **EN PAUSE (2026-12-01, `PAUSE #653`)** : tête `5b1ec848` poussée, corps de la PR #787 mis à jour (séries 22 à 25,
+  section « Avant fusion » sur la durée), suivi portfolio en version 57. Pipeline **46557945464** sur `5b1ec848` : tous
+  les jobs verts sauf `tools-tests`, de nouveau coupé à 10 min, sans aucun FAIL (1 618 `ok`). Le premier audit y a pris
+  7 min 13 s. `mergeable_state` : `unstable`.
+- **Prochaine action, à la reprise** : appliquer la décision de l'utilisateur sur la question 13. Ensuite, attendre que
+  la Pipeline soit `success` et la PR `clean`, puis fusionner vers la mère, supprimer la branche, fermer #653 en disant
+  que L3 à L10 restent, et lancer `gh run watch` sur la mère. **S'arrêter avant L3.**
 
 ## Pause pour redémarrage (2026-11-30)
 
