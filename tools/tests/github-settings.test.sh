@@ -199,7 +199,8 @@ done
 repo_arg=faux/depot
 
 # --- 2. un check de develop absent : arrêt avant toute écriture -----------------
-mapfile -t kept < <(printf '%s\n' $develop_checks | grep -vx -- "$last_develop")
+name_list=(); while IFS= read -r line; do name_list+=("$line"); done < <(printf '%s\n' $develop_checks | grep -vx -- "$last_develop")
+kept=("${name_list[@]}")
 # shellcheck disable=SC2086
 workflow "$TMP/no-develop-check.yml" $main_checks "${kept[@]}"
 run_case "$TMP/no-develop-check.yml"
@@ -250,7 +251,8 @@ else
 fi
 
 # --- 3. un check de main absent (main est jugé contre le même fichier) ----------
-mapfile -t kept < <(printf '%s\n' $main_checks | grep -vx -- "$first_main")
+name_list=(); while IFS= read -r line; do name_list+=("$line"); done < <(printf '%s\n' $main_checks | grep -vx -- "$first_main")
+kept=("${name_list[@]}")
 # shellcheck disable=SC2086
 workflow "$TMP/no-main-check.yml" "${kept[@]}" $develop_checks
 run_case "$TMP/no-main-check.yml"
@@ -284,8 +286,10 @@ else
 fi
 
 # --- 4 bis. un manquant dans chaque tableau : les deux rulesets sont sautés ------------
-mapfile -t kept_main < <(printf '%s\n' $main_checks | grep -vx -- "$first_main")
-mapfile -t kept_develop < <(printf '%s\n' $develop_checks | grep -vx -- "$last_develop")
+name_list=(); while IFS= read -r line; do name_list+=("$line"); done < <(printf '%s\n' $main_checks | grep -vx -- "$first_main")
+kept_main=("${name_list[@]}")
+name_list=(); while IFS= read -r line; do name_list+=("$line"); done < <(printf '%s\n' $develop_checks | grep -vx -- "$last_develop")
+kept_develop=("${name_list[@]}")
 workflow "$TMP/both-missing.yml" "${kept_main[@]}" "${kept_develop[@]}"
 run_case "$TMP/both-missing.yml"
 if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$first_main" "$last_develop")" ] \
@@ -335,14 +339,14 @@ else
 fi
 
 # --- 5 bis. un workflow en CRLF : le \r de fin de ligne n'est pas dans le nom du job ----
-sed 's/$/\r/' "$TMP/all.yml" >"$TMP/all-crlf.yml"
+awk '{ printf "%s\r\n", $0 }' "$TMP/all.yml" >"$TMP/all-crlf.yml"
 run_case "$TMP/all-crlf.yml"
 if [ "$code" -eq 0 ] && writes_seen; then
   pass "workflow en CRLF, tous présents : code 0, les écritures partent"
 else
   fail "workflow en CRLF, tous présents : code 0" "code $code : $(head -c 400 "$TMP/out")"
 fi
-sed 's/$/\r/' "$TMP/no-develop-check.yml" >"$TMP/no-develop-check-crlf.yml"
+awk '{ printf "%s\r\n", $0 }' "$TMP/no-develop-check.yml" >"$TMP/no-develop-check-crlf.yml"
 run_case "$TMP/no-develop-check-crlf.yml"
 if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$last_develop")" ]; then
   pass "workflow en CRLF, un check absent : code 4, seul « $last_develop » est nommé"
