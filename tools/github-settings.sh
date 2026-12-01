@@ -98,7 +98,7 @@ done
 # si un job de qualité dont dépend la release (ancêtre, direct ou non, de
 # `release-version` ou de `deploy-prod`) manque à DEVELOP_REQUIRED_CHECKS : rouge
 # mais non requis, il laisserait fusionner vers `develop` un code que la release
-# refusera. Les dix jobs de déploiement en sont exclus, par une liste nommée de
+# refusera. Les jobs de déploiement en sont exclus, par une liste nommée de
 # ce script de contrôle.
 MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
 # Un nom ajouté à l'un des deux tableaux ne s'applique (relance de ce script)

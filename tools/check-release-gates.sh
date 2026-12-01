@@ -59,7 +59,7 @@ NO_ROLLBACK_PROBES=(k8s/base/postgres-hba-probe-job.yaml)
 # Règle 4 : les deux jobs dont dépend la release, racines du parcours des ancêtres.
 VERSION_JOB=release-version
 PROD_JOB=deploy-prod
-# Règle 4 : les dix jobs de déploiement de la release. Ce ne sont pas des jobs de
+# Règle 4 : les jobs de déploiement de la release. Ce ne sont pas des jobs de
 # qualité : ils tournent sur `release/**` ou `main` seulement (la phase 1, celle
 # de `develop`, n'en lance aucun), et leurs résultats sont jugés par les checks
 # requis de `main`, pas par ceux de `develop`. Liste NOMMÉE, jamais un motif ni
@@ -189,9 +189,12 @@ ancestors_of() {
 }
 
 # ---- règle 1 : les sondes hors des ancêtres du rollback ------------------------
-# Capturé d'abord : une substitution de processus (`< <(…)`) perdrait le code de
-# sortie du parcours, que `set -e` ne verrait pas.
-rollback_ancestors="$(ancestors_of "$ROLLBACK_JOB")" || exit 2
+# Capturé d'abord, sans substitution de processus (`< <(…)`), dont le code de
+# sortie se perd : une erreur fatale du parcours (`set -u`) sort ici en 2. Le
+# `|| exit 2` éteint `set -e` dans la fonction : une commande ordinaire qui y
+# échouerait passerait inaperçue, d'où une fonction sans commande faillible.
+rollback_ancestors="$(ancestors_of "$ROLLBACK_JOB")" ||
+  { echo "Parcours des ancêtres de $ROLLBACK_JOB interrompu : lecture impossible." >&2; exit 2; }
 declare -A ancestor=()
 while read -r job; do
   [ -n "$job" ] || continue
@@ -242,7 +245,8 @@ done
 # n'écrire qu'une erreur par job.
 declare -A release_roots=()
 for root in "$VERSION_JOB" "$PROD_JOB"; do
-  root_ancestors="$(ancestors_of "$root")" || exit 2
+  root_ancestors="$(ancestors_of "$root")" ||
+    { echo "Parcours des ancêtres de $root interrompu : lecture impossible." >&2; exit 2; }
   while read -r job; do
     [ -n "$job" ] || continue
     release_roots["$job"]="${release_roots[$job]:+${release_roots[$job]}, }$root"

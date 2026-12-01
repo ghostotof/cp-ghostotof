@@ -47,7 +47,7 @@ paths:
     on the head SHA, kept in step with `pipeline.yml` by `tools/check-release-gates.sh`, issue #600 —
     no deletion, no force-push). The same script keeps `develop`'s required checks in step (#789): every
     quality job that `release-version` or `deploy-prod` needs, directly or not, is a required check of
-    `develop`; the ten deploy jobs are excluded by a named list, and a name in it that is no longer a job
+    `develop`; the deploy jobs are excluded by a named list, and a name in it that is no longer a job
     is an error. `deploy-prod` never builds: three guards **before** the kubeconfig
     is even written — HEAD is a merge and `HEAD^2`'s `RELEASE_NOTES.md` gives the version
     (`tools/verify-release-merge.sh`), the four images exist on GHCR, a `success` run of the
