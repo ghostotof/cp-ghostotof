@@ -68,7 +68,12 @@ paths:
     rulesets (`main`, `develop`, tags `v*` — a personal repo refuses the `github-actions` app as
     a bypass actor). Deploy-key pushes **do** trigger workflows, unlike `GITHUB_TOKEN`'s, hence
     the `[skip ci]` on the copy commit. Rotation and the whole D9 setup: `tools/github-settings.sh`
-    (idempotent) and its README.
+    (idempotent) and its README. **It refuses to apply anything unless every required check is a job of
+    `origin/develop`'s `pipeline.yml`** (#653; fetched, never the working tree; `main`'s too, a release
+    branch being cut from `develop`): a name missing there leaves every PR to `develop` on « Expected ».
+    Exit 4 naming each one, exit 3 if the fetch or the file fails, before the first write, no bypass:
+    rerun once the job is merged into `develop`. Test: `tools/tests/github-settings.test.sh` (fake `git`
+    and `gh`).
   - **Never write `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]` in a
     commit or merge message** — GitHub silently skips the push's run (it happened to the very
     commit that introduced `finalize-release`). Only the copy commit above carries it.
