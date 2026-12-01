@@ -151,6 +151,21 @@
   `*.test.sh` dans `tools-tests` » précisées. Puis relecture `/code-review medium diff 7f73c541...HEAD`, corps de la
   PR #787, push, Pipeline `success` et PR `clean`, fusion vers la mère, branche supprimée, #653 fermée (L3 à L10
   restent), `gh run watch` sur la mère, suivi portfolio. **S'arrêter avant L3.**
+- **Reprise après la deuxième pause (2026-12-01)** : tête `f361b9da`, locale = distante, arbre propre. Pipeline
+  46625209859 sur `f361b9da` : `failure` sur `test-frontend` seul (même cause `cross-spawn`). Arbitrage tranché
+  (option c, voir « Décisions de l'utilisateur ») et micro-série 27 en cours :
+  - **27a** (agent sonnet/high) : `cross-spawn` 7.0.6 → 7.1.0 dans `frontend/package-lock.json` seul, `npm audit
+    --audit-level=high` vert, `make front-test`, `make front-lint`, `make front-build` verts ; commit seul ;
+  - **27b** (agent sonnet/high, après 27a) : `tools-audit-test` ajouté à `DEVELOP_REQUIRED_CHECKS` de
+    `tools/github-settings.sh` ; **le script n'est pas exécuté**, aucun ruleset modifié ; commit seul ;
+  - relecture `/code-review medium diff f361b9da...HEAD`, push, Pipeline `success`, PR #787 `clean`, corps mis à jour,
+    fusion vers la mère, branche supprimée, #653 fermée (L3 à L10 restent), `gh run watch` sur la mère ;
+  - puis `fix/*` depuis `origin/develop` dans un worktree séparé (même ligne de lockfile), PR vers `develop`, fusion
+    quand tout est vert, issue fermée à la main. **S'arrêter avant L3.**
+  - **Ordre d'application de `github-settings.sh` (à confirmer par la mesure)** : la Pipeline n'écoute que `push`
+    (`pipeline.yml` l. 12-26) ; une PR affiche les checks du run de sa branche source. Une branche coupée d'un
+    `develop` sans le job `tools-audit-test` ne le rapportera jamais : l'appliquer avant que la mère arrive dans
+    `develop` bloquerait la PR `fix/*` et les PR Dependabot ouvertes vers `develop` (#771, #773, #778).
 
 ## Pause pour redémarrage (2026-11-30)
 
@@ -588,6 +603,12 @@ scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR es
   supprimer la branche, fermer #653, `gh run watch` sur la mère, suivi portfolio ; s'arrêter avant L3.
 - Ne vaut que jusqu'à la mère : tout pas vers `develop`, une release ou la préprod (L3 et suivantes) attend
   l'accord explicite de l'utilisateur.
+- 2026-12-01, deuxième pause (`cross-spawn`, GHSA-ghv9-86vm-4v8m) : **option (c)**, le correctif à la fois dans T14 et
+  sur une branche `fix/*` vers `develop`. Pour ce seul correctif, l'utilisateur autorise : couper `fix/*` depuis
+  `origin/develop` à jour, ouvrir la PR vers `develop` et **la fusionner quand tout est vert** (Pipeline `success`,
+  checks requis verts, `clean`). Rien d'autre vers `develop`, aucune release, rien vers `main`, la préprod ni la prod.
+- 2026-12-01 : ajouter `tools-audit-test` à `DEVELOP_REQUIRED_CHECKS` de `tools/github-settings.sh`, **dans T14**, le
+  fichier seul : ne pas exécuter le script, aucun ruleset ni réglage GitHub modifié ; l'utilisateur le relancera.
 
 ## Interdits des briefs
 
