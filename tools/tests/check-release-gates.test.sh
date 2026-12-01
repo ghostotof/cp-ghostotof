@@ -270,13 +270,26 @@ expect "job deploy-prod absent : code 2" 2 "Job deploy-prod introuvable" \
 # (#792) Inverse de la règle 4 : un job requis sur develop que la release n'attend
 # pas partirait sans lui. q-ok.sh : develop = tools-tests qualite-extra.
 
+# no_rule4 <label> : la dernière sortie ne porte aucune erreur de la règle 4. En
+# 5.1 et 5.2, le job est requis sur develop : la règle 4 doit se taire, quelle que
+# soit la racine qui l'attend (ce que vérifiait l'ancien 4.1 bis sur q-version.yml).
+no_rule4() {
+  if grep -qF -- "$RULE4_TAIL" "$TMP/out"; then
+    fail "$1" "$(cat "$TMP/out")"
+  else
+    pass "$1"
+  fi
+}
+
 # 5.1 requis sur develop, ancêtre de release-version seulement : manque deploy-prod
 expect "check requis ancêtre de release-version seulement : échec" 1 \
   "$(rule5 qualite-extra deploy-prod)" "$TMP/q-version.yml" "$TMP/q-ok.sh"
+no_rule4 "5.1 : requis sur develop, la règle 4 se tait"
 
 # 5.2 ancêtre de deploy-prod seulement : manque release-version
 expect "check requis ancêtre de deploy-prod seulement : échec" 1 \
   "$(rule5 qualite-extra release-version)" "$TMP/q-prod.yml" "$TMP/q-ok.sh"
+no_rule4 "5.2 : requis sur develop, la règle 4 se tait"
 
 # 5.3 job requis branché nulle part : les deux racines manquent, une seule erreur
 expect "check requis ancêtre d'aucune racine : échec, racines nommées" 1 \
