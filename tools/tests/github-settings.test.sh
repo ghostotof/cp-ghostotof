@@ -203,10 +203,15 @@ if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$last_devel
 else
   fail "check de develop absent : code 4, nom exact et raison dans le message" "code $code : $(head -c 400 "$TMP/out")"
 fi
-if ! checks_rulesets_written; then
-  pass "check de develop absent : aucune écriture des rulesets main et develop"
+if ! ruleset_written 'develop ' && ruleset_written 'main '; then
+  pass "check de develop absent : le ruleset develop n'est pas écrit, le ruleset main l'est"
 else
-  fail "check de develop absent : aucune écriture des rulesets main et develop" "$(cat "$LOGS/gh.stdin")"
+  fail "check de develop absent : seul le ruleset develop est sauté" "$(cat "$LOGS/gh.stdin" 2>/dev/null || echo vide)"
+fi
+if out_has "NON appliqué : le ruleset develop (étape c)" && ! out_has "ruleset main (étape b)" && ! out_has "rulesets main et develop"; then
+  pass "check de develop absent : le message dit que seul le ruleset develop n'est pas appliqué"
+else
+  fail "check de develop absent : le message nomme le seul ruleset develop" "$(tail -n 12 "$TMP/out")"
 fi
 if gh_called 'secret list --repo faux/depot --env production' && gh_called 'repos/faux/depot/keys' && gh_called '--app dependabot'; then
   pass "check de develop absent : les étapes de lecture (g, k, l) se déroulent"
@@ -238,10 +243,16 @@ mapfile -t kept < <(printf '%s\n' $main_checks | grep -vx -- "$first_main")
 workflow "$TMP/no-main-check.yml" "${kept[@]}" $develop_checks
 run_case "$TMP/no-main-check.yml"
 # Seul un check de main manque : les checks de develop sont tous là.
-if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$first_main")" ] && ! checks_rulesets_written; then
-  pass "check de main absent : code 4, le message nomme « $first_main » seul, aucun ruleset main ni develop écrit"
+if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$first_main")" ] \
+   && ! ruleset_written 'main ' && ruleset_written 'develop ' && ruleset_written 'tags '; then
+  pass "check de main absent : code 4, le message nomme « $first_main » seul, le ruleset main est sauté, develop et tags sont écrits"
 else
-  fail "check de main absent : code 4, nom exact, aucun ruleset main ni develop écrit" "code $code : $(head -c 400 "$TMP/out")"
+  fail "check de main absent : code 4, nom exact, seul le ruleset main est sauté" "code $code : $(head -c 400 "$TMP/out") | $(cat "$LOGS/gh.stdin" 2>/dev/null || echo vide)"
+fi
+if out_has "NON appliqué : le ruleset main (étape b)" && ! out_has "ruleset develop (étape c)" && ! out_has "rulesets main et develop"; then
+  pass "check de main absent : le message dit que seul le ruleset main n'est pas appliqué"
+else
+  fail "check de main absent : le message nomme le seul ruleset main" "$(tail -n 12 "$TMP/out")"
 fi
 
 # --- 4. plusieurs manquants : chacun est nommé ----------------------------------
@@ -253,10 +264,24 @@ two_removed=("${develop_all[@]: -2}")
 # shellcheck disable=SC2086
 workflow "$TMP/two-missing.yml" $main_checks "${develop_kept[@]}"
 run_case "$TMP/two-missing.yml"
-if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "${two_removed[@]}")" ]; then
-  pass "plusieurs manquants : exactement « ${two_removed[*]} », rien d'autre"
+if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "${two_removed[@]}")" ] \
+   && ! ruleset_written 'develop ' && ruleset_written 'main '; then
+  pass "plusieurs manquants (develop) : exactement « ${two_removed[*]} », seul le ruleset develop est sauté"
 else
-  fail "plusieurs manquants : exactement les deux retirés" "code $code : $(head -c 400 "$TMP/out")"
+  fail "plusieurs manquants (develop) : exactement les deux retirés, ruleset develop sauté seul" "code $code : $(head -c 400 "$TMP/out")"
+fi
+
+# --- 4 bis. un manquant dans chaque tableau : les deux rulesets sont sautés ------------
+mapfile -t kept_main < <(printf '%s\n' $main_checks | grep -vx -- "$first_main")
+mapfile -t kept_develop < <(printf '%s\n' $develop_checks | grep -vx -- "$last_develop")
+workflow "$TMP/both-missing.yml" "${kept_main[@]}" "${kept_develop[@]}"
+run_case "$TMP/both-missing.yml"
+if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$first_main" "$last_develop")" ] \
+   && ! checks_rulesets_written && ruleset_written 'tags ' \
+   && out_has "NON appliqué : les rulesets main et develop (étapes b et c)"; then
+  pass "un manquant dans chaque tableau : code 4, ni main ni develop écrit, le message nomme les deux"
+else
+  fail "un manquant dans chaque tableau : code 4, les deux rulesets sautés" "code $code : $(head -c 500 "$TMP/out")"
 fi
 
 # --- 5. un nom qui n'est ni une clé de job à 2 espaces : pas un job --------------
@@ -266,7 +291,7 @@ fi
     "$last_develop" "$last_develop" "$last_develop" "$last_develop"
 } >"$TMP/decoy.yml"
 run_case "$TMP/decoy.yml"
-if [ "$code" -eq 4 ] && out_has "$last_develop" && ! checks_rulesets_written; then
+if [ "$code" -eq 4 ] && out_has "$last_develop" && ! ruleset_written 'develop '; then
   pass "nom cité en needs, en commentaire ou en clé à 4 espaces : toujours absent"
 else
   fail "nom cité en needs, en commentaire ou en clé à 4 espaces : toujours absent" "code $code : $(head -c 400 "$TMP/out")"
@@ -316,7 +341,7 @@ fi
 
 # --- 9. pas de contournement par l'environnement ------------------------------------
 run_case "$TMP/no-develop-check.yml" SKIP_REQUIRED_CHECKS_GUARD=1 FORCE=1 CI=true
-if [ "$code" -eq 4 ] && ! checks_rulesets_written; then
+if [ "$code" -eq 4 ] && ! ruleset_written 'develop '; then
   pass "aucune variable d'environnement ne contourne la garde"
 else
   fail "aucune variable d'environnement ne contourne la garde" "code $code : $(head -c 400 "$TMP/out")"

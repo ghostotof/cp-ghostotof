@@ -52,12 +52,14 @@
 # `develop` du dépôt CIBLE (`--repo`, sinon le dépôt courant : le même que les
 # écritures), lu par l'API (`gh api` en contenu brut, ref `develop`) — ni le clone,
 # ni l'arbre de travail, ni un `git fetch`. Sinon toute PR vers `develop` reste sur
-# « Expected » : le script nomme les manquants, N'APPLIQUE PAS les rulesets `main`
-# et `develop` (étapes b et c, les seules à porter les checks), déroule toutes les
-# autres étapes (le contrôle des secrets de l'étape k, demandé après une rotation,
-# reste possible) puis sort en 4 en répétant le message ; à relancer une fois leur
-# job fusionné dans `develop`. Une lecture en échec, une réponse vide ou sans job
-# arrête tout (3) avant la première écriture. Aucun contournement.
+# « Expected » : le script nomme les manquants, N'APPLIQUE PAS le ruleset dont un
+# check manque — `main` (étape b) pour un nom de MAIN_REQUIRED_CHECKS, `develop`
+# (étape c) pour un nom de DEVELOP_REQUIRED_CHECKS, les deux au besoin ; l'autre
+# est écrit —, déroule toutes les autres étapes (le contrôle des secrets de
+# l'étape k, demandé après une rotation, reste possible) puis sort en 4 en
+# répétant le message ; à relancer une fois leur job fusionné dans `develop`. Une
+# lecture en échec, une réponse vide ou sans job arrête tout (3) avant la première
+# écriture. Aucun contournement.
 #
 # Le seul acteur de bypass des trois rulesets est le type « Deploy keys »
 # (actor_type DeployKey) : un dépôt personnel refuse l'application
@@ -71,7 +73,7 @@ repo=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="${2:?}"; shift ;;
-    -h|--help) sed -n '2,66p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,68p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "github-settings.sh : option inconnue « $1 »" >&2; exit 2 ;;
   esac
   shift
@@ -84,16 +86,17 @@ done
 MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
 # Un nom ajouté à l'un des deux tableaux ne s'applique (relance de ce script)
 # qu'une fois son job présent dans le pipeline.yml de `develop` — la garde
-# ci-dessous saute les rulesets main et develop (étapes b et c) et sort en 4
-# sinon, et `main` est jugé comme `develop` (une branche de
+# ci-dessous saute le ruleset du tableau concerné (b pour main, c pour develop)
+# et sort en 4 sinon, et `main` est jugé comme `develop` (une branche de
 # release est coupée de `develop`). La Pipeline n'écoute que `push`, une PR
 # affiche les checks du run de sa branche source ; une branche coupée d'un
 # `develop` sans ce job (une `fix/*`, une branche Dependabot) ne le rapporte
 # jamais et sa PR attend « Expected » sans fin. Les PR ouvertes avant se mettent
 # à jour sur `develop` (`@dependabot rebase`).
 # `tools-audit-test` (#653) : absent du `develop` d'aujourd'hui, donc le script
-# n'applique ni le ruleset main ni le ruleset develop (garde ci-dessous, sortie 4
-# après les autres étapes) jusqu'à la fusion de la spec 0007.
+# n'applique pas le ruleset develop (garde ci-dessous, sortie 4 après les autres
+# étapes ; le ruleset main, dont les trois checks existent, est écrit) jusqu'à la
+# fusion de la spec 0007.
 DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test)
 
 # ---- garde : les checks requis sont des jobs du pipeline.yml de develop ------------
@@ -107,11 +110,15 @@ DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend
 # immédiat, avant tout appel d'écriture — sans fichier lu on ne sait rien juger, et
 # l'appel qui vient d'échouer dit le plus souvent que gh ou le réseau ne répond plus,
 # donc que les étapes suivantes échoueraient aussi. 4 = check absent : seules les
-# écritures des rulesets main et develop (étapes b et c, les seules à porter les
-# checks) sont sautées ; les autres étapes se déroulent — dont le contrôle des
-# secrets (étape k) que le README demande après une rotation, sans rapport avec
-# les checks — et le script sort en 4 à la fin, le message répété.
-rulesets_blocked=0
+# écritures des rulesets b (main) et c (develop), les seules à porter les checks,
+# sont sautées — un indicateur par ruleset : un check de MAIN_REQUIRED_CHECKS
+# absent ne saute que le ruleset main, un de DEVELOP_REQUIRED_CHECKS que le ruleset
+# develop ; les autres étapes se déroulent — dont le contrôle des secrets (étape k)
+# que le README demande après une rotation, sans rapport avec les checks — et le
+# script sort en 4 à la fin, le message répété.
+main_blocked=0
+develop_blocked=0
+skipped_text=""    # « le ruleset main (étape b) », etc. : ce que la garde n'a pas appliqué
 missing_report=""
 # Le YAML est lu par son indentation (jobs à 2 espaces sous `jobs:`), comme
 # tools/check-release-gates.sh, dont la règle 2 juge le fichier de l'arbre de travail.
@@ -128,11 +135,13 @@ pipeline_jobs() {
   '
 }
 
-# require_checks_in_develop : s'arrête (exit 3 ou 4) sans rien avoir écrit.
-# Lit le fichier dans $repo (la variable des écritures, résolue juste avant),
+# require_checks_in_develop : juge les checks requis sans rien écrire. S'arrête
+# en 3 (fichier illisible) ; sur un check absent, ne fait que lever l'indicateur
+# du ruleset concerné (main_blocked, develop_blocked) et préparer le message : le
+# script continue, et sort en 4 à la fin. Lit le fichier dans $repo (la variable des écritures, résolue juste avant),
 # branche `develop`, en contenu brut : sans l'en-tête Accept, l'API répond en JSON.
 require_checks_in_develop() {
-  local content jobs check missing=() where="$PIPELINE_PATH (branche develop de $repo)"
+  local content jobs check missing=() main_missing=0 develop_missing=0 where="$PIPELINE_PATH (branche develop de $repo)"
   if ! content="$(gh api -H 'Accept: application/vnd.github.raw' "$api/contents/$PIPELINE_PATH?ref=develop")"; then
     echo "github-settings.sh : la lecture de $where par l'API GitHub a échoué ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
     exit 3
@@ -147,20 +156,28 @@ require_checks_in_develop() {
     exit 3
   fi
   for check in "${MAIN_REQUIRED_CHECKS[@]}"; do
-    grep -qxF -- "$check" <<<"$jobs" || missing+=("$check (ruleset main)")
+    grep -qxF -- "$check" <<<"$jobs" || { missing+=("$check (ruleset main)"); main_missing=1; }
   done
   for check in "${DEVELOP_REQUIRED_CHECKS[@]}"; do
-    grep -qxF -- "$check" <<<"$jobs" || missing+=("$check (ruleset develop)")
+    grep -qxF -- "$check" <<<"$jobs" || { missing+=("$check (ruleset develop)"); develop_missing=1; }
   done
   if [ "${#missing[@]}" -gt 0 ]; then
-    rulesets_blocked=1
+    main_blocked=$main_missing
+    develop_blocked=$develop_missing
+    if [ "$main_missing" -eq 1 ] && [ "$develop_missing" -eq 1 ]; then
+      skipped_text="les rulesets main et develop (étapes b et c)"
+    elif [ "$main_missing" -eq 1 ]; then
+      skipped_text="le ruleset main (étape b)"
+    else
+      skipped_text="le ruleset develop (étape c)"
+    fi
     missing_report="$(
       echo "github-settings.sh : check(s) requis absent(s) du pipeline.yml de la branche develop de $repo :"
       printf '  - %s\n' "${missing[@]}"
       echo "Un check requis qui n'est pas un job du workflow de develop laisse TOUTE PR vers develop"
       echo "(Dependabot compris) bloquée sur « Expected » : la Pipeline ne tourne que sur push et une PR"
-      echo "affiche les checks du run de sa branche source. Les rulesets main et develop (étapes b et c)"
-      echo "ne sont PAS appliqués ; les autres étapes se déroulent, le script sort en 4 à la fin."
+      echo "affiche les checks du run de sa branche source."
+      echo "NON appliqué : $skipped_text. Les autres rulesets et étapes se déroulent, le script sort en 4 à la fin."
       echo "Relancer ce script après la fusion du job dans develop."
     )"
     printf '%s\n' "$missing_report" >&2
@@ -205,11 +222,20 @@ upsert_ruleset() {
   gh api "$api/rulesets/$id" --jq '"   enforcement=\(.enforcement) bypass=\([.bypass_actors[].actor_type] | join(",")) rules=\([.rules[].type] | join(","))"'
 }
 
-# upsert_checks_ruleset : upsert_ruleset, sauf si la garde a vu un check requis absent
-# de develop (rulesets_blocked) : rien n'est écrit, un check requis sans job
-# laisserait toute PR sur « Expected ». Les rulesets sans check (tags) ne passent pas par là.
+# upsert_checks_ruleset <main|develop> <nom> <json> : upsert_ruleset, sauf si la
+# garde a vu un check requis de CE ruleset absent de develop (main_blocked,
+# develop_blocked) : rien n'est écrit, un check requis sans job laisserait toute PR
+# sur « Expected ». L'autre ruleset n'est pas touché par ce saut. Les rulesets sans
+# check (tags) ne passent pas par là.
 upsert_checks_ruleset() {
-  if [ "$rulesets_blocked" -eq 1 ]; then
+  local scope="$1" blocked=0
+  shift
+  case "$scope" in
+    main) blocked=$main_blocked ;;
+    develop) blocked=$develop_blocked ;;
+    *) echo "github-settings.sh : upsert_checks_ruleset : périmètre « $scope » inconnu" >&2; exit 2 ;;
+  esac
+  if [ "$blocked" -eq 1 ]; then
     warn "ruleset « $1 » NON appliqué : check requis absent de develop (voir plus haut)"
     return 0
   fi
@@ -227,7 +253,7 @@ checks_rule() {
 }
 
 step "b. Ruleset main — PR en commit de merge, préprod verte requise, ni suppression ni force-push"
-upsert_checks_ruleset "main — release par PR" "$(cat <<JSON
+upsert_checks_ruleset main "main — release par PR" "$(cat <<JSON
 {"name":"main — release par PR","target":"branch","enforcement":"active",
  "bypass_actors":$bypass,
  "conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}},
@@ -236,7 +262,7 @@ JSON
 )"
 
 step "c. Ruleset develop — PR obligatoire, phase 1 verte requise"
-upsert_checks_ruleset "develop — PR et phase 1" "$(cat <<JSON
+upsert_checks_ruleset develop "develop — PR et phase 1" "$(cat <<JSON
 {"name":"develop — PR et phase 1","target":"branch","enforcement":"active",
  "bypass_actors":$bypass,
  "conditions":{"ref_name":{"include":["refs/heads/develop"],"exclude":[]}},
@@ -385,9 +411,9 @@ for app in actions dependabot; do
   fi
 done
 
-if [ "$rulesets_blocked" -eq 1 ]; then
+if [ "$main_blocked" -eq 1 ] || [ "$develop_blocked" -eq 1 ]; then
   # Jamais un succès silencieux : les manquants sont répétés, sortie en 4.
-  printf '\nTerminé, SAUF les rulesets main et develop (étapes b et c), non appliqués.\n' >&2
+  printf '\nTerminé, SAUF %s, non appliqué(s).\n' "$skipped_text" >&2
   printf '%s\n' "$missing_report" >&2
   exit 4
 fi
