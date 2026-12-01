@@ -101,7 +101,7 @@ pr_rule='{"type":"pull_request","parameters":{"required_approving_review_count":
 # MAIN_REQUIRED_CHECKS — rouge mais non requis, il laisserait fusionner la PR
 # de release, et `deploy-prod` refuserait après l'avancée de `main`.
 MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
-DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests)
+DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test)
 
 # checks_rule <contexte>…  — les checks GitHub Actions portent l'id de l'app 15368.
 checks_rule() {
