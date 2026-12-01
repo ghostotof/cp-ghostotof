@@ -167,7 +167,15 @@ require_checks_in_develop() {
   fi
 }
 
-[ -n "$repo" ] || repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+# Sans --repo : le dépôt courant, que `gh repo view` doit rendre. Un échec ou une
+# sortie vide arrête tout (3) avant la première lecture ni écriture : le script
+# lirait sinon `repos//contents/...` et écrirait sur `repos/`.
+if [ -z "$repo" ]; then
+  if ! repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || [ -z "$repo" ]; then
+    echo "github-settings.sh : le dépôt courant est introuvable (gh repo view a échoué ou rien rendu) ; passer --repo owner/name. Rien n'a été appliqué." >&2
+    exit 3
+  fi
+fi
 api="repos/$repo"
 require_checks_in_develop
 

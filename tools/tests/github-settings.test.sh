@@ -50,6 +50,12 @@ SH
 cat >"$BIN/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_LOG_DIR/gh.log"
+# `gh repo view …` : le dépôt courant (FAKE_REPO_VIEW), vide ou en échec à la demande.
+if [ "${1:-}" = repo ] && [ "${2:-}" = view ]; then
+  [ "${FAKE_REPO_VIEW_FAIL:-0}" = 1 ] && { echo "gh: could not determine the repository (faux gh)" >&2; exit 1; }
+  [ -n "${FAKE_REPO_VIEW:-}" ] && printf '%s\n' "$FAKE_REPO_VIEW"
+  exit 0
+fi
 raw=0 contents=0 stdin=0
 prev=""
 for arg in "$@"; do
@@ -96,15 +102,19 @@ workflow "$TMP/all.yml" $main_checks $develop_checks
 LOGS="$TMP/logs"
 repo_arg=faux/depot
 # run_case <fichier workflow> [VAR=valeur…] : lance le script sous les faux
-# binaires ; code dans $code, sortie dans $TMP/out, journaux dans $LOGS.
+# binaires ; code dans $code, sortie standard dans $TMP/stdout, erreur standard
+# dans $TMP/stderr, les deux (stdout puis stderr) dans $TMP/out, journaux dans
+# $LOGS. `repo_arg` vide : aucun `--repo` (le script interroge `gh repo view`).
 run_case() {
-  local workflow_file="$1"
+  local workflow_file="$1" repo_opts=()
   shift
+  [ -z "$repo_arg" ] || repo_opts=(--repo "$repo_arg")
   rm -rf "$LOGS"
   mkdir -p "$LOGS"
   code=0
   env PATH="$BIN:$PATH" FAKE_LOG_DIR="$LOGS" FAKE_PIPELINE="$workflow_file" "$@" \
-    bash "$SCRIPT" --repo "$repo_arg" >"$TMP/out" 2>&1 || code=$?
+    bash "$SCRIPT" ${repo_opts[@]+"${repo_opts[@]}"} >"$TMP/stdout" 2>"$TMP/stderr" || code=$?
+  cat "$TMP/stdout" "$TMP/stderr" >"$TMP/out"
 }
 writes_seen()  { [ -f "$LOGS/gh.log" ] && grep -qE -- '-X (PATCH|PUT|POST|DELETE)' "$LOGS/gh.log"; }
 # ruleset_written <début du nom> : le corps d'un ruleset de ce nom a été envoyé (PUT/POST).
@@ -159,6 +169,28 @@ if [ "$code" -eq 0 ] && grep -qF -- "$fork_get" "$LOGS/gh.log" && ! grep -qF 'fa
 else
   fail "--repo un/fork : lecture et écritures sur le même dépôt" "code $code : $(head -c 600 "$LOGS/gh.log")"
 fi
+repo_arg=faux/depot
+
+# --- 1 ter. sans --repo : le dépôt courant, rendu par `gh repo view`, sert aux deux ------
+repo_arg=""
+run_case "$TMP/all.yml" FAKE_REPO_VIEW=un/courant
+current_get="repos/un/courant/contents/.github/workflows/pipeline.yml?ref=develop"
+if [ "$code" -eq 0 ] && gh_called "repo view" && grep -qF -- "$current_get" "$LOGS/gh.log" \
+   && ! grep -qF 'faux/depot' "$LOGS/gh.log" && ! grep -qF 'repos//' "$LOGS/gh.log" && gh_called "-X PATCH repos/un/courant" && writes_seen; then
+  pass "sans --repo : la lecture vise repos/un/courant/contents/...?ref=develop, les écritures aussi"
+else
+  fail "sans --repo : lecture et écritures sur le dépôt rendu par gh repo view" "code $code : $(head -c 600 "$LOGS/gh.log")"
+fi
+
+# --- 1 quater. sans --repo, dépôt courant introuvable : arrêt (3) avant toute écriture -----
+for variant in "FAKE_REPO_VIEW=" "FAKE_REPO_VIEW_FAIL=1"; do
+  run_case "$TMP/all.yml" "$variant"
+  if [ "$code" -eq 3 ] && out_has "dépôt courant" && [ "$(gh_calls)" -eq 1 ] && ! writes_seen && ! grep -qF 'contents' "$LOGS/gh.log"; then
+    pass "sans --repo, $variant : code 3, message clair, gh repo view est le seul appel, aucune lecture ni écriture"
+  else
+    fail "sans --repo, $variant : code 3, message clair, aucun appel d'écriture" "code $code : $(head -c 400 "$TMP/out") | $(head -c 300 "$LOGS/gh.log" 2>/dev/null)"
+  fi
+done
 repo_arg=faux/depot
 
 # --- 2. un check de develop absent : arrêt avant toute écriture -----------------
