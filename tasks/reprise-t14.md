@@ -23,10 +23,20 @@
   rejoue chaque suite sous un environnement git hostile (249 s en local) alors que l'audit n'appelle pas git. Estimation
   CI après correction : ~20 min, contre un plafond de 10 ; retirer la seule l. 452 laisserait ~15 min. Décision à
   l'utilisateur : ne rien retirer ni relever sans lui.
-- **Prochaine action** : série 22 (agent sonnet/high) — rendre déterministe le cas SIGPIPE ignoré (rouge vérifié en
-  local), corriger le faux curl, écrire l'invariant ; relecture de son diff ; push ; puis **pause** sur la question 13
-  si la Pipeline ne peut pas passer sous 10 min. Fusion, fermeture de #653 et `gh run watch` de la mère : après la
-  décision. **S'arrêter avant L3.**
+- **Série 22 faite** (`cce057b2`, agent) : `pb_run` sous `trap '' PIPE`, faux curl `big`/`big-ascii` en `2>/dev/null`,
+  invariant dans `outillage-smoke.md`. Vérifié par le fil principal sur la tête : `audit-prod.test.sh` sous
+  `trap '' PIPE` 542 `ok`, 0 FAIL, sortie 0, 186 s. **Poussée** ; Pipeline **46552253091** lancée sur `cce057b2`
+  (mesure de `tools-tests` en cours ; `cancel-in-progress` : ne rien pousser avant la fin du job).
+- **Série 22 relue** (`/code-review medium diff 6d89885b...HEAD`) : ni critique, ni haut, ni moyen. **Un faible à risque
+  réel**, introduit par la série : les `2>/dev/null` du faux cachent aussi ses vraies pannes (`yes` absent : sortie de
+  36 octets, cas vert) ; les cas `big`/`big-ascii` n'ont qu'un plafond. Nits : commentaire « SIGPIPE » faux (le vrai
+  curl ignore SIGPIPE, sort en 23 et écrit `curl: (23)` sous `-sS`, audit l. 490/499 et test l. 1136) ; `exit $?` du
+  faux à remplacer par `exit 23` ; règle trop générale (l. 100/108 et 1236 ne la suivent pas, sans assertion de
+  stderr) ; `env --default-signal=PIPE` rétablit un signal ignoré (bash non) ; « here and locally » ambigu.
+- **Prochaine action** : micro-série 23 (agent sonnet/high) — plancher ≥ 65 000 octets sur `big`/`big-ascii` (rouge
+  vérifié avec un faux cassé), `exit 23`, commentaires corrigés, règle précisée ; relecture de son diff ; push **après
+  la fin de `tools-tests`** de 46552253091 ; puis **pause** sur la question 13 si le job ne passe pas sous 10 min.
+  Fusion, fermeture de #653 et `gh run watch` de la mère : après la décision. **S'arrêter avant L3.**
 
 ## Pause pour redémarrage (2026-11-30)
 
