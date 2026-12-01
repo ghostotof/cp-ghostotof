@@ -23,7 +23,8 @@ expect() {
   local label="$1" want_code="$2" want_text="$3"
   shift 3
   local code=0
-  "$SCRIPT" "$@" >"$TMP/out" 2>&1 || code=$?
+  # EXPECT_SCRIPT : un autre script que le vrai (une copie altérée, cas « parcours interrompu »).
+  "${EXPECT_SCRIPT:-$SCRIPT}" "$@" >"$TMP/out" 2>&1 || code=$?
   if [ "$code" -ne "$want_code" ]; then
     fail "$label" "code $code au lieu de $want_code : $(cat "$TMP/out")"
   elif [ -n "$want_text" ] && ! grep -qF -- "$want_text" "$TMP/out"; then
@@ -302,6 +303,26 @@ if grep -q "absent des ancêtres" "$TMP/out"; then
 else
   pass "règle 5 : un check sans job n'est pas doublé"
 fi
+
+# --- Un parcours des ancêtres qui échoue garde le code de son échec (#792) -----
+# Une copie du script dont `ancestors_of` échoue pour une racine donnée, avec un
+# code que ni 1 (les écarts) ni 2 (usage, lecture) ne peut confondre : le script
+# doit sortir avec CE code, jamais un code générique, et le message le nomme.
+# Le `set -u` fatal d'un vrai parcours sort en 1 (mesuré, bash 5.2) : limite
+# acceptée, dite dans l'en-tête du script.
+sed '/^ancestors_of() {$/a\  [ "$1" != deploy-prod ] || return 7' "$SCRIPT" >"$TMP/fail-prod.sh"
+must_differ "$TMP/fail-prod.sh" "$SCRIPT"
+chmod +x "$TMP/fail-prod.sh"
+EXPECT_SCRIPT="$TMP/fail-prod.sh" expect "parcours de deploy-prod interrompu : code 7 conservé" 7 \
+  "Parcours des ancêtres de deploy-prod interrompu : lecture impossible (code 7, celui de l'échec)." \
+  "$TMP/ok.yml" "$TMP/ok.sh"
+
+sed '/^ancestors_of() {$/a\  [ "$1" != rollback-preprod ] || return 9' "$SCRIPT" >"$TMP/fail-rollback.sh"
+must_differ "$TMP/fail-rollback.sh" "$SCRIPT"
+chmod +x "$TMP/fail-rollback.sh"
+EXPECT_SCRIPT="$TMP/fail-rollback.sh" expect "parcours de rollback-preprod interrompu : code 9 conservé" 9 \
+  "Parcours des ancêtres de rollback-preprod interrompu : lecture impossible (code 9, celui de l'échec)." \
+  "$TMP/ok.yml" "$TMP/ok.sh"
 
 # --- Les fichiers réels du dépôt ----------------------------------------------
 ROOT="$(cd "$(dirname "$SCRIPT")/.." && pwd)"

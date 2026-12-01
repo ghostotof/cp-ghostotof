@@ -59,7 +59,12 @@
 # Usage :  tools/check-release-gates.sh [<pipeline.yml> <github-settings.sh>]
 #          (sans argument : les fichiers du dépôt)
 # Sortie : 0 si cohérent, 1 en listant chaque écart, 2 sur erreur d'usage ou
-#          de lecture.
+#          de lecture ; un parcours des ancêtres interrompu sort avec le code
+#          de son échec, conservé (le message le répète). Raison, comme le trap
+#          EXIT de github-settings.sh : l'échec réel est l'information urgente,
+#          un code générique le masquerait. Limite acceptée : une erreur `set -u`
+#          dans le parcours sort en 1, le code des écarts (mesuré, bash 5.2) ; le
+#          message « Parcours … interrompu » lève l'ambiguïté.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -202,11 +207,12 @@ ancestors_of() {
 
 # ---- règle 1 : les sondes hors des ancêtres du rollback ------------------------
 # Capturé d'abord, sans substitution de processus (`< <(…)`), dont le code de
-# sortie se perd : une erreur fatale du parcours (`set -u`) sort ici en 2. Le
-# `|| exit 2` éteint `set -e` dans la fonction : une commande ordinaire qui y
-# échouerait passerait inaperçue, d'où une fonction sans commande faillible.
+# sortie se perd : un échec du parcours sort ici avec son propre code, conservé
+# (une erreur `set -u` sort en 1, voir l'en-tête). Le `||` éteint `set -e` dans la
+# fonction : une commande ordinaire qui y échouerait passerait inaperçue, d'où
+# une fonction sans commande faillible.
 rollback_ancestors="$(ancestors_of "$ROLLBACK_JOB")" ||
-  { echo "Parcours des ancêtres de $ROLLBACK_JOB interrompu : lecture impossible." >&2; exit 2; }
+  { status=$?; echo "Parcours des ancêtres de $ROLLBACK_JOB interrompu : lecture impossible (code $status, celui de l'échec)." >&2; exit "$status"; }
 declare -A ancestor=()
 while read -r job; do
   [ -n "$job" ] || continue
@@ -258,8 +264,9 @@ done
 # root_ancestor["<racine> <job>"] : le job est un ancêtre de cette racine (règle 5).
 declare -A release_roots=() root_ancestor=()
 for root in "$VERSION_JOB" "$PROD_JOB"; do
+  # Même règle que pour le rollback : le code de l'échec est conservé.
   root_ancestors="$(ancestors_of "$root")" ||
-    { echo "Parcours des ancêtres de $root interrompu : lecture impossible." >&2; exit 2; }
+    { status=$?; echo "Parcours des ancêtres de $root interrompu : lecture impossible (code $status, celui de l'échec)." >&2; exit "$status"; }
   while read -r job; do
     [ -n "$job" ] || continue
     release_roots["$job"]="${release_roots[$job]:+${release_roots[$job]}, }$root"
