@@ -166,13 +166,34 @@ for f in client-id name redirect-uris; do
   # pré-contrôle par un tube, n'est jamais lu en entier. `dd` plutôt que
   # `head -c` : iflag=nofollow refuse un lien posé entre le pré-contrôle et la
   # copie (head le suivrait) ; fullblock lit jusqu'à 4097 octets même par
-  # morceaux. GNU coreutils (Debian, runner Ubuntu). --foreground : timeout
-  # reste dans le groupe du terminal, donc un Ctrl-C atteint dd et arrête le
-  # script aussitôt (sans lui, timeout s'isole dans son propre groupe : le
-  # signal attend les 5 s, puis la copie passe pour impossible) ; dd n'a pas
-  # d'enfant, que --foreground laisserait hors délai.
+  # morceaux. Les coreutils GNU (Debian) et uutils (runner ubuntu-26.04, où les
+  # cas `nofollow` passent) acceptent ces options. --foreground : timeout reste
+  # dans le groupe du terminal, donc un Ctrl-C atteint dd et arrête le script
+  # aussitôt (sans lui, timeout s'isole dans son propre groupe : le signal attend
+  # les 5 s, puis la copie passe pour impossible) ; dd n'a pas d'enfant, que
+  # --foreground laisserait hors délai.
+  # Le signal ne se lit PAS dans le code de sortie de timeout : GNU timeout se
+  # renvoie le signal (bash meurt avec lui), mais celui d'uutils le relaie à dd,
+  # attend, puis sort par un code numérique (128 + n) sans se le renvoyer ; bash
+  # croit alors le signal traité et le script conclurait à une « copie
+  # impossible » (statut 2). Les traps notent donc le signal reçu pendant la
+  # copie ; il est renvoyé au script une fois les dispositions rétablies. Un
+  # signal ignoré à l'entrée du script ne se piège pas (bash l'interdit) : ces
+  # traps y sont sans effet, rien n'est noté, la copie suit son cours comme avant.
+  got_signal=""
+  trap 'got_signal=INT' INT
+  trap 'got_signal=TERM' TERM
+  trap 'got_signal=HUP' HUP
+  copy_status=0
   timeout --foreground 5 dd if="$SRC/$f" of="$dir/values/$f" bs=4097 count=1 iflag=nofollow,fullblock status=none 2> /dev/null \
-    || refuse "copie impossible : $SRC/$f."
+    || copy_status=$?
+  trap - INT TERM HUP
+  # Disposition par défaut rétablie : le script meurt du signal reçu (le trap
+  # EXIT efface « $dir »), sans « copie impossible » ni appel à kubectl.
+  if [ -n "$got_signal" ]; then
+    kill -s "$got_signal" "$$"
+  fi
+  [ "$copy_status" -eq 0 ] || refuse "copie impossible : $SRC/$f."
   # Fichier ordinaire (ni lien symbolique, ni autre), non vide, d'au plus 4 Kio :
   # un lien pourrait pointer hors du dossier, un fichier énorme remplirait la
   # ConfigMap (1 Mio max côté API) ou le journal du Job.

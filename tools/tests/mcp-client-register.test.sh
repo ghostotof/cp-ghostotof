@@ -230,6 +230,7 @@ run_case() {
   local ns="$1" dir="$2"
   shift 2
   reset_case
+  last_run=plain
   status=0
   env PATH="$TMP/bin:$PATH" "$@" \
     bash "$TMP/tools/mcp-client-register.sh" "$ns" "$dir" \
@@ -240,8 +241,20 @@ calls() { cat "$FAKE_DIR/calls"; }
 count() { calls | grep -cE -- "$1" || true; }
 
 # check <nom> <commande…> : réussit si la commande réussit.
+# Le détail d'un échec suit le dernier cas lancé : pour un cas signal_run,
+# $TMP/out est un reste d'un cas précédent, le stderr réel est dans
+# $FAKE_DIR/stderr et la durée entre le signal et la sortie dans $FAKE_DIR/elapsed.
+last_run=plain
+failure_detail() {
+  if [ "$last_run" = signal ]; then
+    printf 'stderr : %s ; durée après le signal : %s s' \
+      "$(head -c 300 "$FAKE_DIR/stderr" 2> /dev/null)" "$(cat "$FAKE_DIR/elapsed" 2> /dev/null || echo '?')"
+  else
+    printf 'sortie : %s' "$(head -c 300 "$TMP/out")"
+  fi
+}
 check() {
-  if "${@:2}"; then pass "$1"; else fail "$1" "statut $status ; appels : $(calls | tr '\n' '|') ; sortie : $(head -c 300 "$TMP/out")"; fi
+  if "${@:2}"; then pass "$1"; else fail "$1" "statut $status ; appels : $(calls | tr '\n' '|') ; $(failure_detail)"; fi
 }
 refused_before_kubectl() { [ "$status" -eq 2 ] && [ ! -s "$FAKE_DIR/calls" ]; }
 every_call_has_context() { [ ! -s "$FAKE_DIR/noctx" ]; }
@@ -635,6 +648,7 @@ signal_run() {
   local marker="$1"
   shift
   reset_case
+  last_run=signal
   status="$(env PATH="$TMP/bin:$PATH" "$@" TMP_SCRIPT="$TMP/tools/mcp-client-register.sh" VALUES="$VALUES" MARK="$marker" SIG="$sig" HANGUP_TTY="$tty" BROKEN_PIPE="$pipe" PIPE_STDOUT="$pipe_out" MARK2="$mark2" \
     python3 -I - <<'PY2'
 import os, pty, signal, subprocess, time
@@ -752,6 +766,54 @@ copy_interrupted() {
     && [ ! -s "$FAKE_DIR/calls" ]
 }
 check "Ctrl-C pendant la copie (dd bloqué) : arrêt immédiat, ni « copie impossible » ni appel kubectl" copy_interrupted
+
+# Même cas avec un `timeout` à la uutils (coreutils par défaut du runner
+# ubuntu-26.04) : sur SIGINT/SIGTERM/SIGHUP reçu, il le relaie à l'enfant, attend,
+# puis sort par un code NUMÉRIQUE (128 + n) sans se renvoyer le signal, là où GNU
+# timeout se tue du même signal. Le shell voit alors son enfant sortir
+# normalement. En python3 -I (gestionnaires de signal, subprocess) plutôt qu'en
+# sh : un `&` non interactif y mettrait SIGINT en ignoré chez l'enfant.
+mkdir -p "$TMP/uutils"
+cat > "$TMP/uutils/timeout.py" <<'PYTIMEOUT'
+import signal, subprocess, sys
+args = sys.argv[1:]
+while args and args[0].startswith("-"):  # --foreground
+    args.pop(0)
+args.pop(0)  # la durée
+child = subprocess.Popen(args)
+received = []
+def relay(num, _frame):
+    received.append(num)
+    child.send_signal(num)
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, relay)
+status = child.wait()
+# Sortie numérique, jamais un signal renvoyé à soi-même.
+sys.exit(128 + received[0] if received else status)
+PYTIMEOUT
+printf '#!/bin/sh\nexec python3 -I "%s/timeout.py" "$@"\n' "$TMP/uutils" > "$TMP/uutils/timeout"
+chmod +x "$TMP/uutils/timeout"
+signal_run dd-started PATH="$TMP/uutils:$TMP/slowdd:$TMP/bin:$PATH"
+check "Ctrl-C pendant la copie, timeout à la uutils : arrêt immédiat, ni « copie impossible » ni appel kubectl" copy_interrupted
+
+# Le temporaire du script est effacé dans ce chemin aussi (trap EXIT) : TMPDIR
+# dédié, vide une fois le script mort du signal.
+mkdir -p "$TMP/uutils-tmp"
+signal_run dd-started TMPDIR="$TMP/uutils-tmp" PATH="$TMP/uutils:$TMP/slowdd:$TMP/bin:$PATH"
+copy_interrupted_cleaned() { copy_interrupted && [ -z "$(ls -A "$TMP/uutils-tmp")" ]; }
+check "Ctrl-C pendant la copie, timeout à la uutils : répertoire temporaire effacé" copy_interrupted_cleaned
+
+# SIGINT ignoré à l'entrée (script lancé en arrière-plan par un shell non
+# interactif) : bash ne peut pas le piéger, les traps de la copie sont sans effet
+# et la copie va à son terme, comme avant. (Un Ctrl-C ne atteint pas un travail
+# d'arrière-plan : aucun signal n'est envoyé ici.)
+trap '' INT
+run_case preprod "$VALUES"
+trap - INT
+copy_with_int_ignored() {
+  [ "$status" -eq 0 ] && ! grep -qF 'copie impossible' "$TMP/out" && [ "$(count 'RUNJOB')" -ge 1 ]
+}
+check "SIGINT ignoré à l'entrée : la copie se poursuit, le Job est lancé" copy_with_int_ignored
 
 # --- Série 8 (S7-4) : Ctrl-C pendant le `create`, ConfigMap encore introuvable ---
 # La requête peut être traitée après coup : la commande de suppression est
