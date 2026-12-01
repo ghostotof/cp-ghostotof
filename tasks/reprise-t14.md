@@ -45,6 +45,14 @@
 - **Série 23 faite** (`7fb8a79f`, agent) : plancher ≥ 65 000 octets sur `big`/`big-ascii` (rouge vérifié : faux cassé,
   `taille=36`, FAIL), faux curl en `exit 23`, commentaires corrigés, règle précisée. 542 ok en normal et sous
   `trap '' PIPE` ; shellcheck (options de la Pipeline) et check-claude-rules : 0.
+- **Série 24 faite** (`89bdace1`, agent) : traps INT/TERM/HUP qui notent le signal autour de la copie, puis
+  `trap -` et `kill -s <SIG> "$$"` (indépendant du code de sortie de `timeout`) ; faux `timeout` à la uutils (rouge
+  vérifié : statut 2, « copie impossible », 0,01 s, le symptôme de la CI) ; cas dossier temporaire effacé et SIGINT ignoré
+  à l'entrée ; `check` montre le vrai stderr et la durée d'un cas signal. `mcp-client-register.test.sh` 108 ok,
+  `run-job.test.sh` 76 ok, `git-config-isolation.test.sh` 28 ok, shellcheck et check-claude-rules 0. Doute écrit :
+  SIGINT ignoré à l'entrée + signal reçu, GNU `timeout` donne déjà « copie impossible » (antérieur, fail-closed).
+- **Prochaine action (remplace la suivante)** : relecture des séries 23 et 24 (`diff 5b8615b3...HEAD`) ; push ;
+  Pipeline ; pause sur la question 13 si `tools-tests` dépasse 10 min.
 - **Prochaine action** : série 24 (agent sonnet/high) — `mcp-client-register.sh` s'arrête sur le signal quel que soit
   `timeout` (GNU ou uutils), test déterministe avec un faux `timeout` à la uutils (rouge vérifié), message « sortie » de
   `signal_run` corrigé ; relecture des séries 23 et 24 (`diff 5b8615b3...HEAD`) ; push ; Pipeline ; puis **pause** sur
