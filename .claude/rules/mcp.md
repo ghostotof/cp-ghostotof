@@ -8,7 +8,7 @@ paths:
 
 # Backend — `Mcp` (the MCP server)
 
-> Decisions: `docs/adr/0006-serveur-mcp.md`; spec `.claude/specs/0007-mcp-server.md` (issue #379). Vocabulary:
+> Decisions: `docs/adr/0006-serveur-mcp.md`; spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md` (issue #379). Vocabulary:
 > `CONTEXT.md`, « Accès MCP ». Since #673 this file keeps only part of the MCP rules, see the
 > index below. The index of every rule is at the top of `.claude/CLAUDE.md`.
 
@@ -410,5 +410,5 @@ paths:
   **kept at 2 by decision** (#675, 2026-10-21) once `listen` is refused, as defence in depth — one IP never holds
   more than two workers of a pod, whatever a request becomes (a slow tool, a future stream). A shared egress IP
   (hosted connectors: claude.ai and ChatGPT call from shared IPs, so their users could throttle one another) meets
-  the `mcp` zone first: measured after phase 1's release (#673, point 2, release checklist in `tasks/todo.md`), and
+  the `mcp` zone first: measured after phase 1's release (#673, point 2, release checklist in `.claude/specs/archive/2026-12-01-0007-mcp-server/tasks/todo.md`), and
   both bounds again against the real clients in phase 2 (`.claude/rules/deploiement-nginx.md`).

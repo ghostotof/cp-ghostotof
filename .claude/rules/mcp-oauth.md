@@ -19,7 +19,7 @@ paths:
 # Backend — `Mcp/Connection` (the OAuth 2.1 authorization server, phase 2)
 
 > Decisions: `docs/adr/0006-serveur-mcp.md`, D3 (amended 2026-10-22 and 2026-10-23) and D4; spec
-> `.claude/specs/0007-mcp-server.md`, « Connexion MCP et serveur d'autorisation (phase 2) » (issue #647).
+> `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`, « Connexion MCP et serveur d'autorisation (phase 2) » (issue #647).
 > Split out of `.claude/rules/mcp.md` from the start (its 31 KB plus this would have neared
 > `tools/check-claude-rules.sh`'s 50 000 bytes, and #648 to #652 add to it). Vocabulary:
 > `CONTEXT.md`, « Accès MCP » (**connexion MCP**, **client MCP**). The index of every rule is at the top

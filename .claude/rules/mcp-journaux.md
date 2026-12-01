@@ -8,7 +8,7 @@ paths:
 # Backend — `Mcp`: the SDK's channel, the call log and the session key on the `cache` channel
 
 > Split out of `.claude/rules/mcp.md` (#673), whose index lists every MCP rule. Decisions: `docs/adr/0006-serveur-mcp.md`;
-> spec `.claude/specs/0007-mcp-server.md`. The index of every rule is at the top of `.claude/CLAUDE.md`.
+> spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`. The index of every rule is at the top of `.claude/CLAUDE.md`.
 
 - **The SDK's `mcp` channel is capped and bounded** (#643, security reviews of #640 and #642). McpBundle tags
   every SDK service on `mcp`, hard-coded: at `info`/`debug` it wrote the raw JSON-RPC message (« Received message

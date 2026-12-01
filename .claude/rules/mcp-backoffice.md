@@ -12,7 +12,7 @@ paths:
 
 # Backend and frontend — `Mcp/Connection`: the backoffice of MCP clients and connections (#652)
 
-> Decisions: `docs/adr/0006-serveur-mcp.md`; spec `.claude/specs/0007-mcp-server.md`, phase 2 (issue #652: the
+> Decisions: `docs/adr/0006-serveur-mcp.md`; spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`, phase 2 (issue #652: the
 > list of every connection, the CRUD of pre-registered clients, `ROLE_SUPER` only). Vocabulary: `CONTEXT.md`,
 > « Accès MCP » (« Client pré-enregistré », « Suppression d'un client MCP »). The index of every MCP rule is at the
 > top of `.claude/rules/mcp.md`, the index of every rule at the top of `.claude/CLAUDE.md`. The audit events are

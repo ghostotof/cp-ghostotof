@@ -35,7 +35,7 @@ paths:
 
 # Backend — `Mcp/Connection`: rotation, replay and token revocation, judged under the connection's lock (#649)
 
-> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D6; spec `.claude/specs/0007-mcp-server.md`, phase 2
+> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D6; spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`, phase 2
 > (issue #649, tasks 3, 4 and 6). Split out of `.claude/rules/mcp-oauth-cycle-de-vie.md` by #732 (49 422
 > bytes, 578 short of `tools/check-claude-rules.sh`'s 50 000; procedure of #605), its text moved verbatim.
 > That rule keeps the durations, the expiry, the revocation and its cause, the superseding grant and the

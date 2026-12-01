@@ -11,7 +11,7 @@ paths:
 # Backend — `Mcp`: the prompt and the D8 guard
 
 > Split out of `.claude/rules/mcp.md` (#673), whose index lists every MCP rule. Decisions: `docs/adr/0006-serveur-mcp.md`;
-> spec `.claude/specs/0007-mcp-server.md`. The index of every rule is at the top of `.claude/CLAUDE.md`.
+> spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`. The index of every rule is at the top of `.claude/CLAUDE.md`.
 
 - **The prompt** (#642): `Presentation/Prompt/PresentForRolePrompt`, `present_for_role(role, locale)`,
   one user message in French or English — instructions (rely on the tools only, cite the tool behind each

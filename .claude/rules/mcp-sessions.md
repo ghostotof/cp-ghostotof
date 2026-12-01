@@ -19,7 +19,7 @@ paths:
 > its « Sessions » bullet moved here word for word, then amended by the same issue (an oversized session's id does not
 > exist; the bound on the queued answer removed, the binding kept as defence in depth); `mcp.md` keeps everything
 > else and its index lists every MCP rule. Decisions:
-> `docs/adr/0006-serveur-mcp.md`, `docs/adr/0005-etat-hors-du-pod.md`; spec `.claude/specs/0007-mcp-server.md`. The
+> `docs/adr/0006-serveur-mcp.md`, `docs/adr/0005-etat-hors-du-pod.md`; spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`. The
 > index of every rule is at the top of `.claude/CLAUDE.md`.
 
 - **Sessions** live in the DBAL pool `cache.mcp_sessions` (`cache.yaml`, table `cache_items`; lifetime written

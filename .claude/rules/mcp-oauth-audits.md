@@ -16,7 +16,7 @@ paths:
 
 # Backend — `Mcp/Connection`: the refusal audits `mcp-access-token-refused` and `mcp-grant-refused` (#649, #725, #726)
 
-> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D6; spec `.claude/specs/0007-mcp-server.md`, phase 2 (issue
+> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D6; spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`, phase 2 (issue
 > #649, task 8: a known access token refused; issue #725: every refusal of an authentic grant at the token endpoint;
 > issue #726: the unproven replay). Split out of `.claude/rules/mcp-oauth-cycle-de-vie.md` by #726 (49 035 bytes,
 > past which the ten corrections of its task 9 would have pushed `tools/check-claude-rules.sh`'s 50 000 bytes), its

@@ -18,7 +18,7 @@ paths:
 
 # Backend — `Mcp/Connection`: lifetime of a connection and its tokens (#649)
 
-> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D6; spec `.claude/specs/0007-mcp-server.md`, phase 2 (issue
+> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D6; spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`, phase 2 (issue
 > #649: lifetimes, rotation, reuse, expiry, purge). Split out of `.claude/rules/mcp-oauth.md` from the start
 > (34 KB, which #649 to #652 would push past `tools/check-claude-rules.sh`'s 50 000 bytes); that rule keeps the
 > authorization server itself and points here. Vocabulary: `CONTEXT.md`, « Accès MCP ». The index of every rule
