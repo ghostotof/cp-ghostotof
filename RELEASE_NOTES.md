@@ -38,8 +38,9 @@ montées de dépendances.
     par son document prend la place.
 - **Page « Brancher votre assistant » et politique de confidentialité** (#653) : la page explique en français et
   en anglais la connexion au palier de confiance, client par client. La politique de confidentialité décrit les
-  connexions MCP, leurs destinataires et les transferts réels : elle ne dit plus « aucun transfert hors de
-  l'Union européenne ».
+  connexions MCP et leurs destinataires : le site ne transfère toujours aucune donnée personnelle hors de
+  l'Union européenne, mais le client MCP que la personne connecte, et son fournisseur d'IA, reçoivent le corpus
+  nominatif qu'elle demande, sous leur propre responsabilité.
 - **Réserve connue** : le palier de confiance n'est pas ouvert depuis ChatGPT tant que l'authentification
   `private_key_jwt` n'est pas prise en charge. ChatGPT garde l'accès sans connexion.
 - **Préprod** (#653) : les chemins machine `/api/mcp`, `/api/oauth/token` et `/api/oauth/revoke` y sont servis sans
@@ -86,7 +87,7 @@ montées de dépendances.
   défi Bearer exact). Nouvelle bibliothèque `tools/lib/smoke-http.sh`, nouveau smoke
   `tools/smoke-dead-session-cookie.sh`, `tools/smoke-mcp.sh` étendu.
 - **Dependabot** : il n'ouvre plus de montée pour `symfony/ai-*`, `symfony/mcp-*` et `mcp/*`, épinglés en version
-  exacte : une montée y est un acte délibéré (#764).
+  exacte : une montée y est un acte délibéré (#731 ; réévaluation suivie dans #764).
 
 ## Dépendances
 
