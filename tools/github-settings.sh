@@ -106,6 +106,7 @@ PIPELINE_PATH=.github/workflows/pipeline.yml
 # pipeline_jobs : les noms de jobs d'un pipeline.yml lu sur l'entrée standard.
 pipeline_jobs() {
   awk '
+    { sub(/\r$/, "") }  # un fichier en CRLF : le \r ne fait pas partie du nom
     /^jobs:[[:space:]]*(#.*)?$/ { in_jobs = 1; next }
     /^[^[:space:]#]/ { in_jobs = 0; next }
     !in_jobs { next }

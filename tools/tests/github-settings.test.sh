@@ -211,6 +211,22 @@ else
   fail "nom cité en needs, en commentaire ou en clé à 4 espaces : toujours absent" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
+# --- 5 bis. un workflow en CRLF : le \r de fin de ligne n'est pas dans le nom du job ----
+sed 's/$/\r/' "$TMP/all.yml" >"$TMP/all-crlf.yml"
+run_case "$TMP/all-crlf.yml"
+if [ "$code" -eq 0 ] && writes_seen; then
+  pass "workflow en CRLF, tous présents : code 0, les écritures partent"
+else
+  fail "workflow en CRLF, tous présents : code 0" "code $code : $(head -c 400 "$TMP/out")"
+fi
+sed 's/$/\r/' "$TMP/no-develop-check.yml" >"$TMP/no-develop-check-crlf.yml"
+run_case "$TMP/no-develop-check-crlf.yml"
+if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$last_develop")" ]; then
+  pass "workflow en CRLF, un check absent : code 4, seul « $last_develop » est nommé"
+else
+  fail "workflow en CRLF, un check absent : code 4, seul le manquant est nommé" "code $code : $(head -c 400 "$TMP/out")"
+fi
+
 # --- 6. lecture par l'API en échec : arrêt, statut 3, aucune écriture --------------
 run_case "$TMP/all.yml" FAKE_GH_CONTENT_FAIL=1
 if [ "$code" -eq 3 ] && out_has "a échoué" && ! out_has "Expected" && [ "$(gh_calls)" -eq 1 ] && ! writes_seen && no_git; then
