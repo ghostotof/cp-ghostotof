@@ -185,8 +185,15 @@
     `pipeline.yml` de `origin/develop`, sans harnais de test existant) : **rendu en question à l'utilisateur, non
     bloquant pour la fusion vers la mère** (aucun réglage GitHub n'y change). Nits et préexistant écrits dans
     « Constats écrits non corrigés ». Critère d'arrêt atteint pour le code.
-  - push, Pipeline `success`, PR #787 `clean`, corps mis à jour,
-    fusion vers la mère, branche supprimée, #653 fermée (L3 à L10 restent), `gh run watch` sur la mère ;
+  - **Push fait** (`296d530b`) : Pipeline 46643435139 `success` à la deuxième tentative. La première a vu
+    `lsp-check-backend` rouge en 25 s : le binaire Symfony Language Tools 0.23.0 n'a pas pu être téléchargé
+    depuis GitHub Releases (`curl: (22)`, HTTP 618), « ce n'est pas un diagnostic du code » ; relancé par
+    `gh run rerun --failed`, vert en 28 s. Durées : `test-frontend` 2 min 58 s, `tools-tests` 3 min 22 s,
+    `tools-audit-test` 6 min 54 s, `test-backend` 4 min 48 s. PR #787 `clean`.
+  - **Dernier état de la partie 1** (ce commit, la note seule) : après sa Pipeline `success`, corps de #787 mis à
+    jour, fusion vers la mère par commit de merge, branche supprimée, #653 fermée à la main (L3 à L10 restent),
+    `gh run watch` sur la mère. À la reprise, vérifier ces états sur GitHub (`gh pr view 787`,
+    `gh issue view 653`) avant L3, qui demande l'accord de l'utilisateur ;
   - puis `fix/*` depuis `origin/develop` dans un worktree séparé (même ligne de lockfile), PR vers `develop`, fusion
     quand tout est vert, issue fermée à la main. **S'arrêter avant L3.**
   - **Ordre d'application de `github-settings.sh` (à confirmer par la mesure)** : la Pipeline n'écoute que `push`
