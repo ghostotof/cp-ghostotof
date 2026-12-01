@@ -177,6 +177,14 @@
     `origin/develop` `d9528f28`, amont retiré, cherry-pick de `65b17e08`, même ligne) ; `npm audit --audit-level=high`
     (`node:26.8.1-alpine3.24`) : sortie 1 sur `develop`, 0 sur la branche. Pas d'issue (convention des correctifs de
     dépendances : #780, #768, #741 sans issue). Non poussée : après la Pipeline verte de T14.
+  - **Série 28 faite** (`b66c54c9`, agent sonnet/high, contrôlée) : commentaire de 7 lignes au-dessus de
+    `DEVELOP_REQUIRED_CHECKS` (un check ne s'applique qu'une fois son job dans le `pipeline.yml` de `develop`).
+  - **Série 28 relue** (`/code-review medium diff 1e2dd021...HEAD`, tête `b66c54c9`) : un « important » qui conteste
+    la décision de l'utilisateur (le nom dans le tableau dès T14 : toute relance du script avant L3 l'applique trop
+    tôt ; correctifs proposés : retirer le nom jusqu'à L3, ou une garde dans le script qui refuse un nom absent du
+    `pipeline.yml` de `origin/develop`, sans harnais de test existant) : **rendu en question à l'utilisateur, non
+    bloquant pour la fusion vers la mère** (aucun réglage GitHub n'y change). Nits et préexistant écrits dans
+    « Constats écrits non corrigés ». Critère d'arrêt atteint pour le code.
   - push, Pipeline `success`, PR #787 `clean`, corps mis à jour,
     fusion vers la mère, branche supprimée, #653 fermée (L3 à L10 restent), `gh run watch` sur la mère ;
   - puis `fix/*` depuis `origin/develop` dans un worktree séparé (même ligne de lockfile), PR vers `develop`, fusion
@@ -688,6 +696,17 @@ scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR es
   - deux signaux pendant la copie : le dernier l'emporte (INT puis TERM donne 143) ;
   - rien ne teste le retard d'un TERM visant le seul script (question 17) ;
   - antérieur : les deux cas Python l. ~517 et ~545 écrivent dans `$FAKE_DIR/stderr` mais restent marqués `plain`.
+
+- Relectures des séries 27 et 28 (2026-12-01) :
+  - `cross-spawn` 7.1.2 et non 7.1.0 (le plus petit correctif) : version de deux jours, aucune règle de quarantaine
+    dans le dépôt ; la même ligne va sur `develop` (`fix/cross-spawn-7-1-2`) ;
+  - `tools/github-settings.sh` l. 17 et libellés de l'étape c (l. 129-130) : « checks requis = la phase 1 » est faux
+    (`frontend-image-headers`, `backend-nginx-rate-limits`, `rabbitmq-conf`, `postgres-hba` ne sont pas requis),
+    préexistant ;
+  - le commentaire de la série 28 ne cite que `@dependabot rebase` : une branche humaine ouverte avant se met à jour
+    par fusion de `develop` puis push ;
+  - `check-release-gates.sh` n'attrape pas l'oubli d'un job de `needs` dans les checks requis de `develop` (sa règle 3
+    le fait pour `main`, et seulement pour les jobs qui suivent `deploy-preprod`) ; question ouverte : garde dans le script ou ticket de suivi.
 
 ## Annexe — brouillon du corps de PR (recopié du scratchpad avant le redémarrage)
 
