@@ -70,8 +70,10 @@
   faux curl ; la matrice « chemins machine (avec / sans Basic Auth) » (238 cas) coûte ~218 s, soit la moitié.
   Options pour la question 13 (décision de l'utilisateur, rien n'est tranché) :
   - A. retirer la l. 452 en double : ~16 min ;
-  - B. A + exclure l'audit de `git-config-isolation` : ~9 à 10 min, sans marge ;
-  - C. un job parallèle dédié à l'audit, avec son propre plafond : chemin critique ~8 à 9 min ;
+  - B. A + exclure l'audit de `git-config-isolation` : ~9,5 à 10,5 min, au plafond (51 s + 7 min 14 s + 37 s + ~2 min
+    pour `git-config-isolation` sans l'audit ; les suites qui suivent `git-config-isolation` n'ont pas été mesurées) ;
+  - C. un job parallèle dédié à l'audit, avec son propre plafond : ~8 min sur ce job, et ~3 min pour le job principal
+    à condition que `git-config-isolation` ne rejoue plus l'audit (il rejoue tous les `*.test.sh`) ;
   - D. relever `timeout-minutes` (~30) ;
   - E. alléger la matrice « chemins machine » (par exemple un seul passage avec et sans Basic Auth par famille de
     réponses).
@@ -84,10 +86,13 @@
   qu'un TERM envoyé au seul script attend la fin de la copie. Gardés (défaut), question 17 ci-dessous.
   `mcp-client-register.test.sh` 110 ok (rejoué par le fil principal : 110 ok, 15 s), `run-job` 76, `audit-prod` 542,
   `git-config-isolation` 28, shellcheck et check-claude-rules 0.
-- **Prochaine action** : relecture de la série 25 (`/code-review medium diff 0116f987...HEAD`), micro-série 26
-  seulement si critique, haut, moyen ou faible à risque réel ; push ; corps de la PR #787 mis à jour ; puis **pause
-  propre** sur la question 13 (`tools-tests` ne peut pas passer sous 10 min sans une décision sur `pipeline.yml` ou le
-  test). Fusion, fermeture de #653 et `gh run watch` de la mère : après la décision. **S'arrêter avant L3.**
+- **Série 25 relue** (`/code-review medium diff 0116f987...HEAD`, tête `691a747f`) : ni critique, ni haut, ni moyen ;
+  **critère d'arrêt atteint**, pas de micro-série 26. Le relecteur a refait les rouges (sans trap TERM ou HUP : 110 ok ;
+  sans `kill -s` : 5 FAIL) et recoupé les durées sur le journal. Faible, sur la note seule : estimations des options B
+  et C trop optimistes, corrigées ci-dessus. Nits écrits dans « Constats écrits non corrigés ».
+- **Prochaine action** : push, corps de la PR #787 mis à jour, puis **pause propre** sur la question 13
+  (`tools-tests` ne peut pas passer sous 10 min sans une décision sur `pipeline.yml` ou le test). Fusion, fermeture de
+  #653 et `gh run watch` de la mère : après la décision. **S'arrêter avant L3.**
 
 ## Pause pour redémarrage (2026-11-30)
 
@@ -562,6 +567,20 @@ scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR es
   `outillage-smoke.md` l. 295 : « does not depend on jq's version » vaut pour le NUL brut seul ; les octets `\002` à
   `\037` ne sont refusés que par jq (la comparaison exacte refuserait quand même). (5) Index de `.claude/CLAUDE.md` :
   déjà la question 14.
+- Séries 22 à 24 (questions et limites écrites par les agents) :
+  - les cas SIGPIPE de `logs-select.test.sh` (l. 337 et 378) se sautent en CI, où SIGPIPE arrive ignoré ;
+  - lancer les suites du job sous `trap '' PIPE` est une question sur `pipeline.yml`, hors périmètre ;
+  - la règle `outillage-smoke.md` ne se charge que pour les fichiers de smoke et d'audit ;
+  - le faux curl n'écrit pas `curl: (23)` (limite écrite dans la règle) ;
+  - SIGINT ignoré à l'entrée et signal reçu pendant la copie avec GNU `timeout` : « copie impossible », comme avant la
+    série 24 (fail-closed).
+- Relecture de la série 25 (nits) :
+  - les cas TERM et HUP reprennent `copy_interrupted`, qui ne vérifie pas le statut exact (le cas INT non plus) ;
+  - « 5 s au plus » (`mcp-client-register.sh` l. ~183) suppose que `dd` cède au TERM de `timeout` ; sans `-k`, un `dd`
+    bloqué en état D (montage figé) retarde le signal sans limite ;
+  - deux signaux pendant la copie : le dernier l'emporte (INT puis TERM donne 143) ;
+  - rien ne teste le retard d'un TERM visant le seul script (question 17) ;
+  - antérieur : les deux cas Python l. ~517 et ~545 écrivent dans `$FAKE_DIR/stderr` mais restent marqués `plain`.
 
 ## Annexe — brouillon du corps de PR (recopié du scratchpad avant le redémarrage)
 
