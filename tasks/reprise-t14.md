@@ -120,6 +120,29 @@
   - « ~7 min » et le nom du job répétés en cinq endroits.
   « ~3 min » sera confronté à la mesure de la Pipeline de la PR. « Plus de 500 cas » est vérifié (542 `ok`).
   Prochaine action : push, Pipeline `success`, PR `clean`, durées des deux jobs, fusion vers la mère.
+- **EN PAUSE (2026-12-01, `PAUSE #653`, deuxième pause) : avis critique externe sur `cross-spawn`.** Tête `f42d1705`
+  poussée, corps de la PR #787 mis à jour (option C). Pipeline **46623858432** : `failure` sur **`test-frontend` seul**,
+  à l'étape `npm audit --audit-level=high`. Les 11 autres jobs exécutés sont verts. **`tools-tests` 2 min 42 s** (le
+  commentaire « habituel ~3 min » tient) et **`tools-audit-test` 5 min 30 s** (« ~7 min » gardé : mesures précédentes de
+  5 min 53 s à 7 min 14 s ; 15 min ≈ 2 à 3 fois).
+  - **Cause** : GHSA-ghv9-86vm-4v8m, `cross-spawn` >= 7.0.0 < 7.1.0, critique (injection de commande sous Windows avec
+    un fichier batch), **publié le 2026-12-01 à 02:58Z**. La Pipeline précédente avait `test-frontend` vert à 02:15Z.
+    Rien dans le diff de la branche n'y touche (ni `package.json` ni lockfile).
+  - **Portée** : `cross-spawn` 7.0.6 (dépendance de dev, via `eslint` et `foreground-child`, plage `^7.0.6`) sur
+    `develop`, `main`, la mère et la branche. **Toutes les branches sont rouges** à leur prochaine Pipeline, et
+    `test-frontend` est un check requis de `develop`.
+  - **Correctif disponible** : 7.1.0, dans la plage `^7.0.6`. C'est un bump du lockfile seul (`npm update cross-spawn`
+    dans le conteneur `frontend`), sans changer `package.json`. La règle de `frontend.md` (#328) dit de prendre le
+    correctif : jamais `--omit=dev`, jamais d'exception d'audit silencieuse.
+  - **Arbitrage attendu (où poser le correctif)** :
+    - (a) dans T14 (lockfile seul, une micro-série), Pipeline, puis fusion vers la mère ; `develop` reste rouge
+      jusqu'à son propre correctif ;
+    - (b) `fix/*` depuis `develop` (PR vers `develop`, interdite dans cette session), puis report vers la mère et
+      vers T14 ;
+    - (c) les deux : même ligne de lockfile, pas de conflit attendu ;
+    - (d) attendre une PR Dependabot de sécurité (aucune ouverte à 10:20Z).
+  - **Rien d'autre ne bloque la fusion** : PR `mergeable: true` (`unstable` à cause du seul `test-frontend`), relectures closes, option C appliquée. Les actions sur le
+    ruleset de `develop` (ajouter `tools-audit-test`) restent à confirmer avant L3.
 - **Prochaine action (avant la série 26, pour mémoire)** : étape 05, série 26 (agent sonnet/high) — job `tools-audit-test` (lance
   `tools/tests/audit-prod.test.sh` une fois, `timeout-minutes: 15`, commentaire « habituel ~7 min »), les deux
   lancements de l'audit retirés de `tools-tests`, exclusion nommée et commentée de l'audit dans
