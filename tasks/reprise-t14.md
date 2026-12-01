@@ -58,9 +58,36 @@
   caractères dans `audit-prod.sh` l. 491 ; SIGTERM au seul script retardé jusqu'à la fin de la copie (≤ 5 s) ;
   `trap -` remet le défaut plutôt que le trap précédent ; le faux curl n'écrit pas `curl: (23)` (limite écrite, gardée).
   Branche poussée (`12df930b`), Pipeline **46555290528** en cours : ne rien pousser avant la fin de `tools-tests`.
-- **Prochaine action** : micro-série 25 (agent sonnet/high) sur ces points, relecture de son diff, push après la fin de
-  `tools-tests` ; puis **pause** sur la question 13 si le job ne passe pas sous 10 min. Fusion, fermeture de #653 et
-  `gh run watch` de la mère : après la décision. **S'arrêter avant L3.**
+- **Mesure de `tools-tests`** (Pipeline 46555290528, tête `12df930b`) : **arrêté par le plafond de 10 min**
+  (« The job has exceeded the maximum execution time of 10m0s », 01:41:09 → 01:51:24), aucun FAIL (1 616 ok). Les autres
+  jobs sont verts. Les cas uutils de la série 24 passent en CI. Durées :
+  - suites avant l'audit : 51 s ;
+  - premier `audit-prod.test.sh` (l. 431) : **7 min 14 s** (5 min 53 s sur le run 46552253091) ;
+  - suites suivantes : 37 s ;
+  - `git-config-isolation.test.sh` : coupé après 86 s.
+  Projection : `git-config-isolation` rejoue l'audit (~8 à 9 min en CI), puis la l. 452 le relance (~6 à 7 min), soit
+  **~22 à 25 min** pour un plafond de 10. Profil en CI : 521 cas à ~0,8 s, chacun lance tout `audit-prod.sh` avec un
+  faux curl ; la matrice « chemins machine (avec / sans Basic Auth) » (238 cas) coûte ~218 s, soit la moitié.
+  Options pour la question 13 (décision de l'utilisateur, rien n'est tranché) :
+  - A. retirer la l. 452 en double : ~16 min ;
+  - B. A + exclure l'audit de `git-config-isolation` : ~9 à 10 min, sans marge ;
+  - C. un job parallèle dédié à l'audit, avec son propre plafond : chemin critique ~8 à 9 min ;
+  - D. relever `timeout-minutes` (~30) ;
+  - E. alléger la matrice « chemins machine » (par exemple un seul passage avec et sans Basic Auth par famille de
+    réponses).
+- **Micro-série 25 faite** (`11e131f5`, agent) : cas TERM et HUP pendant la copie avec le faux `timeout` uutils ;
+  `last_run=plain` dans `reset_case` ; commentaire du cas « SIGINT ignoré » réduit ; ligne de 233 caractères
+  d'`audit-prod.sh` coupée (texte identique) ; deux phrases sur le SIGTERM retardé et `trap -`. Rouge : retirer
+  `kill -s "$got_signal"` donne 5 FAIL (INT GNU, INT/TERM/HUP uutils, dossier effacé). **Les cas TERM et HUP restent
+  verts sans leur trap** : le signal vise tout le groupe et bash, sans trap, meurt aussitôt de TERM ou HUP (seul SIGINT
+  est différé jusqu'à la fin de l'enfant). Ces traps ne changent l'issue d'aucun scénario trouvé ; leur seul effet est
+  qu'un TERM envoyé au seul script attend la fin de la copie. Gardés (défaut), question 17 ci-dessous.
+  `mcp-client-register.test.sh` 110 ok (rejoué par le fil principal : 110 ok, 15 s), `run-job` 76, `audit-prod` 542,
+  `git-config-isolation` 28, shellcheck et check-claude-rules 0.
+- **Prochaine action** : relecture de la série 25 (`/code-review medium diff 0116f987...HEAD`), micro-série 26
+  seulement si critique, haut, moyen ou faible à risque réel ; push ; corps de la PR #787 mis à jour ; puis **pause
+  propre** sur la question 13 (`tools-tests` ne peut pas passer sous 10 min sans une décision sur `pipeline.yml` ou le
+  test). Fusion, fermeture de #653 et `gh run watch` de la mère : après la décision. **S'arrêter avant L3.**
 
 ## Pause pour redémarrage (2026-11-30)
 
@@ -120,12 +147,16 @@ scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR es
   13. `tools-tests` : `tools/tests/audit-prod.test.sh` y est lancé deux fois (l. 431 et 452 de `pipeline.yml`, ligne en
       double antérieure à T14) et le commentaire « habituel ~20 s » est périmé ; le job a pris 3 min 24 s sur la mère
       (run 46357570863), le test d'audit seul prend 3 à 4 min en local et a gagné des cas : mesurer sur la première
-      Pipeline de la PR (plafond 10 min).
+      Pipeline de la PR (plafond 10 min). **Mesuré le 2026-12-01, bloquant** : le job atteint le plafond (Pipeline
+      46555290528) ; options A à E dans « Mesure de `tools-tests` » en tête de note.
   14. Index de `.claude/CLAUDE.md` (ligne `outillage-smoke.md`) non mis à jour, laissé à l'auteur ; `mcp.md` et
       `mcp-oauth.md` à ~90 % du plafond.
   15. I3 : ticket de migration d'ingress-nginx (plus maintenu) à proposer à la clôture.
   16. Décisions attendues pour la partie 2 (ChatGPT `private_key_jwt`, branche `openai/`, document CIMD de claude.ai) :
       « Ce qui conditionne le plan ».
+  17. Traps TERM et HUP autour de la copie de `mcp-client-register.sh` (série 24) : sans effet sur l'issue d'un signal
+      au groupe (mesuré par la série 25), leur seul effet est de retarder un TERM visant le seul script jusqu'à la fin
+      de la copie (≤ 5 s). Gardés par défaut et documentés ; les retirer ou non est à trancher.
 
 ## Où en est la tâche
 
