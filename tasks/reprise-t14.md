@@ -10,10 +10,23 @@
 - **Preuves sur la tête** : `tools/tests/audit-prod.test.sh` 542 `ok`, sortie 0, 184 s en local ; shellcheck du job
   `tools-tests` et `tools/check-claude-rules.sh` : sortie 0. Rien sous `backend/` ni `frontend/` depuis `4cee92ad` : la
   preuve back et front de la série 16 vaut encore.
-- **Prochaine action** : étape 08 — `git push -u origin feature/spec-0007-t14-livrer-phase-2`, `gh pr create --base
-  feature/379-mcp-paliers` (corps en annexe), Pipeline `success` sur la tête et `mergeable_state` `clean`, durée du job
-  `tools-tests` mesurée (question 13), fusion, branche distante supprimée, #653 fermée à la main, `gh run watch` sur la
-  Pipeline de la mère. **S'arrêter avant L3.**
+- **PR #787 ouverte** vers `feature/379-mcp-paliers` (tête `7210dbc2`, branche poussée). Pipeline 46546859418 :
+  **`failure`** sur `tools-tests` seul (tous les autres jobs verts). Premier lancement de `audit-prod.test.sh` (l. 431) :
+  2 FAIL, `probe_headers_body : corps de 20 Mo` et `: borne en octets` (cas de `ce6da77c`, jamais passés en CI), stderr
+  `tr: write error: Broken pipe` / `head: error writing 'standard output'` / `yes: standard output: Broken pipe`. Cause :
+  le runner GitHub transmet SIGPIPE **ignoré** ; le pipeline interne du faux curl (`yes | head`, `head /dev/zero | tr`)
+  écrit alors ses EPIPE sur le stderr de `probe_headers_body`, et l'assertion « sans erreur » tombe. En local (SIGPIPE
+  par défaut) les deux cas passent. Balayage local de toutes les suites du job sous `trap '' PIPE` : seule
+  `git-config-isolation.test.sh` échoue, sur `audit-prod.test.sh` qu'elle rejoue.
+- **Durée (question 13, bloquante)** : le premier lancement de `audit-prod.test.sh` a pris **5 min 58 s** sur le runner
+  (184 s en local). Le job le lance en fait **trois fois** : l. 431, l. 452, et dans `git-config-isolation.test.sh`, qui
+  rejoue chaque suite sous un environnement git hostile (249 s en local) alors que l'audit n'appelle pas git. Estimation
+  CI après correction : ~20 min, contre un plafond de 10 ; retirer la seule l. 452 laisserait ~15 min. Décision à
+  l'utilisateur : ne rien retirer ni relever sans lui.
+- **Prochaine action** : série 22 (agent sonnet/high) — rendre déterministe le cas SIGPIPE ignoré (rouge vérifié en
+  local), corriger le faux curl, écrire l'invariant ; relecture de son diff ; push ; puis **pause** sur la question 13
+  si la Pipeline ne peut pas passer sous 10 min. Fusion, fermeture de #653 et `gh run watch` de la mère : après la
+  décision. **S'arrêter avant L3.**
 
 ## Pause pour redémarrage (2026-11-30)
 
