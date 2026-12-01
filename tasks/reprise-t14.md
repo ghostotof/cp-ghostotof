@@ -154,8 +154,14 @@
 - **Reprise après la deuxième pause (2026-12-01)** : tête `f361b9da`, locale = distante, arbre propre. Pipeline
   46625209859 sur `f361b9da` : `failure` sur `test-frontend` seul (même cause `cross-spawn`). Arbitrage tranché
   (option c, voir « Décisions de l'utilisateur ») et micro-série 27 en cours :
-  - **27a** (agent sonnet/high) : `cross-spawn` 7.0.6 → 7.1.0 dans `frontend/package-lock.json` seul, `npm audit
-    --audit-level=high` vert, `make front-test`, `make front-lint`, `make front-build` verts ; commit seul ;
+  - **27a faite** (`65b17e08`, agent sonnet/high, contrôlée par le fil principal) : `cross-spawn` 7.0.6 → **7.1.2**
+    (et non 7.1.0) dans `frontend/package-lock.json` seul (+4/−3, l'entrée `node_modules/cross-spawn` seule,
+    `package.json` inchangé). C'est ce que résout `npm update cross-spawn` (npm 11.19.0) : 7.1.0, 7.1.1 et 7.1.2 sont
+    publiées les 28 et 29/11 ; 7.1.1 durcit le même chemin Windows, 7.1.2 corrige une régression de 7.1.1. Écart
+    accepté par le fil principal (aucune règle de quarantaine dans le dépôt), à rapporter. `npm audit --audit-level=high`
+    sortie 1 avant (cross-spawn critique seul au-dessus du seuil), 0 après ; `front-test` 3000 tests, `front-lint`,
+    `front-build` verts. 14 avis `moderate` restent sous le seuil (minimatch, glob, js-beautify, editorconfig : correctifs
+    par montées majeures), non touchés ;
   - **27b** (agent sonnet/high, après 27a) : `tools-audit-test` ajouté à `DEVELOP_REQUIRED_CHECKS` de
     `tools/github-settings.sh` ; **le script n'est pas exécuté**, aucun ruleset modifié ; commit seul ;
   - relecture `/code-review medium diff f361b9da...HEAD`, push, Pipeline `success`, PR #787 `clean`, corps mis à jour,
