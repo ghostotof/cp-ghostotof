@@ -101,6 +101,13 @@ pr_rule='{"type":"pull_request","parameters":{"required_approving_review_count":
 # MAIN_REQUIRED_CHECKS — rouge mais non requis, il laisserait fusionner la PR
 # de release, et `deploy-prod` refuserait après l'avancée de `main`.
 MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
+# Un nom ajouté à DEVELOP_REQUIRED_CHECKS ne s'applique (relance de ce script)
+# qu'une fois son job présent dans le pipeline.yml de `develop` : la Pipeline
+# n'écoute que `push`, une PR affiche les checks du run de sa branche source ;
+# une branche coupée d'un `develop` sans ce job (une `fix/*`, une branche
+# Dependabot) ne le rapporte jamais et sa PR attend « Expected » sans fin. Les
+# PR ouvertes avant se mettent à jour sur `develop` (`@dependabot rebase`).
+# `tools-audit-test` (#653) : à appliquer après la spec 0007 dans `develop`.
 DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test)
 
 # checks_rule <contexte>…  — les checks GitHub Actions portent l'id de l'app 15368.
