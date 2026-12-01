@@ -57,9 +57,17 @@
 # (étape c) pour un nom de DEVELOP_REQUIRED_CHECKS, les deux au besoin ; l'autre
 # est écrit —, déroule toutes les autres étapes (le contrôle des secrets de
 # l'étape k, demandé après une rotation, reste possible) puis sort en 4 en
-# répétant le message ; à relancer une fois leur job fusionné dans `develop`. Une
-# lecture en échec, une réponse vide ou sans job arrête tout (3) avant la première
-# écriture. Aucun contournement.
+# répétant le message ; à relancer une fois leur job fusionné dans `develop`. Ce
+# bilan (« Terminé, SAUF… », les manquants) part sur la SORTIE STANDARD, comme les
+# étapes : un `> log.txt` ne le perd pas. Si une étape suivante échoue (set -e),
+# un trap EXIT le réimprime et le script sort avec le code de l'échec, conservé
+# (pas 4 : le message le dit). Une lecture en échec, une réponse vide ou sans job,
+# un dépôt courant introuvable (`gh repo view` en échec ou vide, sans --repo)
+# arrêtent tout (3) avant la première écriture, sur stderr. Aucun contournement.
+#
+# PRÉREQUIS : la branche `develop` doit exister dans le dépôt cible (un fork neuf,
+# un dépôt sans cette branche) : sans elle la lecture échoue et le script s'arrête
+# en 3, rien n'est appliqué — pas de repli sur `main`, qui n'a pas les jobs.
 #
 # Le seul acteur de bypass des trois rulesets est le type « Deploy keys »
 # (actor_type DeployKey) : un dépôt personnel refuse l'application
@@ -73,7 +81,7 @@ repo=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="${2:?}"; shift ;;
-    -h|--help) sed -n '2,68p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^# Usage :/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "github-settings.sh : option inconnue « $1 »" >&2; exit 2 ;;
   esac
   shift
@@ -166,7 +174,7 @@ pipeline_jobs() {
 require_checks_in_develop() {
   local content jobs check missing=() main_missing=0 develop_missing=0 where="$PIPELINE_PATH (branche develop de $repo)"
   if ! content="$(gh api -H 'Accept: application/vnd.github.raw' "$api/contents/$PIPELINE_PATH?ref=develop")"; then
-    echo "github-settings.sh : la lecture de $where par l'API GitHub a échoué ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+    echo "github-settings.sh : la lecture de $where par l'API GitHub a échoué (la branche develop doit exister dans $repo) ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
     exit 3
   fi
   if [ -z "$content" ]; then

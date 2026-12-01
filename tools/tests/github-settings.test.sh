@@ -13,10 +13,14 @@
 # appel (la garde ne doit plus rien lire dans le clone) : jamais un appel réel à
 # l'API GitHub. Une écriture = un appel `gh api -X PATCH|PUT|POST|DELETE`.
 #
-# Un check manquant (code 4) ne bloque que les écritures des rulesets `main` et
-# `develop` (étapes b et c) : les étapes de lecture (g, k, l : le contrôle d'un
-# secret après rotation) se déroulent, et le script sort en 4 à la fin. Une
-# lecture impossible (code 3) arrête tout avant le moindre appel d'écriture.
+# Un check manquant (code 4) ne saute que l'écriture du ruleset qui le porte :
+# `main` (étape b) pour un nom de MAIN_REQUIRED_CHECKS, `develop` (étape c) pour un
+# nom de DEVELOP_REQUIRED_CHECKS, les deux au besoin. Les autres étapes (g, k, l :
+# le contrôle d'un secret après rotation ; f : les tags) se déroulent, et le script
+# sort en 4 à la fin, le bilan sur la sortie standard. Si une étape suivante échoue,
+# un trap EXIT réimprime les manquants et le script garde le code de l'échec. Une
+# lecture impossible ou un dépôt courant introuvable (code 3) arrête tout avant le
+# moindre appel d'écriture ; la branche `develop` doit exister dans le dépôt cible.
 #
 # Usage :  tools/tests/github-settings.test.sh
 # ---------------------------------------------------------------------------
