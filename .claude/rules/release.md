@@ -49,8 +49,8 @@ paths:
     quality job that `release-version` or `deploy-prod` needs, directly or not, is a required check of
     `develop`; the deploy jobs are excluded by a named list, and a name in it that is no longer a job
     is an error. Conversely (#792), every required check of `develop` is needed, directly or not, by both
-    `release-version` and `deploy-prod`, so the two wait for exactly the same quality jobs. `deploy-prod` never builds: three guards **before** the kubeconfig
-    is even written — HEAD is a merge and `HEAD^2`'s `RELEASE_NOTES.md` gives the version
+    `release-version` and `deploy-prod`, so the two wait for exactly the same quality jobs.
+    `deploy-prod` never builds: three guards **before** the kubeconfig is even written — HEAD is a merge and `HEAD^2`'s `RELEASE_NOTES.md` gives the version
     (`tools/verify-release-merge.sh`), the four images exist on GHCR, a `success` run of the
     workflow exists for `release/<version>` at that exact commit (`gh run list --commit` wants
     the **full** SHA; the run survives the branch's deletion). The `production` environment keeps
