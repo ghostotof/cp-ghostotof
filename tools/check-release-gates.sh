@@ -3,7 +3,7 @@
 # check-release-gates.sh
 # ---------------------------------------------------------------------------
 # Vérifie que les jobs qui jugent une release en préprod et les checks requis
-# des rulesets disent la même chose (issues #600 et #789). Quatre règles :
+# des rulesets disent la même chose (issues #600, #789 et #792). Cinq règles :
 #
 #   1. une sonde qui accuse un workload que `rollback-preprod` ne ramène pas
 #      (aujourd'hui : le pg_hba.conf de `postgres`, #596) tourne dans un job
@@ -30,11 +30,23 @@
 #      jobs, et un job de qualité derrière `build-images` reste jugé. Un nom de
 #      la liste qui n'est plus un job du workflow est une erreur (1), pour
 #      qu'une liste périmée ne reste pas muette ; une racine absente du
-#      workflow est une erreur de lecture (2).
+#      workflow est une erreur de lecture (2) ;
+#   5. l'inverse : chaque check requis de `develop` qui est un job du workflow
+#      est un ancêtre, direct ou transitif, de `release-version` ET de
+#      `deploy-prod`. Sans elle, la release pouvait partir sans un job que
+#      `develop` exige : avant #792, `deploy-prod` n'attendait ni
+#      `lsp-check-backend`, ni `rabbitmq-conf`, ni `postgres-hba`, et
+#      `release-version` n'attendait pas `lsp-check-backend` ; seule la garde 3
+#      de `deploy-prod` (un run `success` de `release/<version>` exigé) le
+#      rattrapait, et après l'avancée de `main`. Un check sans job est déjà
+#      signalé par la règle 2 : la règle 5 l'ignore.
+#
+# Les règles 4 et 5 ensemble garantissent que les deux racines attendent
+# exactement les mêmes jobs de qualité, ceux de DEVELOP_REQUIRED_CHECKS.
 #
 # Un fichier en CRLF n'est pas corrigé ici : un pipeline.yml en CRLF sort en 2
-# (jobs rollback-preprod et deploy-preprod introuvables) et la règle 4 en hérite,
-# échec fermé ; un github-settings.sh en CRLF est lu sans écart.
+# (jobs rollback-preprod et deploy-preprod introuvables) et les règles 4 et 5
+# en héritent, échec fermé ; un github-settings.sh en CRLF est lu sans écart.
 #
 # Le YAML est lu par son indentation, comme check-workflow-timeouts.sh : jobs à
 # 2 espaces sous `jobs:`, clés de job à 4, `needs` en liste en ligne
@@ -47,7 +59,12 @@
 # Usage :  tools/check-release-gates.sh [<pipeline.yml> <github-settings.sh>]
 #          (sans argument : les fichiers du dépôt)
 # Sortie : 0 si cohérent, 1 en listant chaque écart, 2 sur erreur d'usage ou
-#          de lecture.
+#          de lecture ; un parcours des ancêtres interrompu sort avec le code
+#          de son échec, conservé (le message le répète). Raison, comme le trap
+#          EXIT de github-settings.sh : l'échec réel est l'information urgente,
+#          un code générique le masquerait. Limite acceptée : une erreur `set -u`
+#          dans le parcours sort en 1, le code des écarts (mesuré, bash 5.2) ; le
+#          message « Parcours … interrompu » lève l'ambiguïté.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -56,7 +73,7 @@ DEPLOY_JOB=deploy-preprod
 # Manifestes de sonde dont l'échec ne doit jamais ramener l'application : ils
 # accusent un workload que ROLLBACK_JOB ne touche pas.
 NO_ROLLBACK_PROBES=(k8s/base/postgres-hba-probe-job.yaml)
-# Règle 4 : les deux jobs dont dépend la release, racines du parcours des ancêtres.
+# Règles 4 et 5 : les deux jobs dont dépend la release, racines du parcours des ancêtres.
 VERSION_JOB=release-version
 PROD_JOB=deploy-prod
 # Règle 4 : les jobs de déploiement de la release. Ce ne sont pas des jobs de
@@ -190,11 +207,12 @@ ancestors_of() {
 
 # ---- règle 1 : les sondes hors des ancêtres du rollback ------------------------
 # Capturé d'abord, sans substitution de processus (`< <(…)`), dont le code de
-# sortie se perd : une erreur fatale du parcours (`set -u`) sort ici en 2. Le
-# `|| exit 2` éteint `set -e` dans la fonction : une commande ordinaire qui y
-# échouerait passerait inaperçue, d'où une fonction sans commande faillible.
+# sortie se perd : un échec du parcours sort ici avec son propre code, conservé
+# (une erreur `set -u` sort en 1, voir l'en-tête). Le `||` éteint `set -e` dans la
+# fonction : une commande ordinaire qui y échouerait passerait inaperçue, d'où
+# une fonction sans commande faillible.
 rollback_ancestors="$(ancestors_of "$ROLLBACK_JOB")" ||
-  { echo "Parcours des ancêtres de $ROLLBACK_JOB interrompu : lecture impossible." >&2; exit 2; }
+  { status=$?; echo "Parcours des ancêtres de $ROLLBACK_JOB interrompu : lecture impossible (code $status, celui de l'échec)." >&2; exit "$status"; }
 declare -A ancestor=()
 while read -r job; do
   [ -n "$job" ] || continue
@@ -243,13 +261,16 @@ done
 
 # Pour chaque ancêtre d'une racine, les racines qui en dépendent (« a, b »), pour
 # n'écrire qu'une erreur par job.
-declare -A release_roots=()
+# root_ancestor["<racine> <job>"] : le job est un ancêtre de cette racine (règle 5).
+declare -A release_roots=() root_ancestor=()
 for root in "$VERSION_JOB" "$PROD_JOB"; do
+  # Même règle que pour le rollback : le code de l'échec est conservé.
   root_ancestors="$(ancestors_of "$root")" ||
-    { echo "Parcours des ancêtres de $root interrompu : lecture impossible." >&2; exit 2; }
+    { status=$?; echo "Parcours des ancêtres de $root interrompu : lecture impossible (code $status, celui de l'échec)." >&2; exit "$status"; }
   while read -r job; do
     [ -n "$job" ] || continue
     release_roots["$job"]="${release_roots[$job]:+${release_roots[$job]}, }$root"
+    root_ancestor["$root $job"]=1
   done <<<"$root_ancestors"
 done
 
@@ -267,6 +288,21 @@ if [ "${#release_roots[@]}" -gt 0 ]; then
     esac
   done
 fi
+
+# ---- règle 5 : chaque check requis de develop est attendu par les deux racines ---
+# Un check sans job est la règle 2 : on ne double pas l'erreur. Une seule erreur
+# par check, qui nomme les racines qui ne l'attendent pas (ordre : release-version
+# puis deploy-prod).
+for check in $develop_checks; do
+  [ -n "${is_job[$check]:-}" ] || continue
+  missing_roots=""
+  for root in "$VERSION_JOB" "$PROD_JOB"; do
+    [ -n "${root_ancestor[$root $check]:-}" ] || missing_roots="${missing_roots:+$missing_roots, }$root"
+  done
+  if [ -n "$missing_roots" ]; then
+    errors+=("check requis de develop « $check » : absent des ancêtres (needs, directs ou transitifs) de $missing_roots ; la release partirait sans l'attendre")
+  fi
+done
 
 if [ "${#errors[@]}" -gt 0 ]; then
   printf '%s\n' "${errors[@]}" | sort

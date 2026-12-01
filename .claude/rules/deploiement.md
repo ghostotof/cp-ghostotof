@@ -170,7 +170,7 @@ paths:
   `max_message_size` line, the generator (no `disableNameSuffixHash`, global or per overlay) and the k8s
   mount. **That file can stop the broker from booting** (an unknown key is refused), and `rollback-preprod`
   does not undo `rabbitmq`: `tools/check-rabbitmq-conf.sh` (`make rabbitmq-conf`, CI job `rabbitmq-conf`,
-  needed by `release-version`) boots the pinned image with the file, reads the value the node kept, and
+  needed by `release-version` and `deploy-prod`) boots the pinned image with the file, reads the value the node kept, and
   checks the `docker-compose.yml` mount — the one thing the PHPUnit test cannot see. Its CLI calls run as
   the `rabbitmq` user: run as root before the server, the CLI creates `.erlang.cookie` owned by root and
   the node dies on `eacces`. It does not prove a boot on an initialised PVC — only preprod does; recover a
