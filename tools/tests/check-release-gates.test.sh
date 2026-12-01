@@ -185,6 +185,18 @@ settings "$TMP/q-ok.sh" "smoke-test-preprod audit-preprod postgres-hba-preprod" 
 expect "job de qualité ancêtre de release-version, requis sur develop : succès" 0 "" \
   "$TMP/q-version.yml" "$TMP/q-ok.sh"
 
+# 4.1 ter racines sans `needs` : aucun ancêtre, rien à juger (et un tableau
+# vide que `set -u` refusait de développer avant bash 4.4 ; sur un bash plus
+# récent, ce cas ne peut pas être rouge sans la garde)
+sed -e '/^  release-version:/,/^  build-images:/{/needs: \[tools-tests\]/d}' \
+  -e '/^  deploy-prod:/,/^  finalize-release:/{/needs: \[tools-tests\]/d}' \
+  "$TMP/ok.yml" >"$TMP/no-roots-needs.yml"
+must_differ "$TMP/no-roots-needs.yml" "$TMP/ok.yml"
+if [ "$(grep -c 'needs: \[tools-tests\]' "$TMP/no-roots-needs.yml")" -ne 0 ]; then
+  fail "gabarit modifié : $TMP/no-roots-needs.yml" "un needs de racine reste"
+fi
+expect "racines sans needs : succès" 0 "" "$TMP/no-roots-needs.yml" "$TMP/ok.sh"
+
 # 4.2 ancêtre de deploy-prod seulement
 sed '/^  deploy-prod:/,/^  finalize-release:/s|needs: \[tools-tests\]|needs: [tools-tests, qualite-extra]|' \
   "$TMP/q.yml" >"$TMP/q-prod.yml"
