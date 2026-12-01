@@ -413,10 +413,11 @@ paths:
   guard 3 (a `success` run required) would refuse only **after** `main` moved. `rollout undo` of
   `postgres` was ruled out (a `Recreate` outage on a workload carrying state, back to a revision that
   may itself predate #593 and read PGDATA's file). `tools/check-release-gates.sh` (its test,
-  `tools/tests/check-release-gates.test.sh`, runs in `tools-tests`) keeps the three facts together:
+  `tools/tests/check-release-gates.test.sh`, runs in `tools-tests`) keeps the four facts together:
   the probe's manifest launched by some job and that job no ancestor of `rollback-preprod`; every
   required check of both rulesets a job of `pipeline.yml`; every job that `needs` `deploy-preprod`,
-  the rollback aside, a required check of `main`. A new probe accusing a workload the rollback does
+  the rollback aside, a required check of `main`; every quality job the release depends on is a
+  required check of `develop` (#789). A new probe accusing a workload the rollback does
   not bring back joins its `NO_ROLLBACK_PROBES` list. **The datastores' `rollout status` checks stay
   in `smoke-test-preprod`** (#603), the one case where a check accusing `postgres` or `rabbitmq` may
   trigger the rollback. A datastore that does not come up with the release — new manifest, node, PVC,
