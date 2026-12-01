@@ -550,7 +550,7 @@ jobs:
   # qui nomme les trois valeurs — on renomme la branche, on ne « corrige » pas
   # la CI. Ses sorties nomment les images de tout le reste de la phase.
   release-version:
-    needs: [test-backend, test-frontend, sast-backend, phpstan-backend, rector-backend, tools-tests, tools-audit-test, frontend-image-headers, backend-nginx-rate-limits, rabbitmq-conf, postgres-hba]
+    needs: [test-backend, test-frontend, sast-backend, phpstan-backend, rector-backend, lsp-check-backend, tools-tests, tools-audit-test, frontend-image-headers, backend-nginx-rate-limits, rabbitmq-conf, postgres-hba]
     if: startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     timeout-minutes: 5 # habituel ~6 s
@@ -1084,7 +1084,7 @@ jobs:
   # personne, c'est un de trop.
   # ---------------------------------------------------------------------------
   deploy-prod:
-    needs: [test-backend, test-frontend, sast-backend, phpstan-backend, rector-backend, tools-tests, tools-audit-test, frontend-image-headers, backend-nginx-rate-limits]
+    needs: [test-backend, test-frontend, sast-backend, phpstan-backend, rector-backend, lsp-check-backend, tools-tests, tools-audit-test, frontend-image-headers, backend-nginx-rate-limits, rabbitmq-conf, postgres-hba]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45 # attentes kubectl cumulées ≤ 34 min (secrets ESO, fenêtre de maintenance, migration, rollouts ; chaque wait-rollout.sh peut dépasser son délai de ~35 s ; un Job en échec encore actif est arrêté par run-job.sh, + 90 s au plus, une fois : le job s'arrête là, #535)
