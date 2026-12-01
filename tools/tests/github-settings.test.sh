@@ -309,7 +309,8 @@ fi
 # ni la liste des manquants. Le code de l'échec (7 ici) est CONSERVÉ : le message le dit.
 run_case "$TMP/no-develop-check.yml" FAKE_GH_FAIL_ON="-X PUT repos/faux/depot/vulnerability-alerts" FAKE_GH_FAIL_CODE=7
 if [ "$code" -eq 7 ] && ! grep -qF "Terminé" "$TMP/stdout" \
-   && [ "$(grep -cxF -- "$missing_line" "$TMP/out")" -eq 2 ] && [ "$(grep -cxF -- "$missing_line" "$TMP/stdout")" -ge 1 ] \
+   && [ "$(grep -cxF -- "$missing_line" "$TMP/out")" -eq 2 ] && [ "$(grep -cxF -- "$missing_line" "$TMP/stdout")" -eq 2 ] \
+   && ! grep -qF "INTERROMPU" "$TMP/stderr" && ! grep -qF "NON appliqué" "$TMP/stderr" \
    && grep -qF "INTERROMPU" "$TMP/stdout" && grep -qF "NON appliqué : le ruleset develop (étape c)" "$TMP/stdout" \
    && grep -qF "code 7" "$TMP/stdout" && grep -qF "pas la sortie 4" "$TMP/stdout"; then
   pass "étape h en échec avec un check manquant : code 7 conservé, manquants et ruleset non appliqué réimprimés sur stdout"
