@@ -180,6 +180,11 @@ expect "job de qualité ancêtre de release-version, non requis : échec" 1 \
   "job qualite-extra : la release en dépend (release-version) $RULE4_TAIL" \
   "$TMP/q-version.yml" "$TMP/ok.sh"
 
+# 4.1 bis le même ancêtre, requis sur develop : rien à signaler
+settings "$TMP/q-ok.sh" "smoke-test-preprod audit-preprod postgres-hba-preprod" "tools-tests qualite-extra"
+expect "job de qualité ancêtre de release-version, requis sur develop : succès" 0 "" \
+  "$TMP/q-version.yml" "$TMP/q-ok.sh"
+
 # 4.2 ancêtre de deploy-prod seulement
 sed '/^  deploy-prod:/,/^  finalize-release:/s|needs: \[tools-tests\]|needs: [tools-tests, qualite-extra]|' \
   "$TMP/q.yml" >"$TMP/q-prod.yml"
