@@ -96,6 +96,18 @@ run_case() {
 writes_seen()  { [ -f "$LOGS/gh.log" ] && grep -qE -- '-X (PATCH|PUT|POST|DELETE)' "$LOGS/gh.log"; }
 gh_calls()     { if [ -f "$LOGS/gh.log" ]; then wc -l <"$LOGS/gh.log"; else echo 0; fi; }
 out_has()      { grep -qF -- "$1" "$TMP/out"; }
+# listed_missing : les lignes « - <nom> (ruleset <x>) » du message, en « nom:x »,
+# triées. expected_missing <noms retirés…> : ce que le message doit lister, un nom
+# retiré comptant pour chaque tableau qui le contient. Comparaison exacte : un nom
+# en trop ou en moins échoue, et un nom contenu dans un autre ne passe pas pour lui.
+listed_missing() { sed -n 's/^  - \(.*\) (ruleset \(.*\))$/\1:\2/p' "$TMP/out" | sort; }
+expected_missing() {
+  local name
+  for name in "$@"; do
+    printf '%s\n' $main_checks | grep -qx -- "$name" && printf '%s:main\n' "$name"
+    printf '%s\n' $develop_checks | grep -qx -- "$name" && printf '%s:develop\n' "$name"
+  done | sort
+}
 
 echo "github-settings.sh : garde des checks requis (#653)"
 
@@ -111,10 +123,10 @@ if grep -qF 'origin/develop:.github/workflows/pipeline.yml' "$LOGS/git.log" 2>/d
 else
   fail "tous présents : le workflow est lu dans origin/develop" "git.log : $(cat "$LOGS/git.log" 2>/dev/null || echo vide)"
 fi
-if writes_seen; then
-  pass "tous présents : le faux gh voit les écritures"
+if [ "$code" -eq 0 ] && writes_seen; then
+  pass "tous présents : code 0, le faux gh voit les écritures"
 else
-  fail "tous présents : le faux gh voit les écritures" "sortie : $(head -c 400 "$TMP/out")"
+  fail "tous présents : code 0, le faux gh voit les écritures" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
 # --- 2. un check de develop absent : arrêt avant toute écriture -----------------
@@ -122,10 +134,10 @@ mapfile -t kept < <(printf '%s\n' $develop_checks | grep -vx -- "$last_develop")
 # shellcheck disable=SC2086
 workflow "$TMP/no-develop-check.yml" $main_checks "${kept[@]}"
 run_case "$TMP/no-develop-check.yml"
-if [ "$code" -eq 4 ] && out_has "$last_develop" && out_has "Expected"; then
-  pass "check de develop absent : code 4, le message nomme « $last_develop » et dit pourquoi"
+if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$last_develop")" ] && out_has "Expected"; then
+  pass "check de develop absent : code 4, le message nomme « $last_develop » seul et dit pourquoi"
 else
-  fail "check de develop absent : code 4, nom et raison dans le message" "code $code : $(head -c 400 "$TMP/out")"
+  fail "check de develop absent : code 4, nom exact et raison dans le message" "code $code : $(head -c 400 "$TMP/out")"
 fi
 if ! writes_seen && [ "$(gh_calls)" -eq 0 ]; then
   pass "check de develop absent : aucun appel gh (donc aucune écriture)"
@@ -143,24 +155,26 @@ mapfile -t kept < <(printf '%s\n' $main_checks | grep -vx -- "$first_main")
 # shellcheck disable=SC2086
 workflow "$TMP/no-main-check.yml" "${kept[@]}" $develop_checks
 run_case "$TMP/no-main-check.yml"
-# Un nom commun aux deux tableaux ne serait pas manquant : on ne juge que s'il ne l'est pas.
-if printf '%s\n' $develop_checks | grep -qx -- "$first_main"; then
-  pass "check de main absent : sauté, « $first_main » est aussi un check de develop (jeu d'essai non discriminant)"
-elif [ "$code" -eq 4 ] && out_has "$first_main" && ! writes_seen; then
-  pass "check de main absent : code 4, le message nomme « $first_main », aucune écriture"
+# Seul un check de main manque : les checks de develop sont tous là.
+if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$first_main")" ] && ! writes_seen; then
+  pass "check de main absent : code 4, le message nomme « $first_main » seul, aucune écriture"
 else
-  fail "check de main absent : code 4, nom, aucune écriture" "code $code : $(head -c 400 "$TMP/out")"
+  fail "check de main absent : code 4, nom exact, aucune écriture" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
 # --- 4. plusieurs manquants : chacun est nommé ----------------------------------
-mapfile -t kept < <(printf '%s\n' $develop_checks | head -n -2)
-workflow "$TMP/two-missing.yml" "${kept[@]}"
+# Les checks de main sont présents : seuls les deux derniers de develop manquent.
+# Découpe en tableau bash, sans `head -n -2` (GNU seulement).
+read -r -a develop_all <<<"$develop_checks"
+develop_kept=("${develop_all[@]:0:${#develop_all[@]}-2}")
+two_removed=("${develop_all[@]: -2}")
+# shellcheck disable=SC2086
+workflow "$TMP/two-missing.yml" $main_checks "${develop_kept[@]}"
 run_case "$TMP/two-missing.yml"
-second_last_develop="$(printf '%s\n' $develop_checks | tail -n 2 | head -n 1)"
-if [ "$code" -eq 4 ] && out_has "$last_develop" && out_has "$second_last_develop"; then
-  pass "plusieurs manquants : chacun est nommé"
+if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "${two_removed[@]}")" ]; then
+  pass "plusieurs manquants : exactement « ${two_removed[*]} », rien d'autre"
 else
-  fail "plusieurs manquants : chacun est nommé" "code $code : $(head -c 400 "$TMP/out")"
+  fail "plusieurs manquants : exactement les deux retirés" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
 # --- 5. un nom qui n'est ni une clé de job à 2 espaces : pas un job --------------
