@@ -73,8 +73,13 @@ paths:
     already required — `gh api` raw content, ref `develop`, in the repository the script writes to, so
     `--repo` is judged, not the clone; no `git fetch`, never the working tree; `main`'s too, a release
     branch being cut from `develop`): a name missing there leaves every PR to `develop` on « Expected ».
-    Exit 4 naming each one, exit 3 if the call fails, the answer is empty or holds no job, before the
-    first write, no bypass: rerun once the job is merged into `develop`. Test:
+    On a missing name it prints each one and **skips only the writes of the `main` and `develop` rulesets**
+    (steps b and c, the only ones carrying the checks), runs every other step — the read-only ones
+    included, so the secrets check (step k) the README asks for after a rotation stays possible — and
+    **exits 4 at the end**, the message repeated (never a silent success; the tags ruleset, which carries
+    no check, is still written); rerun once the job is merged into `develop`. Exit 3 if the call fails,
+    the answer is empty or holds no job: nothing can be judged and a failed call usually means `gh` or
+    the network is down, so it stops before the first write. No bypass. Test:
     `tools/tests/github-settings.test.sh` (fake `git`, which must never be called, and fake `gh`).
   - **Never write `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]` in a
     commit or merge message** — GitHub silently skips the push's run (it happened to the very

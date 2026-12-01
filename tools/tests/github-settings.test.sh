@@ -13,6 +13,11 @@
 # appel (la garde ne doit plus rien lire dans le clone) : jamais un appel réel à
 # l'API GitHub. Une écriture = un appel `gh api -X PATCH|PUT|POST|DELETE`.
 #
+# Un check manquant (code 4) ne bloque que les écritures des rulesets `main` et
+# `develop` (étapes b et c) : les étapes de lecture (g, k, l : le contrôle d'un
+# secret après rotation) se déroulent, et le script sort en 4 à la fin. Une
+# lecture impossible (code 3) arrête tout avant le moindre appel d'écriture.
+#
 # Usage :  tools/tests/github-settings.test.sh
 # ---------------------------------------------------------------------------
 set -euo pipefail
@@ -102,14 +107,20 @@ run_case() {
     bash "$SCRIPT" --repo "$repo_arg" >"$TMP/out" 2>&1 || code=$?
 }
 writes_seen()  { [ -f "$LOGS/gh.log" ] && grep -qE -- '-X (PATCH|PUT|POST|DELETE)' "$LOGS/gh.log"; }
+# ruleset_written <début du nom> : le corps d'un ruleset de ce nom a été envoyé (PUT/POST).
+ruleset_written() { [ -f "$LOGS/gh.stdin" ] && grep -qF -- "\"name\":\"$1" "$LOGS/gh.stdin"; }
+# Les deux rulesets qui portent les checks requis (étapes b et c).
+checks_rulesets_written() { ruleset_written 'main ' || ruleset_written 'develop '; }
+# gh_called <fragment> : un appel gh dont la ligne contient ce fragment.
+gh_called()    { [ -f "$LOGS/gh.log" ] && grep -qF -- "$1" "$LOGS/gh.log"; }
 no_git()       { [ ! -e "$LOGS/git.log" ]; }
 gh_calls()     { if [ -f "$LOGS/gh.log" ]; then wc -l <"$LOGS/gh.log"; else echo 0; fi; }
 out_has()      { grep -qF -- "$1" "$TMP/out"; }
 # listed_missing : les lignes « - <nom> (ruleset <x>) » du message, en « nom:x »,
-# triées. expected_missing <noms retirés…> : ce que le message doit lister, un nom
+# triées, sans doublon (le message est répété à la fin de la sortie). expected_missing <noms retirés…> : ce que le message doit lister, un nom
 # retiré comptant pour chaque tableau qui le contient. Comparaison exacte : un nom
 # en trop ou en moins échoue, et un nom contenu dans un autre ne passe pas pour lui.
-listed_missing() { sed -n 's/^  - \(.*\) (ruleset \(.*\))$/\1:\2/p' "$TMP/out" | sort; }
+listed_missing() { sed -n 's/^  - \(.*\) (ruleset \(.*\))$/\1:\2/p' "$TMP/out" | sort -u; }
 expected_missing() {
   local name
   for name in "$@"; do
@@ -133,10 +144,10 @@ if no_git; then
 else
   fail "tous présents : aucun appel git" "git.log : $(cat "$LOGS/git.log")"
 fi
-if [ "$code" -eq 0 ] && writes_seen; then
-  pass "tous présents : code 0, le faux gh voit les écritures"
+if [ "$code" -eq 0 ] && ruleset_written 'main ' && ruleset_written 'develop ' && ruleset_written 'tags '; then
+  pass "tous présents : code 0, les trois rulesets sont écrits"
 else
-  fail "tous présents : code 0, le faux gh voit les écritures" "code $code : $(head -c 400 "$TMP/out")"
+  fail "tous présents : code 0, les trois rulesets sont écrits" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
 # --- 1 bis. un dépôt passé par --repo : la garde juge CE dépôt, pas le clone -------
@@ -160,10 +171,28 @@ if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$last_devel
 else
   fail "check de develop absent : code 4, nom exact et raison dans le message" "code $code : $(head -c 400 "$TMP/out")"
 fi
-if ! writes_seen && [ "$(gh_calls)" -eq 1 ]; then
-  pass "check de develop absent : un seul appel gh (la lecture du fichier), aucune écriture"
+if ! checks_rulesets_written; then
+  pass "check de develop absent : aucune écriture des rulesets main et develop"
 else
-  fail "check de develop absent : un seul appel gh, aucune écriture" "$(cat "$LOGS/gh.log")"
+  fail "check de develop absent : aucune écriture des rulesets main et develop" "$(cat "$LOGS/gh.stdin")"
+fi
+if gh_called 'secret list --repo faux/depot --env production' && gh_called 'repos/faux/depot/keys' && gh_called '--app dependabot'; then
+  pass "check de develop absent : les étapes de lecture (g, k, l) se déroulent"
+else
+  fail "check de develop absent : les étapes de lecture (g, k, l) se déroulent" "$(cat "$LOGS/gh.log")"
+fi
+if ruleset_written 'tags '; then
+  pass "check de develop absent : le ruleset des tags v*, sans rapport avec les checks, est écrit"
+else
+  fail "check de develop absent : le ruleset des tags v* est écrit" "$(cat "$LOGS/gh.stdin" 2>/dev/null || echo vide)"
+fi
+# Jamais un succès silencieux : le message est répété à la fin de la sortie.
+missing_line="  - $last_develop (ruleset develop)"
+if [ "$(grep -cxF -- "$missing_line" "$TMP/out")" -eq 2 ] && [ "$(tail -n 8 "$TMP/out" | grep -cxF -- "$missing_line")" -eq 1 ] \
+   && tail -n 1 "$TMP/out" | grep -qF "Relancer"; then
+  pass "check de develop absent : le message des manquants est répété à la fin de la sortie"
+else
+  fail "check de develop absent : le message des manquants est répété à la fin" "$(tail -n 12 "$TMP/out")"
 fi
 if out_has "fusion" && out_has "develop"; then
   pass "check de develop absent : le message dit quand relancer (après la fusion dans develop)"
@@ -177,10 +206,10 @@ mapfile -t kept < <(printf '%s\n' $main_checks | grep -vx -- "$first_main")
 workflow "$TMP/no-main-check.yml" "${kept[@]}" $develop_checks
 run_case "$TMP/no-main-check.yml"
 # Seul un check de main manque : les checks de develop sont tous là.
-if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$first_main")" ] && ! writes_seen; then
-  pass "check de main absent : code 4, le message nomme « $first_main » seul, aucune écriture"
+if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$first_main")" ] && ! checks_rulesets_written; then
+  pass "check de main absent : code 4, le message nomme « $first_main » seul, aucun ruleset main ni develop écrit"
 else
-  fail "check de main absent : code 4, nom exact, aucune écriture" "code $code : $(head -c 400 "$TMP/out")"
+  fail "check de main absent : code 4, nom exact, aucun ruleset main ni develop écrit" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
 # --- 4. plusieurs manquants : chacun est nommé ----------------------------------
@@ -205,7 +234,7 @@ fi
     "$last_develop" "$last_develop" "$last_develop" "$last_develop"
 } >"$TMP/decoy.yml"
 run_case "$TMP/decoy.yml"
-if [ "$code" -eq 4 ] && out_has "$last_develop" && ! writes_seen; then
+if [ "$code" -eq 4 ] && out_has "$last_develop" && ! checks_rulesets_written; then
   pass "nom cité en needs, en commentaire ou en clé à 4 espaces : toujours absent"
 else
   fail "nom cité en needs, en commentaire ou en clé à 4 espaces : toujours absent" "code $code : $(head -c 400 "$TMP/out")"
@@ -255,7 +284,7 @@ fi
 
 # --- 9. pas de contournement par l'environnement ------------------------------------
 run_case "$TMP/no-develop-check.yml" SKIP_REQUIRED_CHECKS_GUARD=1 FORCE=1 CI=true
-if [ "$code" -eq 4 ] && ! writes_seen; then
+if [ "$code" -eq 4 ] && ! checks_rulesets_written; then
   pass "aucune variable d'environnement ne contourne la garde"
 else
   fail "aucune variable d'environnement ne contourne la garde" "code $code : $(head -c 400 "$TMP/out")"
