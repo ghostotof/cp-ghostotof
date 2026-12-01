@@ -203,7 +203,7 @@ require_checks_in_develop() {
       echo "NON appliqué : $skipped_text. Les autres rulesets et étapes se déroulent, le script sort en 4 à la fin."
       echo "Relancer ce script après la fusion du job dans develop."
     )"
-    printf '%s\n' "$missing_report" >&2
+    printf '%s\n' "$missing_report"
   fi
 }
 
@@ -437,8 +437,8 @@ done
 finished=1   # le bilan qui suit est le bon : le trap EXIT ne le double pas
 if [ "$main_blocked" -eq 1 ] || [ "$develop_blocked" -eq 1 ]; then
   # Jamais un succès silencieux : les manquants sont répétés, sortie en 4.
-  printf '\nTerminé, SAUF %s, non appliqué(s).\n' "$skipped_text" >&2
-  printf '%s\n' "$missing_report" >&2
+  printf '\nTerminé, SAUF %s, non appliqué(s).\n' "$skipped_text"
+  printf '%s\n' "$missing_report"
   exit 4
 fi
 printf '\nTerminé.\n'

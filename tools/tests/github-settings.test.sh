@@ -230,11 +230,18 @@ else
 fi
 # Jamais un succès silencieux : le message est répété à la fin de la sortie.
 missing_line="  - $last_develop (ruleset develop)"
-if [ "$(grep -cxF -- "$missing_line" "$TMP/out")" -eq 2 ] && [ "$(tail -n 8 "$TMP/out" | grep -cxF -- "$missing_line")" -eq 1 ] \
-   && tail -n 1 "$TMP/out" | grep -qF "Relancer"; then
-  pass "check de develop absent : le message des manquants est répété à la fin de la sortie"
+# Lu sur la SORTIE STANDARD seule (`> log.txt` ne doit pas perdre la garde), comme les
+# étapes ; l'erreur standard est vide : seuls les messages d'erreur fatale (3) y vont.
+if [ "$(grep -cxF -- "$missing_line" "$TMP/stdout")" -eq 2 ] && [ "$(tail -n 8 "$TMP/stdout" | grep -cxF -- "$missing_line")" -eq 1 ] \
+   && tail -n 1 "$TMP/stdout" | grep -qF "Relancer"; then
+  pass "check de develop absent : le message des manquants est répété à la fin de la sortie standard"
 else
-  fail "check de develop absent : le message des manquants est répété à la fin" "$(tail -n 12 "$TMP/out")"
+  fail "check de develop absent : le message des manquants est répété à la fin de la sortie standard" "stdout : $(tail -n 12 "$TMP/stdout")"
+fi
+if grep -qF "Terminé, SAUF le ruleset develop (étape c), non appliqué(s)." "$TMP/stdout" && [ ! -s "$TMP/stderr" ]; then
+  pass "check de develop absent : « Terminé, SAUF… » sur la sortie standard, rien sur l'erreur standard"
+else
+  fail "check de develop absent : « Terminé, SAUF… » sur la sortie standard, erreur standard vide" "stdout : $(tail -n 12 "$TMP/stdout") | stderr : $(head -c 300 "$TMP/stderr")"
 fi
 if out_has "fusion" && out_has "develop"; then
   pass "check de develop absent : le message dit quand relancer (après la fusion dans develop)"
@@ -345,7 +352,7 @@ fi
 
 # --- 6. lecture par l'API en échec : arrêt, statut 3, aucune écriture --------------
 run_case "$TMP/all.yml" FAKE_GH_CONTENT_FAIL=1
-if [ "$code" -eq 3 ] && out_has "a échoué" && ! out_has "Expected" && [ "$(gh_calls)" -eq 1 ] && ! writes_seen && no_git; then
+if [ "$code" -eq 3 ] && grep -qF "a échoué" "$TMP/stderr" && [ ! -s "$TMP/stdout" ] && ! out_has "Expected" && [ "$(gh_calls)" -eq 1 ] && ! writes_seen && no_git; then
   pass "lecture en échec : code 3, message d'échec, la lecture est le seul appel gh, aucun git"
 else
   fail "lecture en échec : code 3, message d'échec, aucune écriture" "code $code : $(head -c 400 "$TMP/out")"
