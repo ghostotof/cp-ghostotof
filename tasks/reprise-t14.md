@@ -101,7 +101,16 @@
   Aucun ruleset ni `github-settings.sh` n'est modifié : ajouter `tools-audit-test` aux checks requis de `develop` est
   une action à confirmer par l'utilisateur (sans elle, une PR vers `develop` pourrait fusionner avec l'audit rouge ;
   les déploiements l'attendent quand même par leurs `needs`). Cela ne bloque pas la fusion vers la mère.
-- **Prochaine action** : étape 05, série 26 (agent sonnet/high) — job `tools-audit-test` (lance
+- **Série 26 faite** : `f45611ef` (non poussé). Job `tools-audit-test` (`timeout-minutes: 15 # habituel ~7 min`,
+  checkout seul), l'audit retiré deux fois de `tools-tests` (`# habituel ~3 min`), `EXCLUDED_SUITE="audit-prod.test.sh"`
+  dans `git-config-isolation.test.sh` avec une ligne `exclu` et une garde d'exclusion périmée (rouge vu sur copie),
+  `tools-audit-test` dans les `needs` de `release-version` et `deploy-prod`, trois règles précisées. Contrôlé par le
+  fil principal : isolation 62 s, 27 `ok`, sortie 0 ; `check-workflow-timeouts`, `check-release-gates`,
+  `check-claude-rules` à 0. Piège noté par l'agent : `mcp-client-register.test.sh` échoue (statut 130) lancé avec `&`
+  dans un shell non interactif (SIGINT ignoré) ; en avant-plan il passe. Proposé, non écrit : une garde « chaque
+  `tools/tests/*.test.sh` est lancé par un job de `pipeline.yml` ». Relecture à faire : `/code-review medium diff
+  7f73c541...HEAD`.
+- **Prochaine action (avant la série 26, pour mémoire)** : étape 05, série 26 (agent sonnet/high) — job `tools-audit-test` (lance
   `tools/tests/audit-prod.test.sh` une fois, `timeout-minutes: 15`, commentaire « habituel ~7 min »), les deux
   lancements de l'audit retirés de `tools-tests`, exclusion nommée et commentée de l'audit dans
   `git-config-isolation.test.sh`, `tools-audit-test` ajouté aux deux `needs` qui citent `tools-tests` (l. 535 et 1069),
