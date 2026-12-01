@@ -164,7 +164,20 @@
     par montées majeures), non touchés ;
   - **27b** (agent sonnet/high, après 27a) : `tools-audit-test` ajouté à `DEVELOP_REQUIRED_CHECKS` de
     `tools/github-settings.sh` ; **le script n'est pas exécuté**, aucun ruleset modifié ; commit seul ;
-  - relecture `/code-review medium diff f361b9da...HEAD`, push, Pipeline `success`, PR #787 `clean`, corps mis à jour,
+  - **27b faite** (`1e2dd021`, agent sonnet/high, contrôlée) : `tools-audit-test` en fin de `DEVELOP_REQUIRED_CHECKS`,
+    une ligne ; `check-release-gates.sh` et son test verts (le garde attrape une faute de frappe dans le nom, pas l'oubli
+    d'un job de `needs` côté `develop`) ; script non exécuté.
+  - **Série 27 relue** (`/code-review medium diff f361b9da...HEAD`, tête `1e2dd021`) : **un important** — rien près du
+    tableau ne dit qu'appliquer le script avant que le job soit dans la Pipeline de `develop` bloque toute PR coupée
+    d'avant (la note `tasks/` sera archivée) ; un nit (7.1.2 plutôt que 7.1.0, à dire dans le corps de PR) ; un
+    préexistant (l'en-tête l. 17 dit « checks requis = la phase 1 », faux : des jobs de phase 1 ne sont pas requis),
+    écrits non corrigés. Pas de harnais de test pour `github-settings.sh` : correctif = commentaire. **Série 28** (agent
+    sonnet/high) : ce commentaire ; puis relecture `/code-review medium diff 1e2dd021...HEAD`.
+  - Branche **`fix/cross-spawn-7-1-2`** préparée dans le worktree `../cp-ghostotof-fix-cross-spawn` (depuis
+    `origin/develop` `d9528f28`, amont retiré, cherry-pick de `65b17e08`, même ligne) ; `npm audit --audit-level=high`
+    (`node:26.8.1-alpine3.24`) : sortie 1 sur `develop`, 0 sur la branche. Pas d'issue (convention des correctifs de
+    dépendances : #780, #768, #741 sans issue). Non poussée : après la Pipeline verte de T14.
+  - push, Pipeline `success`, PR #787 `clean`, corps mis à jour,
     fusion vers la mère, branche supprimée, #653 fermée (L3 à L10 restent), `gh run watch` sur la mère ;
   - puis `fix/*` depuis `origin/develop` dans un worktree séparé (même ligne de lockfile), PR vers `develop`, fusion
     quand tout est vert, issue fermée à la main. **S'arrêter avant L3.**
