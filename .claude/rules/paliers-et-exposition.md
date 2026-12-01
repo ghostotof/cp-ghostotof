@@ -44,6 +44,13 @@ paths:
      half a credential, `login_throttling` or not.
    - The About page is **public in full, on purpose** (audit C3): what it publishes is decided at authoring
      time. Don't reintroduce a conditional filter there (see `AboutContentResource`'s docblock).
+   - **Preprod holds publishable content only** (rule C1, #653): `/api/mcp` is outside preprod's Basic Auth and
+     serves the anonymous and base-tier content without a token. Never real nominative data there, nor content
+     unpublishable at the base tier; nominative is served only to a preprod account (trusted tier, OAuth).
+     The tools read the same payload as the public routes (`#[BackedByRoute]`) and `Portfolio/*` has no draft
+     state: content saved in preprod before a release is readable without Basic Auth through `/api/mcp` before
+     it reaches prod. At each release the operator (never an agent) lists, read-only, the Ingresses of every
+     namespace for the preprod host (`k8s/README.md` §2bis) so that no other object adds a path outside the Basic Auth.
    Mechanics: `docs/adr/0003`, `docs/adr/0001` (amended, invitations), `.claude/rules/security-authentication.md`
    (base access), `.claude/rules/frontend.md` (its expiry on the frontend).
 

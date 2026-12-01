@@ -26,6 +26,11 @@ configMapGenerator:
       # Base des liens construits dans les e-mails sortants (ex. lien de
       # définition de mot de passe d'un utilisateur invité). Consommé par le
       # backend ET le worker Messenger (envoi effectif des e-mails).
+      # Doit rester une origine (schéma, hôte, port), sans chemin : elle
+      # gouverne aussi l'`Origin` et le `Host` admis sur /api/mcp
+      # (allowed_origins et allowed_hosts de mcp.yaml, #731). Le garde
+      # McpAllowedOriginPerEnvironmentTest l'exige, et refuse qu'une autre
+      # ligne de k8s/ nomme cette variable, commentaire compris.
       - APP_FRONTEND_BASE_URL=https://cp-ghostotof.com
       - CV_DOWNLOAD_FILENAME=cv.pdf
       # From des notifications du formulaire de contact (non secret, adresse
@@ -76,3 +81,12 @@ patches:
       - op: replace
         path: /spec/tls/0/secretName
         value: cp-ghostotof-prod-tls
+  # Métadonnées OAuth de la connexion MCP (#647, k8s/base/ingress-oauth-metadata.yaml) :
+  # l'hôte seul, celui de l'ingress principal (le certificat est le sien).
+  - target:
+      kind: Ingress
+      name: cp-ghostotof-oauth-metadata
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: cp-ghostotof.com

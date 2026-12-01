@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useCvDownload } from '../../application/cv/useCvDownload'
+import AccessRefusedNotice from '../ui/admin/AccessRefusedNotice.vue'
+import SessionEndedBanner from '../ui/admin/SessionEndedBanner.vue'
 import IconDownload from '~icons/lucide/download'
 
 const route = useRoute()
@@ -131,6 +133,28 @@ onBeforeUnmount(() => {
         {{ t('admin.nav.users') }}
       </RouterLink>
 
+      <!--
+        Backoffice MCP (#652) : deux onglets de 1er niveau, sur le motif d'« Utilisateurs ». Hors du menu « Contenu » :
+        ils n'éditent aucun contenu publié, ils administrent l'accès au serveur MCP.
+      -->
+      <RouterLink
+        :to="{ name: 'admin-mcp-clients' }"
+        class="btn btn-sm"
+        :class="'admin-mcp-clients' === route.name ? 'btn-gradient' : 'btn-outline-light'"
+        :aria-current="'admin-mcp-clients' === route.name ? 'page' : undefined"
+      >
+        {{ t('admin.nav.mcpClients') }}
+      </RouterLink>
+
+      <RouterLink
+        :to="{ name: 'admin-mcp-connections' }"
+        class="btn btn-sm"
+        :class="'admin-mcp-connections' === route.name ? 'btn-gradient' : 'btn-outline-light'"
+        :aria-current="'admin-mcp-connections' === route.name ? 'page' : undefined"
+      >
+        {{ t('admin.nav.mcpConnections') }}
+      </RouterLink>
+
       <!-- Action, pas une section : à droite, hors des onglets. -->
       <button
         type="button"
@@ -149,11 +173,17 @@ onBeforeUnmount(() => {
 
     <p
       v-if="hasCvDownloadError"
-      class="text-danger small mb-0"
+      class="text-danger-emphasis small mb-0"
       role="alert"
     >
       {{ t('common.downloadCvError') }}
     </p>
+
+    <!-- Un 401 d'une page ne la déplace pas : la fin de session s'annonce ici, une fois (#650, S2). -->
+    <SessionEndedBanner />
+
+    <!-- Un vrai 403 (compte rétrogradé, signature CSRF périmée) : une seule alerte pour toutes les pages (#748, R17, F4). -->
+    <AccessRefusedNotice />
 
     <RouterView />
   </section>

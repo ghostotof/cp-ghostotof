@@ -41,5 +41,11 @@ defineEmits<{ 'update:modelValue': [value: string] }>()
       :required="required"
       @input="$emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
     />
+    <!--
+      Ce qui accompagne le champ sous lui, dans le même bloc `mb-3` : le message
+      d'erreur propre au champ, désigné par son `aria-describedby`. Un élément
+      placé après le composant tomberait sous la marge du bloc, loin du champ.
+    -->
+    <slot />
   </div>
 </template>

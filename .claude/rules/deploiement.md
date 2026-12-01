@@ -32,11 +32,11 @@ paths:
 
 | Rule | Bullets |
 |---|---|
-| this file | `tests/Support/KubernetesManifests`, `watch-refresh-cronjob.yaml` in `resources:`, the two ConfigMaps' hashing, Xdebug, ServiceAccount tokens and Pod Security Admission, Postgres/RabbitMQ state on a PVC, the ACME solvers behind the NetworkPolicies, the daily certificate check (#719) |
+| this file | `tests/Support/KubernetesManifests`, `watch-refresh-cronjob.yaml` in `resources:`, the OAuth metadata Ingress, preprod's MCP Ingress and the closed list of what escapes its Basic Auth (#653), the two ConfigMaps' hashing, Xdebug, ServiceAccount tokens and Pod Security Admission, Postgres/RabbitMQ state on a PVC, the ACME solvers behind the NetworkPolicies, the daily certificate check (#719) |
 | `deploiement-pipeline.md` | migrations as a Job, what « never `kubectl exec` » covers (#520), the migration before the rollout, one rule for every Job's deadline, ExternalSecrets synced first, `smoke-test-preprod`'s message probe, deploy waits failing early, `DEPLOY_MAINTENANCE_WINDOW` |
 | `deploiement-postgres.md` | the two PostgreSQL roles (#575), the bootstrap superuser reachable from the pod only (#593) |
 | `deploiement-etat-hors-pod.md` | no application state on the pod's filesystem (ADR 0005): cache pools, locks, rate limiters, `lock_timeout` and `ConsoleLockWaitBoundTest` |
-| `deploiement-nginx.md` | the eight rate-limit zones (`mcp`, `mcpsession` and the MCP body bound included), `/api/assistant/`'s `fastcgi_pass`, nginx 429s as problem+json, multipart bodies refused in 415 (#686), `real_ip`, `add_header` inheritance, `security.txt` |
+| `deploiement-nginx.md` | the nine rate-limit zones (`mcp`, `mcpsession` and the MCP body bound included, `oauth` since #647), `/api/assistant/`'s `fastcgi_pass`, nginx 429s as problem+json, multipart bodies refused in 415 (#686), `real_ip`, `add_header` inheritance, `security.txt` |
 
 - **A PHPUnit test reads a manifest through `tests/Support/KubernetesManifests`, never by hand**
   (issue #541). `KubernetesManifests::base()` (`k8s/base`) or `::overlay('prod')` (the overlay's
@@ -71,6 +71,38 @@ paths:
   to third parties**; since ADR 0004 the `backend` Deployment does too (`api.anthropic.com`, from the
   backoffice only). The namespace's NetworkPolicies restrict ingress only, so nothing extra is needed today —
   but adding an egress policy would break this Job and the translation assistant first.
+- **A second Ingress object, `k8s/base/ingress-oauth-metadata.yaml`, and why it is apart** (#647, ADR 0006
+  D3). The main Ingress sends `/api` to `backend` and everything else to `frontend`, whose nginx answers 404
+  under `/.well-known/`; the two OAuth metadata documents live **outside `/api`** by standard
+  (`/.well-known/oauth-protected-resource/api/mcp`, `/.well-known/oauth-authorization-server/api/oauth`), so
+  this object routes those two paths, `pathType: Exact` (an `Exact` beats the main object's `/` prefix,
+  nothing else under `/.well-known/` leaves the frontend), to `backend:80`. **Apart, without any
+  annotation**: ingress-nginx applies `auth-*` annotations to every path of one object, and the preprod
+  overlay puts its Basic Auth on the main one — two public, static documents that an MCP client must read
+  without a Basic Auth (it cannot answer one), the reasoning of preprod's `ingress-healthz.yaml`. **No `tls`
+  block nor cert-manager annotation**: ingress-nginx merges the objects of one host into one HTTPS server,
+  covered by the main Ingress's certificate; a second `tls` would make two `Certificate`s manage one Secret.
+  The host is a placeholder each overlay patches to the main Ingress's, and nothing else.
+  `OAuthMetadataIngressTest` (`backend/tests/Mcp/Connection/Infrastructure/Kubernetes/`) pins the paths
+  against `OAuthEndpoints` and the router, no annotation nor certificate, and no overlay patch beyond the
+  host. Preprod's Basic Auth thus no longer covers **all** of the Ingress: `/healthz` and these two
+  documents escape it (`k8s/README.md` §2bis); `/api/mcp`, `/api/oauth/token` and `/api/oauth/revoke` escape it
+  too (#653, `ingress-mcp-oauth.yaml`). `tools/audit-prod.sh` §6ter reads both documents **without** it. Details:
+  `.claude/rules/mcp-oauth.md`.
+- **A third Ingress object in preprod only, `overlays/preprod/ingress-mcp-oauth.yaml`, and the closed list of what
+  escapes the Basic Auth** (#653, decision D-A, ADR 0006 amended 2026-11-30). The paths a **server** calls —
+  `/api/mcp`, `/api/oauth/token`, `/api/oauth/revoke` — route to `backend:80` in `Exact` (they capture no
+  neighbour), without annotation nor `tls`, for the reason above: an MCP client cannot answer a Basic Auth.
+  `/api/oauth/authorize` and the consent page open in the person's browser, which answers it: they **stay behind**
+  it. Prod has no Basic Auth, hence no such object. **The list of objects outside the Basic Auth is closed**:
+  `PreprodBasicAuthScopeTest` (`backend/tests/Shared/Infrastructure/Kubernetes/`) reads the overlay file by file
+  (kustomize is not in the dev container) and applies its patches itself, requires the main Ingress's exact
+  annotations (`satisfy`, `whitelist-source-range` or a snippet undoing the Basic Auth are refused by
+  construction), refuses any other object escaping it, pins each escaping object's path table against the
+  router, the nginx class and the preprod host, and keeps the authorization, consent and account routes behind
+  it — a future annotation-free Ingress added for another need turns it red. `tools/audit-prod.sh` probes the
+  same split on the served preprod (`k8s/README.md` §2bis). To revisit when the VPN access to preprod (#339)
+  lands.
 - **The three backend CronJobs copy their shared settings, on purpose** (#673, decided 2026-10-21): `cache-prune`,
   `messenger-purge` and `watch-refresh` repeat concurrency, histories, `backoffLimit`, the whole pod spec but its
   container (ServiceAccount token, `securityContext`, `seed-cache-system`, volumes) and the container but its name,
@@ -106,8 +138,8 @@ paths:
   trigger travels in a **cookie** — Xdebug 3.5 does not read HTTP headers, and nginx logs the query string.
   Production receives none of this. Procedure in `k8s/README.md`.
 - **No pod mounts a ServiceAccount token, and both namespaces carry Pod Security Admission labels**
-  (audit A17). `automountServiceAccountToken: false` on all seventeen pod specs (the hourly `cache-prune-cronjob.yaml`, #644, among them), the eight Jobs outside kustomize
-  included (`postgres-hba-probe-job.yaml`, #596, among them) — none of them talks to the Kubernetes API (RabbitMQ does no peer discovery here, ESO runs in
+  (audit A17). `automountServiceAccountToken: false` on all eighteen pod specs (the hourly `cache-prune-cronjob.yaml`, #644, among them), the nine Jobs outside kustomize
+  included (`postgres-hba-probe-job.yaml`, #596, and `mcp-client-register-job.yaml`, #653, among them) — none of them talks to the Kubernetes API (RabbitMQ does no peer discovery here, ESO runs in
   its own namespace), so the default `default`-SA token was pure standing credential. The `preprod` and
   `prod` `Namespace` objects set `enforce: baseline` with `audit`/`warn: restricted`: RabbitMQ declares no
   container `securityContext` (constat A18, accepted — v0.5.0 already put it in `CrashLoopBackOff` by
@@ -138,7 +170,7 @@ paths:
   `max_message_size` line, the generator (no `disableNameSuffixHash`, global or per overlay) and the k8s
   mount. **That file can stop the broker from booting** (an unknown key is refused), and `rollback-preprod`
   does not undo `rabbitmq`: `tools/check-rabbitmq-conf.sh` (`make rabbitmq-conf`, CI job `rabbitmq-conf`,
-  needed by `release-version`) boots the pinned image with the file, reads the value the node kept, and
+  needed by `release-version` and `deploy-prod`) boots the pinned image with the file, reads the value the node kept, and
   checks the `docker-compose.yml` mount — the one thing the PHPUnit test cannot see. Its CLI calls run as
   the `rabbitmq` user: run as root before the server, the CLI creates `.erlang.cookie` owned by root and
   the node dies on `eacces`. It does not prove a boot on an initialised PVC — only preprod does; recover a
@@ -224,8 +256,9 @@ paths:
   **chain**, from `s_client`'s last `Verify return code` against the default trust store (a certificate of
   Let's Encrypt's staging CA, or a missing intermediate, has the right name and expiry). An unreadable
   certificate, an invalid threshold or a missing verification line fails, never passes. Both scripts stop
-  in 2 when a library fails to load (without `-e`, a failed `source` let the check pass, review of #719 —
-  `security-headers.sh` included). `tools/tests/tls-certificate.test.sh` (`tools-tests`) proves each verdict on
+  in 2 when a library fails to load, saying « introuvable ou invalide » with bash's own error left on stderr
+  (#748, C6-7; without `-e`, a failed `source` let the check pass, review of #719 — `security-headers.sh`
+  included). `tools/tests/tls-certificate.test.sh` (`tools-tests`) proves each verdict on
   certificates of a test CA (`openssl ca`, any start and end), and the script end to end against local
   `openssl s_server`s (`NAME@ADDRESS:PORT`, the test CA given by OpenSSL's own `SSL_CERT_FILE`); each
   measured red by mutation (chain never judged, a fixed 25 in `auto`, rounding down). **The host list is

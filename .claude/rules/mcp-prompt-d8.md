@@ -11,7 +11,7 @@ paths:
 # Backend — `Mcp`: the prompt and the D8 guard
 
 > Split out of `.claude/rules/mcp.md` (#673), whose index lists every MCP rule. Decisions: `docs/adr/0006-serveur-mcp.md`;
-> spec `.claude/specs/0007-mcp-server.md`. The index of every rule is at the top of `.claude/CLAUDE.md`.
+> spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`. The index of every rule is at the top of `.claude/CLAUDE.md`.
 
 - **The prompt** (#642): `Presentation/Prompt/PresentForRolePrompt`, `present_for_role(role, locale)`,
   one user message in French or English — instructions (rely on the tools only, cite the tool behind each
@@ -61,7 +61,9 @@ paths:
   instruction sixty lines down, or mimicked on its own line an end of block and a fake reminder) — a pasted
   list becomes one line, accepted —, then trimmed; refused without a letter or digit. `delimited($tag)`
   writes the block. A refusal (and an unknown language) is a `PromptGetException`, the only
-  error the SDK 0.8.1 renders with its message — `-32603`, where the protocol wants `-32602`. **Both parameters
+  exception a prompt can throw to refuse a value whose message the pinned SDK (`composer.json`) renders
+  (`GetPromptHandler`) — `-32603`, where the protocol wants `-32602`; the SDK renders `-32602` only for
+  `PromptNotFoundException`, an unknown prompt, not a refused value. **Both parameters
   are untyped (`mixed`)** (#663): typed `string`, the SDK cast an argument of another type itself — an array became
   `"Array"` with a PHP `warning` on the `php` channel (fixed text, no value), a line an anonymous caller produced at
   will in production. `PromptRole::fromInput()` refuses anything but a string with `NOT_A_TEXT` — a missing `role`
@@ -91,8 +93,13 @@ paths:
   answers to invalid input (too long, empty, unknown language, required argument missing), all built from
   what `prompts/list` declares; `completion/complete` on every prompt argument; every tool's answer to an
   unknown language; and the **output of the tools without a route** (`McpExposureSymmetryTest::TOOLS_WITHOUT_ROUTE`,
-  public for that), which the server writes itself — a route-backed tool's output is its route's content (D1)
-  and is not read. `testEverySurfaceTheServerWritesIsRead` pins that list. Through
+  public for that), which the server writes itself — the nominative tool's calls alone marked `openai/`, so that
+  its refusal without a connection, text and `_meta["mcp/www_authenticate"]` challenge included, is read past the
+  deferred 401 (#648), the other tools called unmarked, as Claude clients call them; **never its authenticated
+  output**, the corpus, which names the author by design — a route-backed tool's output is its route's content (D1)
+  and is not read —; that 401's `WWW-Authenticate` challenge, and the one of the `invalid_token` 401 any anonymous
+  caller gets by presenting a refused Bearer (a malformed `Bearer x`, final review of #648).
+  `testEverySurfaceTheServerWritesIsRead` pins that list. Through
   `tests/Mcp/Support/AuthorMentions` it refuses, after NFKD folding (full width, accents and `\p{Cf}` removed,
   so a soft hyphen inside the name does not split it), case and punctuation ignored: the full name and each
   word of three letters or more as whole words; failing that, the name joined or a word of five letters or
@@ -101,7 +108,11 @@ paths:
   exception —; and any run of six consecutive words of the nominative CV. Every string read, keys included.
   Each finding is an `AuthorMention` (path, `MentionKind`, term number), **never the term nor the text carrying
   it**. The exceptions are `AuthorNeverNamedTest::admitted()`, copied from ADR 0006's closed list (the server
-  name, `get_contact_info`'s URL in both its forms), admitted at their path and for their exact value only,
+  name, `get_contact_info`'s URL in both its forms, and since #648 the challenge's `resource_metadata` URL — the
+  deferred 401's header, the refused Bearer's (`, error="invalid_token"` appended) and the nominative refusal's
+  `_meta`, each challenge written out whole in the test,
+  `error_description` included, copied from the ADR and never read from `src/` — neither `BearerChallenge` nor the
+  tool's constant, which would carry a name slipped into them), admitted at their path and for their exact value only,
   and checked to be still published as written (`assertTrue`, no diff that would print the value). The CV is
   the file `GET /api/cv` serves (`app.cv_file_path`, through the corpus's `PdfTextExtractorInterface`):
   textless in CI (`dummy.pdf`); any other file present must yield a text, or the guard fails rather than
@@ -115,8 +126,10 @@ paths:
   `symfony/mcp-bundle`, which write what the server publishes, was never checked against the real name in its
   own run (only after its merge, on `develop`'s). Without the Dependabot copy, a Dependabot run fails the guard,
   saying so, like an empty name anywhere else. Accepted: the name then reaches the dependency code of a
-  Dependabot branch not reviewed yet — the code it would reach on `develop` once merged; the alternative (an
-  `ignore` of the two packages in `dependabot.yml`, bumped by hand) gave up their update PRs.
+  Dependabot branch not reviewed yet — the code it would reach on `develop` once merged. **Since 2026-11-06 that
+  `ignore` is adopted** (ADR 0006 D7 amended, #731), for another reason (0.x pinned exact, a bump read in the
+  changelogs): `dependabot.yml` ignores `symfony/mcp-*` and `mcp/*`, bumped by hand on a branch of ours whose
+  run reads the repository secret; the Dependabot copy stays for every other Dependabot run, which runs the guard too.
   `tools/tests/d8-guard-step.test.sh` (`tools-tests`) pins that step: the secret in its `env`, no fallback in its
   script, no other line of `pipeline.yml` naming the variable (`.github/` is not mounted in the dev container,
   hence a shell test rather than PHPUnit); `tools/github-settings.sh` (step `l`) checks both copies exist. **Under `GITHUB_ACTIONS` a failure gives the number

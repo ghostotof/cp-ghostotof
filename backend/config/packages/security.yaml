@@ -1,4 +1,27 @@
 security:
+    # Ce que les échecs d'authentification laissent voir au client (#732). Écrit
+    # à sa valeur par défaut, `none`, pour que ce ne soit pas un défaut de Symfony
+    # qui le décide : avec `none`, AuthenticatorManager remplace la
+    # `UserNotFoundException` et tout `AccountStatusException` (hors
+    # `CustomUserMessageAccountStatusException`) par `Bad credentials.`. C'est ce
+    # qui fait répondre au JWT d'un compte supprimé `Invalid credentials.`. Le
+    # refus d'un JWT d'un autre compte (SessionOfAnotherAccountRefusalListener)
+    # n'est pas masqué : son exception étend AuthenticationException, et son
+    # `Invalid credentials.` vient de getMessageKey(). Les deux répondent donc la
+    # même chose : aucun oracle « ce nom existe de nouveau ». Avec `all`, le
+    # compte supprimé répondrait `Username could not be found.`. `account_status`
+    # garde la `UserNotFoundException` masquée et ne démasque que les
+    # `AccountStatusException` : le compte supprimé y répondrait encore la même
+    # chose (mesuré : le test de réponse nommé ci-dessous reste vert sous
+    # `account_status`, rouge sous `all`), mais un refus d'état du compte y
+    # rendrait son propre message.
+    # Pour tous les environnements, jamais pour un seul : un environnement qui
+    # répondrait autrement n'éprouverait pas celui de la production.
+    # SessionBeforePasswordChangeTest::testTheRefusalAnswersExactlyWhatADeletedAccountAnswers
+    # pince la réponse, ExposeSecurityErrorsIsPinnedTest la valeur, lue sur
+    # l'AuthenticatorManager de chaque firewall (rouge sous `account_status`).
+    expose_security_errors: none
+
     # https://symfony.com/doc/current/security.html#registering-the-user-hashing-passwords
     password_hashers:
         # bcrypt et son coût écrits en clair, pas `auto` (issue #590, constat
@@ -42,6 +65,17 @@ security:
         app_users:
             chain:
                 providers: [base_access_users, cpg_users]
+
+        # Firewall `mcp` (#648) : l'utilisateur est une connexion MCP, relue
+        # avec son jeton par McpBearerAuthenticator, dont le badge porte son
+        # propre chargeur. Ce fournisseur ne charge donc rien (tout chargement
+        # par identifiant échoue, sans le citer) et ne rafraîchit rien (le
+        # firewall est sans état) ; il n'existe que parce que SecurityBundle en
+        # exige un par firewall dès que plusieurs sont déclarés. Jamais
+        # `cpg_users` ici : ce serait un chemin qui charge un compte par son
+        # identifiant de connexion sur /api/mcp.
+        mcp_connections:
+            id: App\Mcp\Connection\Infrastructure\Security\McpConnectionUserProvider
 
     firewalls:
         # Pas de firewall `dev` (`^/(_profiler|_wdt|assets|build)/`,
@@ -96,12 +130,56 @@ security:
         # lit donc pas le cookie BEARER : c'est ce qui rend sûre l'exclusion de
         # /api/mcp de la garde CSRF (CsrfCookieRequestSubscriber) — une page
         # tierce qui ferait poster le navigateur d'une personne de confiance n'y
-        # emprunterait aucune identité. Aucun authentificateur en phase 1 ; la
-        # phase 2 n'y ajoutera que celui de la connexion MCP (Bearer en en-tête).
+        # emprunterait aucune identité. Son seul authentificateur (#648) est
+        # celui de la connexion MCP : `Authorization: Bearer <jeton opaque>`,
+        # relu en base à chaque requête avec la connexion, le compte et ses
+        # rôles, en une requête (McpBearerAuthenticator). Sans cet en-tête, ou
+        # sous un autre schéma (le `Basic` du Basic Auth de la préprod), la
+        # requête reste anonyme ; un jeton présenté et refusé est un 401
+        # `invalid_token` sur toute requête. Pas de `jwt`, aucun cookie lu.
         # Borné par `$` : la route n'a pas de sous-chemin, un voisin
         # (`/api/mcpx`) retombe dans `api` (AccessControlAnchoringTest).
         mcp:
             pattern: ^/api/mcp$
+            stateless: true
+            provider: mcp_connections
+            custom_authenticators:
+                - App\Mcp\Connection\Infrastructure\Security\McpBearerAuthenticator
+
+        # Les deux documents de métadonnées OAuth de la connexion MCP (#647,
+        # RFC 9728 et RFC 8414), hors /api parce que la norme fixe leur chemin
+        # (chemin bien connu suivi de celui de la ressource ou de l'émetteur).
+        # Stateless, aucun authentificateur, aucun cookie lu — un document
+        # public, identique pour tous. Un firewall chacun, plutôt qu'aucun :
+        # une route hors /api a son propre firewall et sa propre règle
+        # access_control (RouterScopeTest), jamais une exposition implicite.
+        # Bornés par `$` sur leur chemin exact, le `.` échappé : un voisin
+        # (`/.well-known/oauth-authorization-server` seul, `…/api/mcpx`) ne
+        # relève d'aucun firewall et le routeur lui répond 404
+        # (AccessControlAnchoringTest). Placés avant `api` comme `mcp`, même
+        # si leurs chemins ne commencent pas par /api.
+        oauth_resource_metadata:
+            pattern: ^/\.well-known/oauth-protected-resource/api/mcp$
+            stateless: true
+
+        oauth_server_metadata:
+            pattern: ^/\.well-known/oauth-authorization-server/api/oauth$
+            stateless: true
+
+        # Les trois points du serveur d'autorisation OAuth de la connexion MCP
+        # (#647) : autorisation, jeton, révocation. Stateless, aucun
+        # authentificateur, aucun cookie lu. Un client MCP n'est pas un
+        # navigateur ; le point d'autorisation, que le navigateur de la
+        # personne atteint, ne fait que valider la demande et renvoyer
+        # vers la page de consentement — l'identité n'est lue qu'au
+        # consentement. Sous le firewall `api`, un cookie BEARER illisible
+        # vaudrait un 401 au lieu de la réponse anonyme. Le consentement
+        # (`/api/oauth/consent`) n'est pas ici : il lit la personne, il reste
+        # sous `api`. Borné par `$` sur les trois chemins exacts : un voisin
+        # (`/api/oauth/authorizex`, `/api/oauth/authorize/x`) retombe dans
+        # `api` (AccessControlAnchoringTest). Avant `api`, comme `mcp`.
+        oauth:
+            pattern: ^/api/oauth/(authorize|token|revoke)$
             stateless: true
 
         # Toutes les autres routes /api : authentification par JWT extrait du cookie
@@ -152,6 +230,13 @@ security:
         # à partir du CV, donc du même palier que lui. Placée avant les règles
         # ROLE_USER ; le préfixe ne commence pas par /api/cv.
         - { path: ^/api/assistant(/|$), roles: ROLE_TRUSTED }
+        # Consentement à une connexion MCP (#647, ADR 0006 D3) : il accorde à un
+        # client la lecture du corpus nominatif au nom de la personne, donc le
+        # palier de confiance, comme /api/cv. Sous le firewall `api` (cookie de
+        # la personne) et la garde CSRF ; les trois autres points OAuth
+        # (`oauth`, sans authentificateur) n'ont pas de règle et ne sont pas
+        # sous ce préfixe. Avant les règles ROLE_USER.
+        - { path: ^/api/oauth/consent(/|$), roles: ROLE_TRUSTED }
         # ADR 0003 D5 : contenu du palier de base — publiable en soi, mais pas
         # anonyme. ROLE_USER suffit (le jeton D6 comme un compte réel).
         - { path: ^/api/case-studies(/|$), roles: ROLE_USER }
@@ -159,6 +244,13 @@ security:
         # ROLE_TRUSTED ci-dessus le capturerait (première règle qui matche —
         # l'ancre n'y change rien, /api/cv/anonymous serait dans son sous-arbre).
         - { path: ^/api/anonymous-cv(/|$), roles: ROLE_USER }
+        # Les deux documents de métadonnées OAuth (#647), publics par nature :
+        # un client MCP les lit avant toute connexion. Aux motifs exacts de
+        # leurs firewalls. En dernier : leurs chemins sont hors /api, aucune
+        # règle ci-dessus ne peut les capturer ni être capturée par elles, et
+        # la règle du backoffice reste la première de la liste.
+        - { path: ^/\.well-known/oauth-protected-resource/api/mcp$, roles: PUBLIC_ACCESS }
+        - { path: ^/\.well-known/oauth-authorization-server/api/oauth$, roles: PUBLIC_ACCESS }
 
 when@test:
     security:

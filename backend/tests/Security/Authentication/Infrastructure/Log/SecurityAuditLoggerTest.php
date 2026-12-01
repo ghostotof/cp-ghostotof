@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Tests\Security\Authentication\Infrastructure\Log;
 
+use App\Mcp\Connection\Domain\ValueObject\RevocationCause;
+use App\Security\Authentication\Application\AuditOrigin;
 use App\Security\Authentication\Infrastructure\Log\LoginIdentifierFingerprint;
 use App\Security\Authentication\Infrastructure\Log\SecurityAuditLogger;
 use App\Security\User\Domain\Entity\CpgUser;
 use App\Security\User\Domain\ValueObject\BaseAccessUser;
+use App\Tests\Security\Authentication\Fixtures\AuditedMcpConnection;
 use App\Tests\Support\TestCredentials;
 use Closure;
 use Monolog\Handler\TestHandler;
@@ -22,6 +25,7 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Symfony\Component\Security\Core\User\InMemoryUser;
 use Symfony\Component\Security\Core\User\UserInterface;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * D5 (audit 2026-09-16, constat A5) : un seul point d'entrée pour le journal
@@ -247,6 +251,51 @@ final class SecurityAuditLoggerTest extends TestCase
             'actor' => $super->accountId(),
             'ip' => self::IP,
             'path' => '/api/backoffice/users',
+        ], $this->singleRecord()->context);
+    }
+
+    /**
+     * Issue #651 : le refus du document de métadonnées d'un client MCP nomme
+     * l'hôte et la cause, rien d'autre — ni l'URL ni le corps reçu. Personne
+     * n'est connecté à ce stade : l'acteur est anonyme.
+     */
+    public function testAClientMetadataRefusalNamesTheHostAndTheCause(): void
+    {
+        $this->pushRequest('/api/oauth/authorize', 'GET');
+
+        $this->auditLogger->mcpClientMetadataRefused('claude.ai', 'address-blocked');
+
+        $record = $this->singleRecord();
+
+        self::assertSame([
+            'event' => 'mcp-client-metadata-refused',
+            'clientHost' => 'claude.ai',
+            'cause' => 'address-blocked',
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/oauth/authorize',
+        ], $record->context);
+        self::assertArrayNotHasKey('clientId', $record->context);
+        self::assertArrayNotHasKey('url', $record->context);
+        self::assertArrayNotHasKey('userId', $record->context);
+    }
+
+    /**
+     * Issue #651 : le refus d'une ligne `cimd` non admise ne nomme que l'hôte
+     * de la ligne ; jamais le `client_id`, qui vient d'un anonyme.
+     */
+    public function testAStoredCimdRowRefusalNamesOnlyTheHost(): void
+    {
+        $this->pushRequest('/api/oauth/authorize', 'GET');
+
+        $this->auditLogger->mcpClientRowNotAdmitted('claude.ai');
+
+        self::assertSame([
+            'event' => 'mcp-client-row-not-admitted',
+            'clientHost' => 'claude.ai',
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/oauth/authorize',
         ], $this->singleRecord()->context);
     }
 
@@ -552,6 +601,392 @@ final class SecurityAuditLoggerTest extends TestCase
     }
 
     /**
+     * Connexion MCP accordée (#647) : le compte par son UUID, la connexion par
+     * le sien, le client par son identifiant public (`client_id` d'OAuth,
+     * celui d'un client public, sans secret). Jamais le code émis ni un jeton.
+     */
+    public function testMcpConnectionGrantedNamesTheAccountTheConnectionAndTheClient(): void
+    {
+        $this->pushRequest('/api/oauth/consent', 'POST');
+        $account = new CpgUser('trusted', 'hashed-password');
+        $account->setRoles([CpgUser::ROLE_TRUSTED]);
+        $this->authenticate($account);
+        $connectionId = Uuid::v7();
+
+        $this->auditLogger->mcpConnectionGranted(new AuditedMcpConnection($account, $connectionId, 'https://client.example.test/metadata.json'));
+
+        self::assertSame([
+            'event' => 'mcp-connection-granted',
+            'userId' => $account->getId()->toRfc4122(),
+            'connectionId' => $connectionId->toRfc4122(),
+            'clientId' => 'https://client.example.test/metadata.json',
+            'actor' => $account->getId()->toRfc4122(),
+            'ip' => self::IP,
+            'path' => '/api/oauth/consent',
+        ], $this->singleRecord()->context);
+    }
+
+    /**
+     * Lecture du corpus nominatif par une connexion MCP (#648, ADR 0006 D5) :
+     * le compte par son UUID — sujet et auteur, puisque c'est le jeton de sa
+     * connexion qui a été authentifié —, la connexion par le sien, le client
+     * par son identifiant public, l'outil par son nom. Jamais le jeton
+     * présenté, son empreinte, ni rien du corpus.
+     */
+    public function testNominativeCorpusReadNamesTheAccountTheConnectionTheClientAndTheTool(): void
+    {
+        $this->pushRequest('/api/mcp', 'POST');
+        $account = new CpgUser('trusted', 'hashed-password');
+        $account->setRoles([CpgUser::ROLE_TRUSTED]);
+        $this->authenticate($account);
+        $connectionId = Uuid::v7();
+
+        $this->auditLogger->nominativeCorpusRead(new AuditedMcpConnection($account, $connectionId, 'https://client.example.test/metadata.json'), 'get_nominative_corpus');
+
+        $record = $this->singleRecord();
+        self::assertSame('Nominative corpus read.', $record->message);
+        self::assertSame([
+            'event' => 'nominative-corpus-read',
+            'userId' => $account->getId()->toRfc4122(),
+            'connectionId' => $connectionId->toRfc4122(),
+            'clientId' => 'https://client.example.test/metadata.json',
+            'tool' => 'get_nominative_corpus',
+            'actor' => $account->getId()->toRfc4122(),
+            'ip' => self::IP,
+            'path' => '/api/mcp',
+        ], $record->context);
+    }
+
+    /**
+     * Connexion MCP révoquée (#649) : le compte par son UUID, la connexion par
+     * le sien, le client par son identifiant public, la cause en un mot
+     * stable. L'acteur est lu comme d'habitude : au point de jeton ou de
+     * révocation, aucun firewall n'authentifie personne, d'où `anonymous`.
+     */
+    public function testMcpConnectionRevokedNamesTheAccountTheConnectionTheClientAndTheCause(): void
+    {
+        $this->pushRequest('/api/oauth/token', 'POST');
+        $account = new CpgUser('trusted', 'hashed-password');
+        $connectionId = Uuid::v7();
+
+        $this->auditLogger->mcpConnectionRevoked(new AuditedMcpConnection($account, $connectionId, 'https://client.example.test/metadata.json'), 'refresh-token-reuse');
+
+        $record = $this->singleRecord();
+        self::assertSame('MCP connection revoked.', $record->message);
+        self::assertSame([
+            'event' => 'mcp-connection-revoked',
+            'userId' => $account->getId()->toRfc4122(),
+            'connectionId' => $connectionId->toRfc4122(),
+            'clientId' => 'https://client.example.test/metadata.json',
+            'cause' => 'refresh-token-reuse',
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/oauth/token',
+        ], $record->context);
+    }
+
+    /**
+     * Connexion MCP remplacée au premier échange du code d'un nouvel accord
+     * (#726, B3) : le même événement que la révocation, cause `superseded`,
+     * et la connexion qui la remplace (`supersededBy`, son UUID RFC 4122) —
+     * la ligne s'écrit sur la requête de l'échange, plus sur celle du
+     * consentement, et rien d'autre ne relie la coupure à l'accord qui l'a
+     * causée. L'acteur est lu comme d'habitude : `anonymous` au point de jeton.
+     */
+    public function testMcpConnectionSupersededNamesTheConnectionThatReplacesIt(): void
+    {
+        $this->pushRequest('/api/oauth/token', 'POST');
+        $account = new CpgUser('trusted', 'hashed-password');
+        $revokedId = Uuid::v7();
+        $keptId = Uuid::v7();
+
+        $this->auditLogger->mcpConnectionSuperseded(new AuditedMcpConnection($account, $revokedId, 'https://client.example.test/metadata.json'), $keptId);
+
+        $record = $this->singleRecord();
+        self::assertSame('MCP connection revoked.', $record->message);
+        self::assertSame([
+            'event' => 'mcp-connection-revoked',
+            'userId' => $account->getId()->toRfc4122(),
+            'connectionId' => $revokedId->toRfc4122(),
+            'clientId' => 'https://client.example.test/metadata.json',
+            // Le mot de la cause du domaine MCP, que le journal écrit sans en dépendre.
+            'cause' => RevocationCause::Superseded->value,
+            'supersededBy' => $keptId->toRfc4122(),
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/oauth/token',
+        ], $record->context);
+    }
+
+    /**
+     * Refus d'un jeton d'accès MCP connu (#649) : le compte par son UUID, la
+     * connexion, le client par son identifiant public, la cause — le mot de
+     * `BearerRefusal`. L'acteur est lu comme d'habitude : le refus a lieu
+     * avant toute authentification, d'où `anonymous`.
+     */
+    public function testMcpAccessTokenRefusedNamesTheAccountTheConnectionTheClientAndTheCause(): void
+    {
+        $this->pushRequest('/api/mcp', 'POST');
+        $account = new CpgUser('trusted', 'hashed-password');
+        $connectionId = Uuid::v7();
+
+        $this->auditLogger->mcpAccessTokenRefused(new AuditedMcpConnection($account, $connectionId, 'https://client.example.test/metadata.json'), 'connection-expired');
+
+        $record = $this->singleRecord();
+        self::assertSame('MCP access token refused.', $record->message);
+        self::assertSame([
+            'event' => 'mcp-access-token-refused',
+            'userId' => $account->getId()->toRfc4122(),
+            'connectionId' => $connectionId->toRfc4122(),
+            'clientId' => 'https://client.example.test/metadata.json',
+            'cause' => 'connection-expired',
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/mcp',
+        ], $record->context);
+    }
+
+    /**
+     * Un code ou un jeton de rafraîchissement authentique refusé au point de
+     * jeton (#725) : la connexion qu'il désigne, la cause — le mot de
+     * `GrantRefusal` —, le grant et le client qui l'a présenté, ici un autre
+     * que celui de la connexion. L'acteur est `anonymous` : le point de jeton
+     * n'authentifie personne.
+     */
+    public function testMcpGrantRefusedNamesTheConnectionTheCauseTheGrantAndThePresentingClient(): void
+    {
+        $this->pushRequest('/api/oauth/token', 'POST');
+        $account = new CpgUser('trusted', 'hashed-password');
+        $connectionId = Uuid::v7();
+
+        $this->auditLogger->mcpGrantRefused(
+            new AuditedMcpConnection($account, $connectionId, 'https://client.example.test/metadata.json'),
+            'authorization_code',
+            'foreign-client',
+            'https://other-client.example.test/metadata.json',
+        );
+
+        $record = $this->singleRecord();
+        self::assertSame('MCP grant refused.', $record->message);
+        self::assertSame([
+            'event' => 'mcp-grant-refused',
+            'userId' => $account->getId()->toRfc4122(),
+            'connectionId' => $connectionId->toRfc4122(),
+            'clientId' => 'https://client.example.test/metadata.json',
+            'cause' => 'foreign-client',
+            'grantType' => 'authorization_code',
+            'presentingClientId' => 'https://other-client.example.test/metadata.json',
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/oauth/token',
+        ], $record->context);
+    }
+
+    /**
+     * L'expiration d'une connexion MCP, constatée par la purge planifiée
+     * (#649) : le même événement que la révocation, cause `expired`, et
+     * l'acteur `system`, comme la purge des invitations — jamais le jeton de
+     * sécurité, qu'une commande n'a pas.
+     */
+    public function testMcpConnectionExpiredIsARevocationWithSystemAsActor(): void
+    {
+        $account = new CpgUser('trusted', 'hashed-password');
+        $connectionId = Uuid::v7();
+
+        $this->auditLogger->mcpConnectionExpired(new AuditedMcpConnection($account, $connectionId, 'https://client.example.test/metadata.json'));
+
+        self::assertSame([
+            'event' => 'mcp-connection-revoked',
+            'userId' => $account->getId()->toRfc4122(),
+            'connectionId' => $connectionId->toRfc4122(),
+            'clientId' => 'https://client.example.test/metadata.json',
+            // Le mot de la cause du domaine MCP, que le journal écrit sans en dépendre.
+            'cause' => RevocationCause::Expired->value,
+            'actor' => 'system',
+            'ip' => null,
+            'path' => null,
+        ], $this->singleRecord()->context);
+    }
+
+    /**
+     * Un client MCP enregistré (#652) depuis le backoffice : le client par son
+     * identifiant public et son mode d'enregistrement, l'acteur lu dans le
+     * jeton — le compte qui administre, désigné par son UUID. Jamais ses URI
+     * de redirection ni son nom d'affichage.
+     */
+    public function testMcpClientRegisteredFromARequestNamesTheClientAndTheRegistrationWithTheTokenAsActor(): void
+    {
+        $this->pushRequest('/api/backoffice/mcp-clients', 'POST');
+        $super = $this->authenticatedSuper();
+
+        $this->auditLogger->mcpClientRegistered('client-public-id', 'manual', AuditOrigin::Request);
+
+        $record = $this->singleRecord();
+        self::assertSame('MCP client registered.', $record->message);
+        self::assertSame([
+            'event' => 'mcp-client-registered',
+            'clientId' => 'client-public-id',
+            'registration' => 'manual',
+            'actor' => $super->accountId(),
+            'ip' => self::IP,
+            'path' => '/api/backoffice/mcp-clients',
+        ], $record->context);
+        self::assertArrayNotHasKey('redirectUris', $record->context);
+        self::assertArrayNotHasKey('name', $record->context);
+    }
+
+    /**
+     * Enregistré en ligne de commande : hors requête, le jeton n'existe pas et
+     * `anonymous` suggérerait un appelant HTTP. L'acteur est `console`, comme
+     * pour `user-created`, même si un jeton traînait dans le stockage.
+     */
+    public function testMcpClientRegisteredFromTheConsoleHasConsoleAsActorWhateverTheToken(): void
+    {
+        $this->authenticatedSuper();
+
+        $this->auditLogger->mcpClientRegistered('client-public-id', 'manual', AuditOrigin::Console);
+
+        $record = $this->singleRecord();
+        self::assertSame('MCP client registered.', $record->message);
+        self::assertSame([
+            'event' => 'mcp-client-registered',
+            'clientId' => 'client-public-id',
+            'registration' => 'manual',
+            'actor' => 'console',
+            'ip' => null,
+            'path' => null,
+        ], $record->context);
+        self::assertArrayNotHasKey('redirectUris', $record->context);
+        self::assertArrayNotHasKey('name', $record->context);
+    }
+
+    /**
+     * Un client révisé (#652) : seul le nombre d'URI de redirection sort,
+     * jamais les URI elles-mêmes ni le nom du client.
+     */
+    public function testMcpClientRevisedCarriesTheNumberOfRedirectUrisNeverTheUrisNorTheName(): void
+    {
+        $this->pushRequest('/api/backoffice/mcp-clients/client-public-id', 'PUT');
+        $super = $this->authenticatedSuper();
+
+        $this->auditLogger->mcpClientRevised('client-public-id', 3, 2, 1);
+
+        $record = $this->singleRecord();
+        self::assertSame('MCP client revised.', $record->message);
+        self::assertSame([
+            'event' => 'mcp-client-revised',
+            'clientId' => 'client-public-id',
+            'redirectUriCount' => 3,
+            'addedRedirectCount' => 2,
+            'removedRedirectCount' => 1,
+            'actor' => $super->accountId(),
+            'ip' => self::IP,
+            'path' => '/api/backoffice/mcp-clients/client-public-id',
+        ], $record->context);
+        self::assertArrayNotHasKey('redirectUris', $record->context);
+        self::assertArrayNotHasKey('name', $record->context);
+    }
+
+    /**
+     * Un client supprimé (#652) : son identifiant, son mode d'enregistrement
+     * et le nombre de connexions que la suppression a coupées.
+     */
+    public function testMcpClientRemovedCarriesTheRegistrationAndTheNumberOfCutConnections(): void
+    {
+        $this->pushRequest('/api/backoffice/mcp-clients/client-public-id', 'DELETE');
+        $super = $this->authenticatedSuper();
+
+        $this->auditLogger->mcpClientRemoved('client-public-id', 'manual', 2);
+
+        $record = $this->singleRecord();
+        self::assertSame('MCP client removed.', $record->message);
+        self::assertSame([
+            'event' => 'mcp-client-removed',
+            'clientId' => 'client-public-id',
+            'registration' => 'manual',
+            'cutConnections' => 2,
+            'actor' => $super->accountId(),
+            'ip' => self::IP,
+            'path' => '/api/backoffice/mcp-clients/client-public-id',
+        ], $record->context);
+        self::assertArrayNotHasKey('redirectUris', $record->context);
+        self::assertArrayNotHasKey('name', $record->context);
+    }
+
+    /**
+     * F-C : le compte par son UUID, la version présentée et la courante, l'auteur
+     * `anonymous` (le refus précède l'authentification) — ni jeton ni identifiant de
+     * connexion. Une revendication illisible : `presentedVersion` est `null`.
+     */
+    public function testSessionRefusedAfterCredentialsChangeNamesTheAccountAndBothVersions(): void
+    {
+        $this->pushRequest('/api/me', 'GET');
+        $jane = new CpgUser('jane', 'hashed-password');
+        $jane->replacePassword('another-hash');
+
+        $this->auditLogger->sessionRefusedAfterCredentialsChange($jane, 0);
+
+        self::assertSame([
+            'event' => 'session-refused-after-credentials-change',
+            'userId' => $jane->accountId(),
+            'presentedVersion' => 0,
+            'currentVersion' => 1,
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/me',
+        ], $this->singleRecord()->context);
+    }
+
+    public function testSessionRefusedWithAnUnreadableClaimHasNoPresentedVersion(): void
+    {
+        $this->pushRequest('/api/me', 'GET');
+
+        $this->auditLogger->sessionRefusedAfterCredentialsChange(new CpgUser('jane', 'hashed-password'), null);
+
+        $context = $this->singleRecord()->context;
+        self::assertArrayHasKey('presentedVersion', $context);
+        self::assertNull($context['presentedVersion']);
+        self::assertSame(0, $context['currentVersion']);
+    }
+
+    /**
+     * #732 : le compte courant par son UUID (celui que le nom d'utilisateur a
+     * rechargé), l'identifiant que le jeton présentait, l'auteur `anonymous` (le
+     * refus précède l'authentification) — ni jeton ni identifiant de connexion.
+     * Une revendication illisible : `presentedAccountId` est `null`.
+     */
+    public function testSessionRefusedForAnotherAccountNamesBothAccountsButNotTheUsername(): void
+    {
+        $this->pushRequest('/api/me', 'GET');
+        $jane = new CpgUser('jane', 'hashed-password');
+        $presented = Uuid::v7()->toRfc4122();
+
+        $this->auditLogger->sessionRefusedForAnotherAccount($jane, $presented);
+
+        $record = $this->singleRecord();
+        self::assertSame([
+            'event' => 'session-refused-for-another-account',
+            'userId' => $jane->accountId(),
+            'presentedAccountId' => $presented,
+            'actor' => 'anonymous',
+            'ip' => self::IP,
+            'path' => '/api/me',
+        ], $record->context);
+        self::assertStringNotContainsString('jane', json_encode([$record->message, $record->context], \JSON_THROW_ON_ERROR));
+    }
+
+    public function testSessionRefusedForAnotherAccountWithAnUnreadableClaimHasNoPresentedId(): void
+    {
+        $this->pushRequest('/api/me', 'GET');
+
+        $this->auditLogger->sessionRefusedForAnotherAccount(new CpgUser('jane', 'hashed-password'), null);
+
+        $context = $this->singleRecord()->context;
+        self::assertArrayHasKey('presentedAccountId', $context);
+        self::assertNull($context['presentedAccountId']);
+    }
+
+    /**
      * Hors requête HTTP (commande, handler Messenger) : ni IP ni chemin, mais
      * l'événement sort quand même — l'absence de requête n'est pas une raison
      * de perdre la trace.
@@ -652,9 +1087,24 @@ final class SecurityAuditLoggerTest extends TestCase
         $this->auditLogger->passwordSetupThrottled();
         $this->auditLogger->contactThrottled();
         $this->auditLogger->baseAccessThrottled();
+        $this->auditLogger->mcpConnectionGranted(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'));
+        $this->auditLogger->nominativeCorpusRead(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'), 'get_nominative_corpus');
+        $this->auditLogger->mcpConnectionRevoked(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'), 'client');
+        $this->auditLogger->mcpConnectionExpired(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'));
+        $this->auditLogger->mcpConnectionSuperseded(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'), Uuid::v7());
+        $this->auditLogger->mcpAccessTokenRefused(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'), 'token-expired');
+        $this->auditLogger->mcpGrantRefused(new AuditedMcpConnection($invited, Uuid::v7(), 'https://client.example.test/metadata.json'), 'refresh_token', 'token-refused', 'https://client.example.test/metadata.json');
+        $this->auditLogger->sessionRefusedAfterCredentialsChange($invited, 0);
+        $this->auditLogger->sessionRefusedForAnotherAccount($invited, Uuid::v7()->toRfc4122());
+        $this->auditLogger->mcpClientMetadataRefused('client.example.test', 'address-blocked');
+        $this->auditLogger->mcpClientRowNotAdmitted('client.example.test');
+        $this->auditLogger->mcpClientRegistered('client-public-id', 'manual', AuditOrigin::Request);
+        $this->auditLogger->mcpClientRegistered('client-public-id', 'manual', AuditOrigin::Console);
+        $this->auditLogger->mcpClientRevised('client-public-id', 2, 1, 0);
+        $this->auditLogger->mcpClientRemoved('client-public-id', 'manual', 1);
 
         $records = $this->handler->getRecords();
-        self::assertCount(22, $records);
+        self::assertCount(37, $records);
 
         foreach ($records as $record) {
             $serialized = json_encode([$record->message, $record->context, $record->extra], \JSON_THROW_ON_ERROR);

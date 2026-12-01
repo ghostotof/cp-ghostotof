@@ -47,6 +47,28 @@
 #      seulement, dans les secrets Actions **et** dans les secrets Dependabot,
 #      que lit seul un push de Dependabot.
 #
+# GARDE (#653) : avant la première écriture, chaque nom de MAIN_REQUIRED_CHECKS
+# et de DEVELOP_REQUIRED_CHECKS doit être un job du pipeline.yml de la branche
+# `develop` du dépôt CIBLE (`--repo`, sinon le dépôt courant : le même que les
+# écritures), lu par l'API (`gh api` en contenu brut, ref `develop`) — ni le clone,
+# ni l'arbre de travail, ni un `git fetch`. Sinon toute PR vers `develop` reste sur
+# « Expected » : le script nomme les manquants, N'APPLIQUE PAS le ruleset dont un
+# check manque — `main` (étape b) pour un nom de MAIN_REQUIRED_CHECKS, `develop`
+# (étape c) pour un nom de DEVELOP_REQUIRED_CHECKS, les deux au besoin ; l'autre
+# est écrit —, déroule toutes les autres étapes (le contrôle des secrets de
+# l'étape k, demandé après une rotation, reste possible) puis sort en 4 en
+# répétant le message ; à relancer une fois leur job fusionné dans `develop`. Ce
+# bilan (« Terminé, SAUF… », les manquants) part sur la SORTIE STANDARD, comme les
+# étapes : un `> log.txt` ne le perd pas. Si une étape suivante échoue (set -e),
+# un trap EXIT le réimprime et le script sort avec le code de l'échec, conservé
+# (pas 4 : le message le dit). Une lecture en échec, une réponse vide ou sans job,
+# un dépôt courant introuvable (`gh repo view` en échec ou vide, sans --repo)
+# arrêtent tout (3) avant la première écriture, sur stderr. Aucun contournement.
+#
+# PRÉREQUIS : la branche `develop` doit exister dans le dépôt cible (un fork neuf,
+# un dépôt sans cette branche) : sans elle la lecture échoue et le script s'arrête
+# en 3, rien n'est appliqué — pas de repli sur `main`, qui n'a pas les jobs.
+#
 # Le seul acteur de bypass des trois rulesets est le type « Deploy keys »
 # (actor_type DeployKey) : un dépôt personnel refuse l'application
 # github-actions (vérifié le 2026-09-16, spec §10).
@@ -59,13 +81,164 @@ repo=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="${2:?}"; shift ;;
-    -h|--help) sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)
+      # Le bloc de commentaires d'en-tête, de la 2e ligne à « Usage » incluse ; sans ce
+      # repère, il s'arrête à la première ligne qui n'est pas un commentaire (pas le script).
+      awk 'NR > 1 && !/^#/ { exit } NR > 1 { print } /^# Usage :/ { exit }' "$0" | sed 's/^# \{0,1\}//'
+      exit 0 ;;
     *) echo "github-settings.sh : option inconnue « $1 »" >&2; exit 2 ;;
   esac
   shift
 done
-[ -n "$repo" ] || repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+# Checks requis des deux rulesets, une ligne chacun : tools/check-release-gates.sh
+# les relit (issues #600 et #789) et échoue si un nom n'est plus un job de
+# pipeline.yml, si un job qui suit `deploy-preprod` (hors `rollback-preprod`)
+# manque à MAIN_REQUIRED_CHECKS — rouge mais non requis, il laisserait fusionner
+# la PR de release, et `deploy-prod` refuserait après l'avancée de `main` —, ou
+# si un job de qualité dont dépend la release (ancêtre, direct ou non, de
+# `release-version` ou de `deploy-prod`) manque à DEVELOP_REQUIRED_CHECKS : rouge
+# mais non requis, il laisserait fusionner vers `develop` un code que la release
+# refusera. Les jobs de déploiement en sont exclus, par une liste nommée de
+# ce script de contrôle.
+MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
+# Un nom ajouté à l'un des deux tableaux ne s'applique (relance de ce script)
+# qu'une fois son job présent dans le pipeline.yml de `develop` — la garde
+# ci-dessous saute le ruleset du tableau concerné (b pour main, c pour develop)
+# et sort en 4 sinon, et `main` est jugé comme `develop` (une branche de
+# release est coupée de `develop`). La Pipeline n'écoute que `push`, une PR
+# affiche les checks du run de sa branche source ; une branche coupée d'un
+# `develop` sans ce job (une `fix/*`, une branche Dependabot) ne le rapporte
+# jamais et sa PR attend « Expected » sans fin. Les PR ouvertes avant se mettent
+# à jour sur `develop` (`@dependabot rebase`).
+# `tools-audit-test` (#653) : absent du `develop` d'aujourd'hui, donc le script
+# n'applique pas le ruleset develop (garde ci-dessous, sortie 4 après les autres
+# étapes ; le ruleset main, dont les trois checks existent, est écrit) jusqu'à la
+# fusion de la spec 0007.
+# `frontend-image-headers`, `backend-nginx-rate-limits`, `rabbitmq-conf` et
+# `postgres-hba` (#789) : jobs de la phase 1 que la release `needs`, déjà dans le
+# pipeline.yml de `develop` ; une fois ce ruleset appliqué, ils sont requis sur
+# toute PR vers `develop`, Dependabot comprise.
+DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test frontend-image-headers backend-nginx-rate-limits rabbitmq-conf postgres-hba)
+
+# ---- garde : les checks requis sont des jobs du pipeline.yml de develop ------------
+# (#653) La Pipeline ne tourne que sur `push`, une PR affiche les checks du run de
+# sa branche source : un check requis qui n'est pas un job du workflow de `develop`
+# laisse TOUTE PR vers `develop` (Dependabot compris) sur « Expected » sans fin.
+# Échec fermé, avant la première écriture ; pas de variable de contournement.
+# Le fichier est lu dans le dépôt qu'on s'apprête à modifier, par l'API : le clone
+# peut être un fork, ou n'avoir qu'une refspec qui ne suit pas `develop`.
+# Codes : 3 = fichier illisible (appel en échec, réponse vide, aucun job) : arrêt
+# immédiat, avant tout appel d'écriture — sans fichier lu on ne sait rien juger, et
+# l'appel qui vient d'échouer dit le plus souvent que gh ou le réseau ne répond plus,
+# donc que les étapes suivantes échoueraient aussi. 4 = check absent : seules les
+# écritures des rulesets b (main) et c (develop), les seules à porter les checks,
+# sont sautées — un indicateur par ruleset : un check de MAIN_REQUIRED_CHECKS
+# absent ne saute que le ruleset main, un de DEVELOP_REQUIRED_CHECKS que le ruleset
+# develop ; les autres étapes se déroulent — dont le contrôle des secrets (étape k)
+# que le README demande après une rotation, sans rapport avec les checks — et le
+# script sort en 4 à la fin, le message répété.
+main_blocked=0
+develop_blocked=0
+skipped_text=""    # « le ruleset main (étape b) », etc. : ce que la garde n'a pas appliqué
+missing_report=""
+# Le YAML est lu par son indentation (jobs à 2 espaces sous `jobs:`), comme
+# tools/check-release-gates.sh, dont la règle 2 juge le fichier de l'arbre de travail.
+PIPELINE_PATH=.github/workflows/pipeline.yml
+
+# ---- sortie anticipée après un saut : ne pas perdre la garde (#653) -------------------
+# Sous `set -e`, une étape suivante dont l'appel échoue (un `gh api` en panne à
+# l'étape h, par exemple) fait sortir le script avec le code de gh : ni « Terminé,
+# SAUF… » ni la liste des manquants, alors que des rulesets n'ont PAS été appliqués.
+# Un trap EXIT (et non ERR seul : il couvre aussi une interruption, ^C compris, et
+# tout `exit` hors du bilan) réimprime la garde si le script sort avant la fin.
+# Le code de sortie de l'échec est CONSERVÉ, jamais remplacé par 4 : 4 promet que
+# toutes les autres étapes se sont déroulées, ce qui est faux ici, et l'échec réel
+# (code de gh, 130…) est l'information urgente ; le message dit que les rulesets
+# manquent aussi, et que ce n'est pas la sortie 4. Limite acceptée : gh sort en 4
+# lui-même quand l'authentification manque, le message lève l'ambiguïté.
+# Le bilan va sur stdout, comme les étapes : une redirection ne perd pas la garde.
+finished=0
+on_exit() {
+  local status=$?
+  if [ "$status" -ne 0 ] && [ "$finished" -eq 0 ] && { [ "$main_blocked" -eq 1 ] || [ "$develop_blocked" -eq 1 ]; }; then
+    printf '\nINTERROMPU (code %s) avant la fin : %s NON appliqué(s) par la garde des checks requis.\n' "$status" "$skipped_text"
+    printf '%s\n' "$missing_report"
+    printf 'Le code de sortie %s est celui de l'"'"'échec (pas la sortie 4 de la garde) : les étapes suivantes n'"'"'ont pas toutes été jouées.\n' "$status"
+  fi
+}
+trap on_exit EXIT
+
+# pipeline_jobs : les noms de jobs d'un pipeline.yml lu sur l'entrée standard.
+pipeline_jobs() {
+  awk '
+    { sub(/\r$/, "") }  # un fichier en CRLF : le \r ne fait pas partie du nom
+    /^jobs:[[:space:]]*(#.*)?$/ { in_jobs = 1; next }
+    /^[^[:space:]#]/ { in_jobs = 0; next }
+    !in_jobs { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ { job = $1; sub(/:$/, "", job); print job }
+  '
+}
+
+# require_checks_in_develop : juge les checks requis sans rien écrire. S'arrête
+# en 3 (fichier illisible) ; sur un check absent, ne fait que lever l'indicateur
+# du ruleset concerné (main_blocked, develop_blocked) et préparer le message : le
+# script continue, et sort en 4 à la fin. Lit le fichier dans $repo (la variable des écritures, résolue juste avant),
+# branche `develop`, en contenu brut : sans l'en-tête Accept, l'API répond en JSON.
+require_checks_in_develop() {
+  local content jobs check missing=() main_missing=0 develop_missing=0 where="$PIPELINE_PATH (branche develop de $repo)"
+  if ! content="$(gh api -H 'Accept: application/vnd.github.raw' "$api/contents/$PIPELINE_PATH?ref=develop")"; then
+    echo "github-settings.sh : la lecture de $where par l'API GitHub a échoué (la branche develop doit exister dans $repo) ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+    exit 3
+  fi
+  if [ -z "$content" ]; then
+    echo "github-settings.sh : la lecture de $where a rendu une réponse vide ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+    exit 3
+  fi
+  jobs="$(pipeline_jobs <<<"$content")"
+  if [ -z "$jobs" ]; then
+    echo "github-settings.sh : aucun job lu sous « jobs: » dans $where ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+    exit 3
+  fi
+  for check in "${MAIN_REQUIRED_CHECKS[@]}"; do
+    grep -qxF -- "$check" <<<"$jobs" || { missing+=("$check (ruleset main)"); main_missing=1; }
+  done
+  for check in "${DEVELOP_REQUIRED_CHECKS[@]}"; do
+    grep -qxF -- "$check" <<<"$jobs" || { missing+=("$check (ruleset develop)"); develop_missing=1; }
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    main_blocked=$main_missing
+    develop_blocked=$develop_missing
+    if [ "$main_missing" -eq 1 ] && [ "$develop_missing" -eq 1 ]; then
+      skipped_text="les rulesets main et develop (étapes b et c)"
+    elif [ "$main_missing" -eq 1 ]; then
+      skipped_text="le ruleset main (étape b)"
+    else
+      skipped_text="le ruleset develop (étape c)"
+    fi
+    missing_report="$(
+      echo "github-settings.sh : check(s) requis absent(s) du pipeline.yml de la branche develop de $repo :"
+      printf '  - %s\n' "${missing[@]}"
+      echo "Un check requis qui n'est pas un job du workflow de develop laisse TOUTE PR vers develop"
+      echo "(Dependabot compris) bloquée sur « Expected » : la Pipeline ne tourne que sur push et une PR"
+      echo "affiche les checks du run de sa branche source."
+      echo "NON appliqué : $skipped_text. Les autres rulesets et étapes se déroulent, le script sort en 4 à la fin."
+      echo "Relancer ce script après la fusion du job dans develop."
+    )"
+    printf '%s\n' "$missing_report"
+  fi
+}
+
+# Sans --repo : le dépôt courant, que `gh repo view` doit rendre. Un échec ou une
+# sortie vide arrête tout (3) avant la première lecture ni écriture : le script
+# lirait sinon `repos//contents/...` et écrirait sur `repos/`.
+if [ -z "$repo" ]; then
+  if ! repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || [ -z "$repo" ]; then
+    echo "github-settings.sh : le dépôt courant est introuvable (gh repo view a échoué ou rien rendu) ; passer --repo owner/name. Rien n'a été appliqué." >&2
+    exit 3
+  fi
+fi
 api="repos/$repo"
+require_checks_in_develop
 
 step() { printf '\n== %s\n' "$*"; }
 ok()   { printf '   ok   %s\n' "$*"; }
@@ -93,15 +266,28 @@ upsert_ruleset() {
   gh api "$api/rulesets/$id" --jq '"   enforcement=\(.enforcement) bypass=\([.bypass_actors[].actor_type] | join(",")) rules=\([.rules[].type] | join(","))"'
 }
 
+# upsert_checks_ruleset <main|develop> <nom> <json> : upsert_ruleset, sauf si la
+# garde a vu un check requis de CE ruleset absent de develop (main_blocked,
+# develop_blocked) : rien n'est écrit, un check requis sans job laisserait toute PR
+# sur « Expected ». L'autre ruleset n'est pas touché par ce saut. Les rulesets sans
+# check (tags) ne passent pas par là.
+upsert_checks_ruleset() {
+  local scope="$1" blocked=0
+  shift
+  case "$scope" in
+    main) blocked=$main_blocked ;;
+    develop) blocked=$develop_blocked ;;
+    *) echo "github-settings.sh : upsert_checks_ruleset : périmètre « $scope » inconnu" >&2; exit 2 ;;
+  esac
+  if [ "$blocked" -eq 1 ]; then
+    warn "ruleset « $1 » NON appliqué : check requis absent de develop (voir plus haut)"
+    return 0
+  fi
+  upsert_ruleset "$@"
+}
+
 bypass='[{"actor_type":"DeployKey","bypass_mode":"always"}]'
 pr_rule='{"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":false,"allowed_merge_methods":["merge"]}}'
-# Checks requis des deux rulesets, une ligne chacun : tools/check-release-gates.sh
-# les relit (issue #600) et échoue si un nom n'est plus un job de pipeline.yml,
-# ou si un job qui suit `deploy-preprod` (hors `rollback-preprod`) manque à
-# MAIN_REQUIRED_CHECKS — rouge mais non requis, il laisserait fusionner la PR
-# de release, et `deploy-prod` refuserait après l'avancée de `main`.
-MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
-DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests)
 
 # checks_rule <contexte>…  — les checks GitHub Actions portent l'id de l'app 15368.
 checks_rule() {
@@ -111,7 +297,7 @@ checks_rule() {
 }
 
 step "b. Ruleset main — PR en commit de merge, préprod verte requise, ni suppression ni force-push"
-upsert_ruleset "main — release par PR" "$(cat <<JSON
+upsert_checks_ruleset main "main — release par PR" "$(cat <<JSON
 {"name":"main — release par PR","target":"branch","enforcement":"active",
  "bypass_actors":$bypass,
  "conditions":{"ref_name":{"include":["refs/heads/main"],"exclude":[]}},
@@ -120,7 +306,7 @@ JSON
 )"
 
 step "c. Ruleset develop — PR obligatoire, phase 1 verte requise"
-upsert_ruleset "develop — PR et phase 1" "$(cat <<JSON
+upsert_checks_ruleset develop "develop — PR et phase 1" "$(cat <<JSON
 {"name":"develop — PR et phase 1","target":"branch","enforcement":"active",
  "bypass_actors":$bypass,
  "conditions":{"ref_name":{"include":["refs/heads/develop"],"exclude":[]}},
@@ -269,6 +455,13 @@ for app in actions dependabot; do
   fi
 done
 
+finished=1   # le bilan qui suit est le bon : le trap EXIT ne le double pas
+if [ "$main_blocked" -eq 1 ] || [ "$develop_blocked" -eq 1 ]; then
+  # Jamais un succès silencieux : les manquants sont répétés, sortie en 4.
+  printf '\nTerminé, SAUF %s, non appliqué(s).\n' "$skipped_text"
+  printf '%s\n' "$missing_report"
+  exit 4
+fi
 printf '\nTerminé.\n'
 
 # ---------------------------------------------------------------------------
