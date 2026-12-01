@@ -110,6 +110,16 @@
   dans un shell non interactif (SIGINT ignoré) ; en avant-plan il passe. Proposé, non écrit : une garde « chaque
   `tools/tests/*.test.sh` est lancé par un job de `pipeline.yml` ». Relecture à faire : `/code-review medium diff
   7f73c541...HEAD`.
+- **Relecture de la série 26 faite** (`/code-review medium diff 7f73c541...HEAD`, HEAD relu `df8c75da`) : **critère
+  d'arrêt atteint**. Un « important » : `tools-audit-test` n'est pas un check requis de `develop`, donc une PR vers
+  `develop` pourrait fusionner avec l'audit rouge. C'est le point déjà tranché : action à confirmer par l'utilisateur
+  **avant L3** (ajouter `tools-audit-test` à `DEVELOP_REQUIRED_CHECKS` de `tools/github-settings.sh`, puis relancer le
+  script). La mère n'est pas protégée, donc la fusion vers la mère n'est pas bloquée. Nits écrits, non corrigés :
+  - pas de garde « chaque suite est lancée par un job », ni « chaque job des `needs` de release est requis sur `develop` » ;
+  - pas de garde « l'audit n'appelle pas git » à la place du rejeu ;
+  - « ~7 min » et le nom du job répétés en cinq endroits.
+  « ~3 min » sera confronté à la mesure de la Pipeline de la PR. « Plus de 500 cas » est vérifié (542 `ok`).
+  Prochaine action : push, Pipeline `success`, PR `clean`, durées des deux jobs, fusion vers la mère.
 - **Prochaine action (avant la série 26, pour mémoire)** : étape 05, série 26 (agent sonnet/high) — job `tools-audit-test` (lance
   `tools/tests/audit-prod.test.sh` une fois, `timeout-minutes: 15`, commentaire « habituel ~7 min »), les deux
   lancements de l'audit retirés de `tools-tests`, exclusion nommée et commentée de l'audit dans
