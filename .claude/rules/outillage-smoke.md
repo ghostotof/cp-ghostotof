@@ -203,11 +203,17 @@ The hint reads the audit's own flag `audit_carries_basic_auth`, set after `smoke
 an inherited value would set that one with nothing carried (CR14-3).
 A probe is one `curl -w '%{http_code} %{redirect_url}'`, read in two fields: the code and the target come from the same response.
 Offline test: `tools/tests/audit-prod.test.sh`, fake `dig`/`curl`/`openssl`.
-**A fake whose inner pipeline the code under test cuts short** (`yes`, `head -c N /dev/zero | tr`, read by a `head -c`) is tested under
-`trap '' PIPE`, here and locally: the GitHub runner hands every step SIGPIPE **ignored**, bash cannot restore a signal ignored at entry,
-and the fake's pipeline then gets EPIPE and writes `Broken pipe` on stderr instead of dying silently (#653, `pb_run`: both « no error »
-assertions failed in CI only, and passed on a developer machine). That fake keeps its own EPIPE off stderr (`2>/dev/null` on each command
-of the pipeline); the « no error » assertion stays, since it also guards against a bash warning (a NUL byte).
+**A fake cut short by the code under test, in a case that asserts an empty stderr** (`yes`, `head -c N /dev/zero | tr`, read by a
+`head -c`: the `probe_headers_body` cases) is tested under `trap '' PIPE`, in CI and locally: the GitHub runner hands every step
+SIGPIPE **ignored**, bash cannot restore a signal ignored at entry (`env --default-signal=PIPE`, coreutils >= 8.31, can; the test keeps
+SIGPIPE ignored on purpose, to reproduce the runner), and the fake's pipeline then gets EPIPE and writes `Broken pipe` on stderr instead
+of dying silently (#653, `pb_run`: both « no error » assertions failed in CI only, and passed on a developer machine). That fake keeps
+its own EPIPE off stderr (`2>/dev/null` on each command of the pipeline) and exits 23, as the real curl does when `head` closes the pipe
+(it ignores SIGPIPE itself); the `2>/dev/null` goes with a **size floor** (at least 65 000 bytes out, the cap being 66 000): it also hides
+a fake that really breaks (a command missing leaves 36 bytes, which a ceiling alone lets pass). The « no error » assertion stays, since
+it also guards against a bash warning (a NUL byte). The fakes of `admit-big` and `oauth-big` (no stderr assertion) are out of scope. The
+real audit prints `curl: (23) Failure writing output to destination` for a response over 64 KiB (`-sS`, no `2>/dev/null` on purpose:
+it would hide real network errors), from `probe_headers_body` as from `read_oauth_metadata`.
 The cases the offline tests share are `tools/tests/lib/smoke-cases.sh`'s, called as `run_case <case> <label> <rc|-> CASE_ERR=…`: their
 variables are locals of `run_case`, declared `local +x`. What `+x` guarantees: a value `run_case` sets, a generated Basic Auth included,
 is not exported, so no process a case starts receives it (a local keeps the export attribute of the global it hides, which `+x`

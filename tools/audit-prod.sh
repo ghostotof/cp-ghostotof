@@ -487,8 +487,8 @@ probe_headers() {
 # de garde (le `$(…)` de l'appelant mangerait les sauts de ligne finaux : le garde les protège, l'appelant le retire). Sert à juger la
 # signature exacte de `/healthz` (type ET corps) sans second appel.
 #   - La LECTURE est bornée : `head -c 65536` en octets (`LC_ALL=C`), sans attendre la fin d'un corps énorme. Le code de sortie de curl est
-#     ignoré (SIGPIPE quand `head` ferme, 28 si le délai tombe en plein corps alors que les en-têtes sont arrivés) : seule une sortie VIDE
-#     vaut « aucune réponse ». `--max-filesize` ne suffirait pas : sans Content-Length, curl ne peut pas refuser avant de lire.
+#     ignoré (23 quand `head` ferme le tube : curl, qui ignore SIGPIPE, sort en « Failure writing output » et, à cause de `-sS`, l'écrit sur
+#     stderr ; 28 si le délai tombe en plein corps alors que les en-têtes sont arrivés) : seule une sortie VIDE vaut « aucune réponse ». `--max-filesize` ne suffirait pas : sans Content-Length, curl ne peut pas refuser avant de lire.
 #   - Un NUL devient \001 (bash avertit et le perd dans un `$(…)`, ce qui ferait passer `ok\0` pour `ok`) : le corps n'est alors plus `ok`.
 #   - Un U+001E dans les en-têtes (valeur renvoyée en écho) rendrait le marqueur forgeable : la réponse est refusée, code `illisible`
 #     (l'appelant tombe dans son ECHEC « attendu 404/400 »), jamais découpée.

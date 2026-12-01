@@ -1133,17 +1133,19 @@ for admit_path in $ADMIT_PATHS; do
 done
 
 # S6-N : `probe_headers_body` borne la LECTURE (64 Kio en octets, locale quelconque), ne dépend pas du code de sortie de curl une fois les
-# en-têtes arrivés (SIGPIPE du `head`, délai dépassé en plein corps : 28) et ne laisse passer aucun NUL. Fonction extraite, jouée sous pipefail
+# en-têtes arrivés (23 quand `head` ferme le tube, délai dépassé en plein corps : 28) et ne laisse passer aucun NUL. Fonction extraite, jouée sous pipefail
 # avec un curl de test qui écrit en-têtes puis un corps selon PB_MODE.
 pb_fn="$(sed -n '/^probe_headers_body() {/,/^}/p' "$TOOLS/audit-prod.sh")"
 mkdir -p "$TMP/pb-bin"
 cat > "$TMP/pb-bin/curl" <<'FAKE'
 #!/usr/bin/env bash
 # Les pipelines des modes big et big-ascii sont coupés par le `head` de la fonction : sous SIGPIPE ignoré (runner GitHub), ils écrivent
-# EPIPE sur stderr. Leurs 2>/dev/null gardent le stderr de la fonction propre, que l'assertion « sans erreur » surveille (NUL de bash).
+# EPIPE sur stderr. Leurs 2>/dev/null gardent le stderr de la fonction propre, que l'assertion « sans erreur » surveille (NUL de bash) ;
+# les cas exigent donc aussi un PLANCHER de taille, sinon un faux en panne (commande absente) sortirait peu et passerait.
+# `exit 23` : le vrai curl, coupé par `head`, ignore SIGPIPE lui-même et sort en 23 (« Failure writing output ») ; la fonction l'absorbe.
 case "$PB_MODE" in
-  big) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; yes 'éééééééé' 2>/dev/null | head -c 20000000 2>/dev/null; exit 0 ;;
-  big-ascii) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; head -c 20000000 /dev/zero 2>/dev/null | tr '\0' x 2>/dev/null; exit $? ;;
+  big) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; yes 'éééééééé' 2>/dev/null | head -c 20000000 2>/dev/null; exit 23 ;;
+  big-ascii) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; head -c 20000000 /dev/zero 2>/dev/null | tr '\0' x 2>/dev/null; exit 23 ;;
   timeout) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\n'; exit 28 ;;
   refused) exit 7 ;;
   nul) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\0\n'; exit 0 ;;
@@ -1189,13 +1191,13 @@ pb_run() { # <mode> : sortie de la fonction dans $TMP/pb.out, erreurs dans $TMP/
   pb_rc=$?
 }
 pb_run big-ascii
-if [ "$pb_rc" -eq 0 ] && [ "$(wc -c < "$TMP/pb.out")" -le 66000 ] && [ ! -s "$TMP/pb.err" ] && grep -q '^200$' "$TMP/pb.out"; then
+if [ "$pb_rc" -eq 0 ] && [ "$(wc -c < "$TMP/pb.out")" -ge 65000 ] && [ "$(wc -c < "$TMP/pb.out")" -le 66000 ] && [ ! -s "$TMP/pb.err" ] && grep -q '^200$' "$TMP/pb.out"; then
   pass "probe_headers_body : un corps de 20 Mo est borné à 64 Kio (octets), code 200 lu, sans erreur"
 else
   fail "probe_headers_body : corps de 20 Mo" "rc=$pb_rc taille=$(wc -c < "$TMP/pb.out") err=$(head -c 200 "$TMP/pb.err")"
 fi
 pb_run big
-if [ "$pb_rc" -eq 0 ] && [ "$(wc -c < "$TMP/pb.out")" -le 66000 ] && [ ! -s "$TMP/pb.err" ]; then
+if [ "$pb_rc" -eq 0 ] && [ "$(wc -c < "$TMP/pb.out")" -ge 65000 ] && [ "$(wc -c < "$TMP/pb.out")" -le 66000 ] && [ ! -s "$TMP/pb.err" ]; then
   pass "probe_headers_body : la borne compte des octets, pas des caractères (corps multi-octets de 20 Mo)"
 else
   fail "probe_headers_body : borne en octets" "rc=$pb_rc taille=$(wc -c < "$TMP/pb.out") err=$(head -c 200 "$TMP/pb.err")"
