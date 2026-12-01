@@ -1139,9 +1139,11 @@ pb_fn="$(sed -n '/^probe_headers_body() {/,/^}/p' "$TOOLS/audit-prod.sh")"
 mkdir -p "$TMP/pb-bin"
 cat > "$TMP/pb-bin/curl" <<'FAKE'
 #!/usr/bin/env bash
+# Les pipelines des modes big et big-ascii sont coupés par le `head` de la fonction : sous SIGPIPE ignoré (runner GitHub), ils écrivent
+# EPIPE sur stderr. Leurs 2>/dev/null gardent le stderr de la fonction propre, que l'assertion « sans erreur » surveille (NUL de bash).
 case "$PB_MODE" in
-  big) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; yes 'éééééééé' | head -c 20000000 ; exit 0 ;;
-  big-ascii) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; head -c 20000000 /dev/zero | tr '\0' x; exit $? ;;
+  big) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; yes 'éééééééé' 2>/dev/null | head -c 20000000 2>/dev/null; exit 0 ;;
+  big-ascii) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; head -c 20000000 /dev/zero 2>/dev/null | tr '\0' x 2>/dev/null; exit $? ;;
   timeout) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\n'; exit 28 ;;
   refused) exit 7 ;;
   nul) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\0\n'; exit 0 ;;
@@ -1179,9 +1181,11 @@ exec "$PB_REAL_AWK" "$@"
 FAKE
 chmod +x "$TMP/pb-bin/awk"
 pb_run() { # <mode> : sortie de la fonction dans $TMP/pb.out, erreurs dans $TMP/pb.err, code dans $pb_rc
+  # SIGPIPE ignoré, comme sur le runner GitHub (il le transmet ainsi et bash ne peut pas le rétablir) : le `head` de la fonction ferme
+  # le tube, et tout pipeline interne du faux curl reçoit EPIPE au lieu de mourir en silence. Même verdict sur toute machine.
   # `CURL_OPTS_ANONYMOUS` est lu par la fonction chargée par `eval`, que shellcheck ne voit pas.
   # shellcheck disable=SC2034
-  ( set -uo pipefail; export LC_ALL=C.UTF-8; PATH="$TMP/pb-bin:$PATH"; CURL_OPTS_ANONYMOUS=(); eval "$pb_fn"; PB_MODE="$1" PB_AWK_SEEN="$TMP/pb.awk-seen" PB_REAL_AWK="$PB_REAL_AWK" probe_headers_body http://x/ ) > "$TMP/pb.out" 2> "$TMP/pb.err"
+  ( trap '' PIPE; set -uo pipefail; export LC_ALL=C.UTF-8; PATH="$TMP/pb-bin:$PATH"; CURL_OPTS_ANONYMOUS=(); eval "$pb_fn"; PB_MODE="$1" PB_AWK_SEEN="$TMP/pb.awk-seen" PB_REAL_AWK="$PB_REAL_AWK" probe_headers_body http://x/ ) > "$TMP/pb.out" 2> "$TMP/pb.err"
   pb_rc=$?
 }
 pb_run big-ascii

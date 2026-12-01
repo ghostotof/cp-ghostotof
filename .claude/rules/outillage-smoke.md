@@ -203,6 +203,11 @@ The hint reads the audit's own flag `audit_carries_basic_auth`, set after `smoke
 an inherited value would set that one with nothing carried (CR14-3).
 A probe is one `curl -w '%{http_code} %{redirect_url}'`, read in two fields: the code and the target come from the same response.
 Offline test: `tools/tests/audit-prod.test.sh`, fake `dig`/`curl`/`openssl`.
+**A fake whose inner pipeline the code under test cuts short** (`yes`, `head -c N /dev/zero | tr`, read by a `head -c`) is tested under
+`trap '' PIPE`, here and locally: the GitHub runner hands every step SIGPIPE **ignored**, bash cannot restore a signal ignored at entry,
+and the fake's pipeline then gets EPIPE and writes `Broken pipe` on stderr instead of dying silently (#653, `pb_run`: both « no error »
+assertions failed in CI only, and passed on a developer machine). That fake keeps its own EPIPE off stderr (`2>/dev/null` on each command
+of the pipeline); the « no error » assertion stays, since it also guards against a bash warning (a NUL byte).
 The cases the offline tests share are `tools/tests/lib/smoke-cases.sh`'s, called as `run_case <case> <label> <rc|-> CASE_ERR=…`: their
 variables are locals of `run_case`, declared `local +x`. What `+x` guarantees: a value `run_case` sets, a generated Basic Auth included,
 is not exported, so no process a case starts receives it (a local keeps the export attribute of the global it hides, which `+x`
