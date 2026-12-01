@@ -51,13 +51,16 @@
   à l'entrée ; `check` montre le vrai stderr et la durée d'un cas signal. `mcp-client-register.test.sh` 108 ok,
   `run-job.test.sh` 76 ok, `git-config-isolation.test.sh` 28 ok, shellcheck et check-claude-rules 0. Doute écrit :
   SIGINT ignoré à l'entrée + signal reçu, GNU `timeout` donne déjà « copie impossible » (antérieur, fail-closed).
-- **Prochaine action (remplace la suivante)** : relecture des séries 23 et 24 (`diff 5b8615b3...HEAD`) ; push ;
-  Pipeline ; pause sur la question 13 si `tools-tests` dépasse 10 min.
-- **Prochaine action** : série 24 (agent sonnet/high) — `mcp-client-register.sh` s'arrête sur le signal quel que soit
-  `timeout` (GNU ou uutils), test déterministe avec un faux `timeout` à la uutils (rouge vérifié), message « sortie » de
-  `signal_run` corrigé ; relecture des séries 23 et 24 (`diff 5b8615b3...HEAD`) ; push ; Pipeline ; puis **pause** sur
-  la question 13 si `tools-tests` ne passe pas sous 10 min. Fusion, fermeture de #653 et `gh run watch` de la mère :
-  après la décision. **S'arrêter avant L3.**
+- **Séries 23 et 24 relues** (`/code-review medium diff 5b8615b3...HEAD`, tête `12df930b`) : ni critique, ni haut, ni
+  moyen. Faible à risque réel : TERM et HUP pendant la copie ne sont pas testés avec le faux `timeout` uutils (retirer
+  leur trap passerait inaperçu). Nits : `last_run` pas remis à `plain` dans `reset_case` (messages des trois derniers
+  cas) ; cas « SIGINT ignoré à l'entrée » qui n'envoie aucun signal (commentaire trop large) ; commentaire de 233
+  caractères dans `audit-prod.sh` l. 491 ; SIGTERM au seul script retardé jusqu'à la fin de la copie (≤ 5 s) ;
+  `trap -` remet le défaut plutôt que le trap précédent ; le faux curl n'écrit pas `curl: (23)` (limite écrite, gardée).
+  Branche poussée (`12df930b`), Pipeline **46555290528** en cours : ne rien pousser avant la fin de `tools-tests`.
+- **Prochaine action** : micro-série 25 (agent sonnet/high) sur ces points, relecture de son diff, push après la fin de
+  `tools-tests` ; puis **pause** sur la question 13 si le job ne passe pas sous 10 min. Fusion, fermeture de #653 et
+  `gh run watch` de la mère : après la décision. **S'arrêter avant L3.**
 
 ## Pause pour redémarrage (2026-11-30)
 
