@@ -33,10 +33,23 @@
   curl ignore SIGPIPE, sort en 23 et écrit `curl: (23)` sous `-sS`, audit l. 490/499 et test l. 1136) ; `exit $?` du
   faux à remplacer par `exit 23` ; règle trop générale (l. 100/108 et 1236 ne la suivent pas, sans assertion de
   stderr) ; `env --default-signal=PIPE` rétablit un signal ignoré (bash non) ; « here and locally » ambigu.
-- **Prochaine action** : micro-série 23 (agent sonnet/high) — plancher ≥ 65 000 octets sur `big`/`big-ascii` (rouge
-  vérifié avec un faux cassé), `exit 23`, commentaires corrigés, règle précisée ; relecture de son diff ; push **après
-  la fin de `tools-tests`** de 46552253091 ; puis **pause** sur la question 13 si le job ne passe pas sous 10 min.
-  Fusion, fermeture de #653 et `gh run watch` de la mère : après la décision. **S'arrêter avant L3.**
+- **Pipeline 46552253091 (tête `cce057b2`)** : `failure` sur `tools-tests` seul, en **7 min 12 s** (pas le timeout).
+  Le premier `audit-prod.test.sh` passe en CI (**5 min 53 s**) : la série 22 tient. Échec suivant :
+  `mcp-client-register.test.sh` (nouveau sur la branche, jamais passé en CI), cas « Ctrl-C pendant la copie (dd
+  bloqué) », statut 2, aucun appel. Cause (confiance haute, par les sources) : le runner est passé sur **`ubuntu-26.04`**,
+  dont les coreutils par défaut sont **uutils** (Rust) ; leur `timeout` relaie le signal puis **sort en code numérique**
+  sans se le renvoyer (GNU se le renvoie) ; bash croit le Ctrl-C traité, la copie échoue, `refuse "copie impossible"`,
+  sortie 2. Fail-closed (rien ne touche le cluster), mais le test a raison. La mère est verte sur la même image (run
+  46357570863) : seuls les cas neufs de la branche sont touchés. Le message « sortie » de `check` est trompeur pour
+  `signal_run` (il montre `$TMP/out`, reste d'un cas précédent).
+- **Série 23 faite** (`7fb8a79f`, agent) : plancher ≥ 65 000 octets sur `big`/`big-ascii` (rouge vérifié : faux cassé,
+  `taille=36`, FAIL), faux curl en `exit 23`, commentaires corrigés, règle précisée. 542 ok en normal et sous
+  `trap '' PIPE` ; shellcheck (options de la Pipeline) et check-claude-rules : 0.
+- **Prochaine action** : série 24 (agent sonnet/high) — `mcp-client-register.sh` s'arrête sur le signal quel que soit
+  `timeout` (GNU ou uutils), test déterministe avec un faux `timeout` à la uutils (rouge vérifié), message « sortie » de
+  `signal_run` corrigé ; relecture des séries 23 et 24 (`diff 5b8615b3...HEAD`) ; push ; Pipeline ; puis **pause** sur
+  la question 13 si `tools-tests` ne passe pas sous 10 min. Fusion, fermeture de #653 et `gh run watch` de la mère :
+  après la décision. **S'arrêter avant L3.**
 
 ## Pause pour redémarrage (2026-11-30)
 
