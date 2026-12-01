@@ -202,7 +202,18 @@ instead of reading as a broken redirect; against production, where nothing is ca
 The hint reads the audit's own flag `audit_carries_basic_auth`, set after `smoke_use_auth_config` succeeds, never `SMOKE_AUTH_CONFIG`:
 an inherited value would set that one with nothing carried (CR14-3).
 A probe is one `curl -w '%{http_code} %{redirect_url}'`, read in two fields: the code and the target come from the same response.
-Offline test: `tools/tests/audit-prod.test.sh`, fake `dig`/`curl`/`openssl`.
+Offline test: `tools/tests/audit-prod.test.sh`, fake `dig`/`curl`/`openssl`, run once by the CI job `tools-audit-test` (#653).
+**A fake cut short by the code under test, in a case that asserts an empty stderr** (`yes`, `head -c N /dev/zero | tr`, read by a
+`head -c`: the `probe_headers_body` cases) is tested under `trap '' PIPE`, in CI and locally: the GitHub runner hands every step
+SIGPIPE **ignored**, bash cannot restore a signal ignored at entry (`env --default-signal=PIPE`, coreutils >= 8.31, can; the test keeps
+SIGPIPE ignored on purpose, to reproduce the runner), and the fake's pipeline then gets EPIPE and writes `Broken pipe` on stderr instead
+of dying silently (#653, `pb_run`: both « no error » assertions failed in CI only, and passed on a developer machine). That fake keeps
+its own EPIPE off stderr (`2>/dev/null` on each command of the pipeline) and exits 23, as the real curl does when `head` closes the pipe
+(it ignores SIGPIPE itself); the `2>/dev/null` goes with a **size floor** (at least 65 000 bytes out, the cap being 66 000): it also hides
+a fake that really breaks (a command missing leaves 36 bytes, which a ceiling alone lets pass). The « no error » assertion stays, since
+it also guards against a bash warning (a NUL byte). The fakes of `admit-big` and `oauth-big` (no stderr assertion) are out of scope. The
+real audit prints `curl: (23) Failure writing output to destination` for a response over 64 KiB (`-sS`, no `2>/dev/null` on purpose:
+it would hide real network errors), from `probe_headers_body` as from `read_oauth_metadata`.
 The cases the offline tests share are `tools/tests/lib/smoke-cases.sh`'s, called as `run_case <case> <label> <rc|-> CASE_ERR=…`: their
 variables are locals of `run_case`, declared `local +x`. What `+x` guarantees: a value `run_case` sets, a generated Basic Auth included,
 is not exported, so no process a case starts receives it (a local keeps the export attribute of the global it hides, which `+x`
@@ -224,3 +235,86 @@ that launches the script with its nominal responses, under the environment the c
 `PATH`, `CDPATH`, `RUN_SCRIPT`), and **returns** its exit code: the case reads that code, never a global `rc` (St18-23). A failure
 shows the calls without the generated value, as it shows the stderr (C18-8). `check_http_base_served_without_basic_auth` is the
 case of an `http://` base without a Basic Auth.
+
+## The audit's two network proofs of the MCP Ingress (#653)
+
+`tools/audit-prod.sh` proves, from the network, what the preprod Ingress `cp-ghostotof-mcp-oauth` promises (three `Exact`
+paths served without the Basic Auth). Both functions run after `check_oauth_metadata` and probe **anonymously**
+(`CURL_OPTS_ANONYMOUS`, never `-K`, `--proto` or `--noproxy` by hand): the point is what a caller with no credential receives, and
+the Basic identifier would leave in clear on the `http://` probes.
+
+- **`check_preprod_basic_scope`** runs only when `audit_carries_basic_auth=1` (never on prod, which has no Basic Auth). **Never skipped
+  in silence on the preprod**: when the audited host starts with `preprod.` and the Basic Auth is not carried (the Pipeline sets it for
+  preprod), the section **fails** with a message saying to set the Basic Auth variable (the message cannot spell its name: the
+  `AUDIT_BASIC_AUTH` guard of `smoke-http.test.sh` is lexical; the name is in the library's header). Elsewhere nothing changes. One
+  `-D - -o /dev/null` probe per path of a **closed list**: `/`, `/fr/oauth/consent`, `/api/oauth/authorize`, `/api/oauth/consent`,
+  `/api/me/mcp-connections`, then `/api/login_check`, `/api/backoffice`, `/api/mcp/`, `/api/oauth/token/`,
+  `/api/oauth/tokenx`, `/api/oauth/revoke/`, `/api/oauth/revokex`, `/api/mcpx`, `/api/oauth` and `/api/oauth/` (the immediate
+  neighbours of the three `Exact` paths, symmetric: trailing slash, suffix, parent; they must stay behind the Basic Auth). Failure when the
+  status is not 401 or no `WWW-Authenticate: Basic` challenge (case ignored, Basic as a scheme at any position of the list, quoted
+  values blanked first as RFC 9110 quoted-strings, `\"` included) arrives: the SPA, the consent page, the authorization endpoint and the account stay behind the Basic Auth,
+  only the three machine paths are exempt. A path added to the Ingress is added to this list with its reason, never matched by prefix.
+- **`check_mcp_oauth_transport`**, in both environments: (a) `/api/mcp`, `/api/oauth/token`, `/api/oauth/revoke` carry no
+  `WWW-Authenticate: Basic` (an MCP client cannot answer it) **and answer what the backend answers** (a 404 from the frontend
+  or a 502 would also carry no Basic): `GET` with no header measured in dev on 2026-11-30 (nginx on `:8080`; the backend
+  container does not listen in HTTP): `/api/mcp` 406, `/api/oauth/token` and `/api/oauth/revoke` 405 with `Allow: POST`
+  (`POST` as a token of the list, any header-name case, blanks ignored: `Allow: OPTIONS, POST` passes, `POSTS` or a list without POST fails).
+  `/api/mcp` has no `Allow`: its marker is `Access-Control-Expose-Headers` listing `Mcp-Session-Id`, set by the MCP SDK's CORS on every
+  SDK response, the 406 included (measured in dev 2026-11-30; SDK defaults the bundle leaves alone, same vendor in the prod image; no
+  nginx header, no `X-Powered-By`, `expose_php = Off` in prod). **Limit**: it comes from the SDK's code, not an nginx conf, so a
+  406 from another upstream carrying it would pass, and an SDK or `mcp.yaml` change that drops it turns the probe red: read, do not bypass.
+  The header's value is read as comma-separated **whole tokens** (blanks trimmed, case ignored, like `Allow`): `X-Mcp-Session-Id-Proxy` is not the marker;
+  (d) eleven raw dot-segment paths, sent with `curl --path-as-is` (without it curl normalizes the segment before sending and the probe proves
+  nothing): `/api/backoffice/../mcp`, `/api/backoffice/%2e%2e/mcp`, `/api/x/..%2Fmcp`, `/api/backoffice/../oauth/token` (and `%2e%2e`),
+  `/api/backoffice/../oauth/revoke`, and the `/.well-known/oauth-protected-resource/api/mcp` document by `../../` and `%2e%2e/%2e%2e/`, then `/api/./mcp` and `/api//mcp` (same verdicts), `/api/backoffice/../../.well-known/oauth-authorization-server/api/oauth` (Symfony serves that document and ingress-nginx relays the RAW URI, so a 200 there can only be another route: ECHEC like the sibling `oauth-protected-resource`), then `/api/backoffice/../../healthz`, the only one nginx itself serves without Basic Auth (`location = /healthz` in `docker/node/nginx.conf` and in the backend sidecar `k8s/base/backend-nginx.conf`: `return 200 "ok\n"`, `default_type text/plain`). Same refusals everywhere (SDK marker, `Allow: POST`, a `/api/mcp` challenge, any status but 404/400/401), and a 200 is admitted as an `INFO` line only on `/healthz` AND only with its exact signature: one `Content-Type` of `text/plain` (parameters allowed) and the body `ok`, read from the same single curl call (`probe_headers_body`, `-D -`, body capped at 64 KiB; its output protocol is the bullet after this one); any other 200 (SPA fallback `text/html`, JSON, another body) is an ECHEC. Measured
+  in dev 2026-11-30: 404 JSON from the application on the first ten (direct: token and revoke 405 + `Allow: POST`, the document 200). Never the
+  SDK marker, never `Allow: POST` (the token point), never 200 (except `/healthz`'s signature); else 404/400, or a 401 whose challenge is not `/api/mcp`'s (no
+  `resource_metadata`) and, with the Basic Auth carried (preprod), is Basic. The audit normalizes the domain (lowercase, trailing dots
+  removed) before the `preprod.*` `case` and every URL, so `Preprod.…` or `preprod.….` cannot dodge the scope section, then refuses (exit 2, no tool call) a value that is not a host name (empty, `.`, `..`, `a..b`, `-x.com`);
+  (b) `http://` on the two `/.well-known/` documents and on the three machine paths (`/api/mcp`, `/api/oauth/token`, `/api/oauth/revoke`) answers `308` to `https://` + the same host and path (the Ingress has no `tls`; one probe,
+  `-w '%{http_code} %{redirect_url}'`); (c) `GET /api/mcp` with `Authorization: Bearer invalid` returns exactly one `WWW-Authenticate` line,
+  `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp", scope="nominative:read", error="invalid_token"`.
+- **`probe_headers_body`'s output protocol** (the function's head comment in `tools/audit-prod.sh` says the same, and the S6-N cases of
+  `tools/tests/audit-prod.test.sh` pin it). One `curl -D -` call, read as **bytes** under `LC_ALL=C`, the only variable the function exports
+  to its children (curl, `head`, `tr`, `awk`; its working variables are plain locals), cut at 65 536 bytes by `head -c`. curl's exit code is
+  ignored (SIGPIPE when `head` closes, 28 on a timeout in the middle of the body): only an **empty** output means « no response ». A NUL
+  byte becomes `\001` (bash would drop it in a `$(…)`, and `ok\0` would read as `ok`). The dump is cut at the **first** CRLFCRLF. Output:
+  the status code on the first line, then the header lines without their CR; then, **only if a body exists**, a line `\036BODY` and the
+  body followed by a guard `x` (the caller's `$(…)` would eat the trailing newlines): the caller strips the guard (`${body%x}`), then the
+  leading `\n`. A U+001E in the headers (a value echoed back) would make the marker forgeable: the output is then the single word
+  `illisible`, never cut, and the caller falls into its ECHEC « attendu 404/400 ».
+- **D-B (decision of the plan): the audit compares the challenge's exact form**, it does not search for a name or a client.
+  The document URL is this site's own `${BASE}`, so a challenge pointing elsewhere fails. Measured in dev before writing it: a
+  `GET` (and a `POST`) gives that challenge, so the probe stays a `GET` and needs no `-X` in `audit_call_problems`' list.
+- **A value received from the network is printed through `printable` (one value) or `printable_lines` (a header dump, the page's
+  text)** (#653): every byte outside printable ASCII becomes `?`, a dump loses its carriage returns — an escape sequence would
+  rewrite the operator's terminal and could hide an ECHEC. Only the display is cleaned, comparisons judge the raw value; the one
+  exception is the status code of `probe_headers` and `probe_headers_body`, cleaned at extraction (curl 8.14 accepts
+  `HTTP/1.1 401<ESC>]0;t<BEL> x`, measured), which changes no outcome: it is only compared to numbers. Not cleaned: a `-w` value
+  (`%{http_code}`, `%{size_download}`: digits), `openssl` and `dig` output (they escape what they print, measured for a certificate
+  subject: ESC prints `\1B`). A new print of a received value goes through one of the two; the `ctrl-*` cases of the test (an OSC
+  then a CSI) require the cleaned form at each print site, and no BEL nor ESC in the whole output once the colours the audit and its libraries emit are removed — an exact list
+  (`0`, `1`, `1;36`, `31`, `32`, `33`), so a received `ESC [ 8 m` (invisible text) still counts: a new colour joins the list.
+  Accepted cost: a non-ASCII letter prints one `?` per byte. Not cleaned either, accepted: curl's own messages on stderr. Measured
+  with curl 8.14.1: a redirect target with a control byte is refused (exit 3) without echoing it, an untrusted certificate fails
+  on its chain without its subject; only a certificate the operator's store trusts, with no SAN and a CN that does not match, has
+  its CN echoed raw, and a public CA must give a certificate a SAN (CA/Browser Forum baseline requirements).
+- **A JSON field read by `jq` keeps its trailing line breaks** (#653): `jq -ej` (no line break added) and a guard `x` after it,
+  removed once captured — `$(…)` alone drops them, and `"…/api/mcp\n"` would pass for `…/api/mcp`. No bash variable keeps a NUL
+  byte (`$(…)` drops it with a warning), so both forms are refused before the comparison: escaped (`\u0000`), by the filter
+  `select(explode | all(. != 0))`, jq exiting 4; raw, the capture turns it into `\001` (`tr`, as `probe_headers_body` does) and
+  the audit refuses a body holding one before jq (a raw control byte is invalid JSON; the refusal does not depend on jq's version).
+  The capture stops at 64 KiB and one byte (`head -c`, as `probe_headers_body`; an endless body would fill memory until
+  `--max-time`), with a guard `x` so that trailing line breaks count: a longer response is refused before its code is read,
+  since the last line of a truncated one comes from the body. jq reads with `-s` and requires exactly one object: in a stream it
+  would read `{"resource":"…/api"}{"resource":"/mcp"}` as two documents and `-j` would glue their values into the exact one.
+  The message follows jq's exit: « champ … absent, non textuel ou avec un octet nul » for 4, « document … illisible ou pas un seul
+  objet JSON » for any other (5 in jq 1.7, for invalid JSON as for the filter's `error`: empty, `null`, an array, two documents).
+  The comparison then judges the exact bytes, as the client does. Accepted limit: a document with the key twice is judged on jq's
+  reading (the last one); our server encodes a PHP array, which cannot hold a key twice.
+- The test's fake `curl` reads `FAKE_CURL_RESPONSES` (lines `URL|CODE|REDIRECT|HEADER`: `HTTP/2 CODE` and the header go to
+  `-D`'s target, `-w`'s `%{http_code}`, `%{redirect_url}` and `%{content_type}` are filled, an `X-Fake-Body` (or an
+  `X-Fake-Body-Raw`, written by `printf %b`, a NUL included) goes to stdout before `-w`'s value when the call has neither `-o` nor
+  `-D -`, exit 0; an unlisted URL keeps the exit 7; `@@` in the header
+  is a line break, and a call carrying `-H` (one or several: the `#H` is added once) is looked up under `URL#H`, since `/api/mcp` answers differently with and without it). The
+  « every `https://` call carries `-K` » case exempts these probes by a **closed list of URLs**, not a prefix.

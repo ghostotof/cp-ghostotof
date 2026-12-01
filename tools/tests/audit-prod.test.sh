@@ -52,6 +52,69 @@ printf '%s %s\n' curl "$*" >> "$FAKE_CALLS"
 # Les mêmes arguments, un par champ (séparés par U+001F, un argument peut porter des blancs), pour juger chaque élément.
 printf '%s\x1f' "$@" >> "$FAKE_CALLS.argv"
 printf '\n' >> "$FAKE_CALLS.argv"
+# FAKE_CURL_RESPONSES : un fichier de lignes `URL|CODE|REDIRECT|EN-TÊTE`. Pour une URL listée (la dernière du appel), le faux écrit
+# `HTTP/2 CODE` puis l'en-tête sur la cible de `-D` (`-` : la sortie standard), remplace `%{http_code}` et `%{redirect_url}` dans la
+# valeur de `-w` (et `%{content_type}`) et sort 0 (`@@` dans l'en-tête : plusieurs lignes ; `URL#H` : l'appel porte `-H`). Un
+# `X-Fake-Body` va sur la cible de `-o` ; sans `-o`, sur la sortie standard, après les en-têtes si `-D -`, seul sinon, avant la
+# valeur de `-w` (la page d'accueil, security.txt et les métadonnées OAuth le lisent ainsi). Une URL absente garde le comportement d'avant (sortie 7, comme une connexion refusée).
+if [ -n "${FAKE_CURL_RESPONSES:-}" ]; then
+  while IFS='|' read -r r_url r_code r_redirect r_header; do
+    # Un appel qui porte `-H` (la sonde du défi Bearer) se cherche sous `URL#H` : la même URL rend autre chose avec et sans en-tête.
+    want="${!#}"
+    for arg in "$@"; do [ "$arg" = "-H" ] && { want+="#H"; break; }; done
+    [ "$r_url" = "$want" ] || continue
+    r_header="${r_header//@@/$'\r\n'}"
+    # `<RS>` : un U+001E dans une valeur d'en-tête (S6-N : un en-tête renvoyé en écho peut en porter un).
+    r_header="${r_header//<RS>/$'\036'}"
+    # `X-Fake-Body-Raw: <spec>` : corps écrit tel quel par `printf %b` (CR, NUL, sauts de ligne, sans saut final ajouté) ;
+    # `X-Fake-Body-Big: <N>` : N octets `x` (un gros corps). Comme `X-Fake-Body:`, ces lignes ne sont pas des en-têtes.
+    raw_body="" has_raw=0 big_n="" has_big=0
+    for fake_key in Body-Raw Body-Big; do
+      [[ "$r_header" == *"X-Fake-$fake_key: "* ]] || continue
+      fake_val="${r_header#*"X-Fake-$fake_key: "}"
+      fake_val="${fake_val%%$'\r\n'*}"
+      r_header="${r_header/"X-Fake-$fake_key: $fake_val"/}"
+      r_header="$(printf '%s' "$r_header" | sed -e '/^\r\{0,1\}$/d')"
+      if [ "$fake_key" = Body-Raw ]; then has_raw=1 raw_body="$fake_val"; else has_big=1 big_n="$fake_val"; fi
+    done
+    # Une ligne `X-Fake-Body: <texte>` n'est pas un en-tête : c'est le corps, écrit (avec un saut de ligne final, comme nginx) sur la cible de `-o`.
+    fake_body="" has_fake_body=0
+    if [[ "$r_header" == *"X-Fake-Body: "* ]]; then
+      has_fake_body=1
+      fake_body="${r_header#*X-Fake-Body: }"
+      fake_body="${fake_body%%$'\r\n'*}"
+      r_header="$(printf '%s' "$r_header" | sed -e 's/X-Fake-Body: [^\r]*//' -e '/^\r\{0,1\}$/d')"
+    fi
+    dump_target="" write_format="" body_target=""
+    args=("$@")
+    for ((i = 0; i < ${#args[@]} - 1; i++)); do
+      case "${args[$i]}" in -D) dump_target="${args[$((i + 1))]}" ;; -o) body_target="${args[$((i + 1))]}" ;; -w) write_format="${args[$((i + 1))]}" ;; esac
+    done
+    dump="HTTP/2 $r_code"$'\r\n'
+    [ -z "$r_header" ] || dump+="$r_header"$'\r\n'
+    if [ "$dump_target" = "-" ]; then
+      printf '%s' "$dump"
+      # Sans `-o`, curl écrit le corps sur la sortie standard, après une ligne vide qui clôt les en-têtes.
+      [ "$has_fake_body" = 1 ] && [ -z "$body_target" ] && printf '\r\n%s\n' "$fake_body"
+      [ "$has_raw" = 1 ] && { printf '\r\n'; printf '%b' "$raw_body"; }
+      [ "$has_big" = 1 ] && { printf '\r\n'; head -c "$big_n" /dev/zero | tr '\0' x; }
+    elif [ -n "$dump_target" ]; then printf '%s' "$dump" > "$dump_target"; fi
+    if [ "$has_fake_body" = 1 ] && [ -n "$body_target" ] && [ "$body_target" != /dev/null ]; then printf '%s\n' "$fake_body" > "$body_target"; fi
+    # Sans `-o` ni `-D -`, curl écrit le corps seul sur la sortie standard, avant la valeur de `-w` (la page d'accueil brute, le corps
+    # de security.txt, les métadonnées OAuth).
+    if [ "$has_fake_body" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then printf '%s\n' "$fake_body"; fi
+    # De même pour un corps brut (un octet nul dans les métadonnées OAuth) ou un gros corps.
+    if [ "$has_raw" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then printf '%b' "$raw_body"; fi
+    if [ "$has_big" = 1 ] && [ -z "$body_target" ] && [ "$dump_target" != "-" ]; then head -c "$big_n" /dev/zero | tr '\0' x; fi
+    # `%{content_type}` : la valeur du dernier en-tête Content-Type de la réponse, vide sans lui, comme curl.
+    r_type="$(printf '%s\n' "${r_header//$'\r'/}" | sed -n 's/^[Cc]ontent-[Tt]ype:[[:space:]]*//p' | tail -1)"
+    write_format="${write_format//%\{http_code\}/$r_code}"
+    write_format="${write_format//%\{redirect_url\}/$r_redirect}"
+    write_format="${write_format//%\{content_type\}/$r_type}"
+    [ -z "$write_format" ] || printf '%b' "$write_format"
+    exit 0
+  done < "$FAKE_CURL_RESPONSES"
+fi
 if [ -n "${FAKE_CURL_HTTP_CODE_FOR_WWW:-}" ] && [[ "$*" == *'%{http_code}'* ]] && [[ "${!#}" == https://www.* ]]; then
   printf '%s' "$FAKE_CURL_HTTP_CODE_FOR_WWW"
   exit 0
@@ -88,7 +151,7 @@ run_audit() {
   mkdir -p "$TMP/$name.tmpdir"
   set +e
   LC_ALL=C FAKE_CALLS="$TMP/$name.calls" TMPDIR="$TMP/$name.tmpdir" PATH="$TMP/bin:$PATH" \
-    "$@" "${RUN_SCRIPT:-$TMP/$name/tools/audit-prod.sh}" example.invalid >"$TMP/$name.out" 2>"$TMP/$name.err"
+    "$@" "${RUN_SCRIPT:-$TMP/$name/tools/audit-prod.sh}" "${AUDIT_TEST_DOMAIN-example.invalid}" >"$TMP/$name.out" 2>"$TMP/$name.err"
   rc=$?
   set -e
 }
@@ -258,11 +321,31 @@ else
 fi
 
 # Les métadonnées OAuth de la section 6ter partent sans Basic Auth exprès (un client MCP les lit
-# sans savoir y répondre) : elles sont écartées, tout autre appel vers l'apex porte `-K`.
+# sans savoir y répondre), les sondes de la portée de la Basic Auth et des chemins machine aussi : elles sont écartées,
+# tout autre appel vers l'apex porte `-K`.
 apex_calls="$(url_calls nominal 'https://example.invalid')"
 without_k=""
 while IFS= read -r line; do
   case "${line##* }" in "https://example.invalid/.well-known/oauth-"*) continue ;; esac
+  # Les sondes des chemins machine et de la portée de la Basic Auth (check_mcp_oauth_transport, check_preprod_basic_scope)
+  # partent sans Basic Auth exprès : une liste fermée d'URL, jamais un préfixe.
+  case "${line##* }" in
+    https://example.invalid/ | https://example.invalid/fr/oauth/consent | https://example.invalid/api/oauth/authorize \
+      | https://example.invalid/api/oauth/consent | https://example.invalid/api/me/mcp-connections \
+      | https://example.invalid/api/login_check | https://example.invalid/api/backoffice | https://example.invalid/api/mcp/ \
+      | https://example.invalid/api/oauth/token/ | https://example.invalid/api/oauth/tokenx \
+      | https://example.invalid/api/oauth/revoke/ | https://example.invalid/api/oauth/revokex | https://example.invalid/api/mcpx \
+      | https://example.invalid/api/oauth | https://example.invalid/api/oauth/ \
+      | https://example.invalid/api/mcp | https://example.invalid/api/oauth/token | https://example.invalid/api/oauth/revoke \
+      | https://example.invalid/api/backoffice/../mcp | https://example.invalid/api/backoffice/%2e%2e/mcp \
+      | https://example.invalid/api/x/..%2Fmcp | https://example.invalid/api/backoffice/../oauth/token \
+      | https://example.invalid/api/backoffice/%2e%2e/oauth/token | https://example.invalid/api/backoffice/../oauth/revoke \
+      | https://example.invalid/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp \
+      | https://example.invalid/api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp \
+      | https://example.invalid/api/./mcp | https://example.invalid/api//mcp \
+      | https://example.invalid/api/backoffice/../../healthz \
+      | https://example.invalid/api/backoffice/../../.well-known/oauth-authorization-server/api/oauth) continue ;;
+  esac
   [ -n "$line" ] && ! has_k <<< "$line" && without_k+="$line | "
 done <<< "$apex_calls"
 if [ -z "$apex_calls" ]; then
@@ -392,7 +475,7 @@ audit_call_problems() {
       rank=$((index + 1))
       if [ "$skip" -eq 1 ]; then skip=0; continue; fi
       case "$word" in
-        -sS | -L) ;;
+        -sS | -L | --path-as-is) ;;
         --connect-timeout | --max-time | -K | --proto | --proto-redir | --noproxy | -D | -o | -w | -H) skip=1 ;;
         -*) printf 'option hors de la liste, argument n° %s : %s\n' "$rank" "${line//$'\x1f'/ }" ;;
         *)
@@ -580,6 +663,691 @@ if [ -n "$trap_line" ] && [ -n "$file_line" ] && [ "$trap_line" -lt "$file_line"
   pass "le trap (ligne $trap_line) précède la création du fichier -K (ligne $file_line)"
 else
   fail "ordre trap / fichier" "trap ligne ${trap_line:-absente}, fichier ligne ${file_line:-absente}"
+fi
+
+# --- #653 (T14, Task 2) : l'audit prouve, côté réseau, ce que l'Ingress `cp-ghostotof-mcp-oauth` promet. Deux sections : la portée de la
+# Basic Auth de préprod (check_preprod_basic_scope, seulement quand l'audit la porte) et les chemins machine (check_mcp_oauth_transport :
+# pas de défi Basic, 308 en HTTP clair, défi Bearer exact). Le faux curl lit FAKE_CURL_RESPONSES (`URL|CODE|REDIRECT|EN-TÊTE`).
+# L'audit sort toujours 1 ici (le faux refuse tout le reste) : les cas lisent donc les lignes de LEUR section, jamais le code de sortie.
+B='https://example.invalid'
+H='http://example.invalid'
+BEARER_CHALLENGE="WWW-Authenticate: Bearer resource_metadata=\"$B/.well-known/oauth-protected-resource/api/mcp\", scope=\"nominative:read\", error=\"invalid_token\""
+SCOPE_SECTION='Portée de la Basic Auth de préprod'
+TRANSPORT_SECTION='Chemins machine de la connexion MCP'
+# nominal_responses : ce que répondent la préprod et le serveur quand tout est comme promis.
+# Les chemins de 6quater (liste fermée) : la SPA, le compte, puis les voisins immédiats des chemins `Exact` de l'Ingress.
+SCOPE_PATHS="/ /fr/oauth/consent /api/oauth/authorize /api/oauth/consent /api/me/mcp-connections /api/login_check /api/backoffice \
+/api/mcp/ /api/oauth/token/ /api/oauth/tokenx /api/oauth/revoke/ /api/oauth/revokex /api/mcpx /api/oauth /api/oauth/"
+# Les chemins à segment point (envoyés bruts, `--path-as-is`) : aucun ne doit rendre la réponse du backend MCP, ni celle du point de
+# jeton ou de révocation (405 + `Allow: POST`), ni le document `/.well-known/oauth-*` (200). Mesuré en dev le 2026-11-30 : 404 JSON partout.
+DOT_PATHS="/api/backoffice/../mcp /api/backoffice/%2e%2e/mcp /api/x/..%2Fmcp \
+/api/backoffice/../oauth/token /api/backoffice/%2e%2e/oauth/token /api/backoffice/../oauth/revoke \
+/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp /api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp \
+/api/./mcp /api//mcp /api/backoffice/../../.well-known/oauth-authorization-server/api/oauth"
+# Seule sonde à segment point dont nginx normalise légitimement le chemin vers une route servie SANS Basic Auth : `/healthz`
+# (`location = /healthz` du nginx du frontend et du sidecar du backend : 200, `text/plain`, corps `ok`). Le document du serveur
+# d'autorisation est servi par Symfony, qui reçoit l'URI BRUTE : un 200 y est une autre route, donc un ECHEC (S5-2).
+# Un 200 n'y est admis (INFO) qu'avec la signature exacte de /healthz.
+ADMIT_PATHS="/api/backoffice/../../healthz"
+HEALTHZ_SIGNATURE='Content-Type: text/plain@@X-Fake-Body: ok'
+# Les trois chemins machine : mêmes sondes (a) et (b).
+MACHINE_PATHS="/api/mcp /api/oauth/token /api/oauth/revoke"
+nominal_responses() {
+  local path
+  for path in $SCOPE_PATHS; do
+    printf '%s|401||WWW-Authenticate: Basic realm="preprod"\n' "$B$path"
+  done
+  # Statuts mesurés en dev le 2026-11-30 (GET anonyme sans en-tête, nginx du dev sur :8080) : 406 sur /api/mcp, 405 + `Allow: POST` sur les deux POST.
+  printf '%s|406||Content-Type: text/plain@@Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate\n' "$B/api/mcp"
+  printf '%s|401||%s\n' "$B/api/mcp#H" "$BEARER_CHALLENGE"
+  # Segment point brut (mesuré en dev le 2026-11-30, `curl --path-as-is`) : 404 JSON du backend, sans le marqueur du SDK MCP.
+  for path in $DOT_PATHS $ADMIT_PATHS; do
+    printf '%s|404||Content-Type: application/json\n' "$B$path"
+  done
+  printf '%s|405||Allow: POST\n' "$B/api/oauth/token"
+  printf '%s|405||Allow: POST\n' "$B/api/oauth/revoke"
+  for path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth $MACHINE_PATHS; do
+    printf '%s|308|%s|Location: %s\n' "$H$path" "$B$path" "$B$path"
+  done
+}
+# with_response <fichier> <URL> <ligne> : le fichier de réponses, la ligne de l'URL remplacée par `<ligne>` (`URL|CODE|REDIRECT|EN-TÊTE`).
+with_response() {
+  # La ligne passe par l'environnement : `awk -v` interpréterait les `\"` du texte.
+  LINE="$3" awk -F'|' -v url="$2" '$1 == url { print ENVIRON["LINE"]; next } { print }' "$1"
+}
+# section_of <nom> <titre> : les lignes de la sortie de l'audit sous le titre de section, jusqu'à la suivante.
+section_of() {
+  awk -v title="$2" 'index($0, "=== ") { show = index($0, title) > 0; next } show' "$TMP/$1.out"
+}
+# audit_with_responses <nom> <fichier de réponses> [avec|sans] : l'audit, avec ou sans Basic Auth (avec par défaut).
+audit_with_responses() {
+  copy_tools "$1" reelle
+  if [ "${3:-avec}" = avec ]; then
+    FAKE_CURL_RESPONSES="$2" AUDIT_BASIC_AUTH="$(generated_basic_auth)" run_audit "$1"
+  else
+    FAKE_CURL_RESPONSES="$2" run_audit "$1"
+  fi
+}
+# expect_clean <nom> <section> <libellé> : la section existe, porte des lignes OK et aucun ECHEC.
+expect_clean() {
+  local text
+  text="$(section_of "$1" "$2")"
+  if [ -n "$text" ] && grep -q 'OK' <<< "$text" && ! grep -q 'ECHEC' <<< "$text"; then
+    pass "$3"
+  else
+    fail "$3" "section « $2 » : ${text:-absente}"
+  fi
+}
+# expect_failure_naming <nom> <section> <fragment> <libellé> : la section porte un ECHEC qui nomme le fragment, et l'audit sort 1.
+expect_failure_naming() {
+  local text
+  text="$(section_of "$1" "$2")"
+  if [ "$rc" -eq 1 ] && grep 'ECHEC' <<< "$text" | grep -qF -- "$3"; then
+    pass "$4"
+  else
+    fail "$4" "rc=$rc ; section « $2 » : ${text:-absente}"
+  fi
+}
+
+nominal_responses > "$TMP/responses.nominal"
+
+# Préprod : 401 Basic sur le consentement, l'autorisation, le compte et la SPA.
+audit_with_responses scope-ok "$TMP/responses.nominal"
+expect_clean scope-ok "$SCOPE_SECTION" "préprod : 401 Basic sur le consentement, l'autorisation, le compte et la SPA"
+for scope_path in $SCOPE_PATHS; do
+  with_response "$TMP/responses.nominal" "$B$scope_path" "$B$scope_path|200||" > "$TMP/responses.scope-200"
+  audit_with_responses "scope-200" "$TMP/responses.scope-200"
+  expect_failure_naming scope-200 "$SCOPE_SECTION" "$scope_path" "préprod : un 200 sur $scope_path (sans Basic) fait échouer l'audit et nomme le chemin"
+done
+# Un 401 sans défi Basic (un autre schéma) n'est pas la Basic Auth de l'hôte.
+with_response "$TMP/responses.nominal" "$B/api/oauth/consent" "$B/api/oauth/consent|401||WWW-Authenticate: Bearer" > "$TMP/responses.scope-bearer"
+audit_with_responses scope-bearer "$TMP/responses.scope-bearer"
+expect_failure_naming scope-bearer "$SCOPE_SECTION" "/api/oauth/consent" "préprod : un 401 sans défi Basic fait échouer l'audit"
+
+# Prod : aucune sonde de Basic Auth (pas de Basic Auth portée), et la section n'est pas écrite.
+audit_with_responses scope-prod "$TMP/responses.nominal" sans
+scope_prod_calls=""
+for scope_path in $SCOPE_PATHS; do
+  scope_prod_calls+="$(probe_calls scope-prod "$B$scope_path")"
+done
+if [ -s "$TMP/scope-prod.calls" ] && [ -z "$scope_prod_calls" ] && [ -z "$(section_of scope-prod "$SCOPE_SECTION")" ]; then
+  pass "prod : aucune sonde de Basic Auth (aucune des cinq URL n'est appelée)"
+else
+  fail "prod : aucune sonde de Basic Auth" "appels : ${scope_prod_calls:-aucun} ; section : $(section_of scope-prod "$SCOPE_SECTION")"
+fi
+
+# Chemins machine : aucun défi Basic, dans les deux environnements.
+audit_with_responses transport-ok "$TMP/responses.nominal"
+expect_clean transport-ok "$TRANSPORT_SECTION" "chemins machine : aucun défi Basic, 308 vers https://, défi Bearer exact (préprod)"
+audit_with_responses transport-prod "$TMP/responses.nominal" sans
+expect_clean transport-prod "$TRANSPORT_SECTION" "chemins machine : les mêmes contrôles contre la prod, sans Basic Auth"
+for machine_path in $MACHINE_PATHS; do
+  with_response "$TMP/responses.nominal" "$B$machine_path" "$B$machine_path|401||WWW-Authenticate: Basic realm=\"preprod\"" > "$TMP/responses.machine-basic"
+  audit_with_responses machine-basic "$TMP/responses.machine-basic"
+  expect_failure_naming machine-basic "$TRANSPORT_SECTION" "$machine_path" "chemins machine : un défi Basic sur $machine_path fait échouer l'audit"
+done
+# Le défi Basic se lit sans égard à la casse de son nom.
+with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|401||www-authenticate: basic realm=\"x\"" > "$TMP/responses.machine-case"
+audit_with_responses machine-case "$TMP/responses.machine-case"
+expect_failure_naming machine-case "$TRANSPORT_SECTION" "/api/oauth/token" "chemins machine : un défi « www-authenticate: basic » (casse) fait aussi échouer"
+
+# (a) exige le statut que le BACKEND rend (mesuré en dev) : un 404 du frontend, un 502 ou la SPA en 200 ne sont pas « sans défi Basic ».
+for machine_path in $MACHINE_PATHS; do
+  for wrong in "404||Content-Type: text/html" "502||" "200||Content-Type: text/html"; do
+    with_response "$TMP/responses.nominal" "$B$machine_path" "$B$machine_path|$wrong" > "$TMP/responses.machine-status"
+    audit_with_responses machine-status "$TMP/responses.machine-status"
+    expect_failure_naming machine-status "$TRANSPORT_SECTION" "$machine_path" "chemins machine : HTTP ${wrong%%|*} sur $machine_path (pas la réponse du backend) fait échouer l'audit"
+  done
+done
+# Un 405 sans `Allow: POST` n'est pas celui du backend.
+with_response "$TMP/responses.nominal" "$B/api/oauth/revoke" "$B/api/oauth/revoke|405||" > "$TMP/responses.machine-noallow"
+audit_with_responses machine-noallow "$TMP/responses.machine-noallow"
+expect_failure_naming machine-noallow "$TRANSPORT_SECTION" "/api/oauth/revoke" "chemins machine : un 405 sans « Allow: POST » fait échouer l'audit"
+# Basic n'importe où dans la liste de schémas, sur la ligne ou sur une seconde ligne.
+for mixed in 'WWW-Authenticate: Bearer realm="x", Basic realm="y"' 'WWW-Authenticate: Bearer realm="x"@@WWW-Authenticate: Basic realm="y"' 'WWW-Authenticate: Digest a=b,BASIC realm="y"'; do
+  with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||Allow: POST@@${mixed}" > "$TMP/responses.machine-mixed"
+  audit_with_responses machine-mixed "$TMP/responses.machine-mixed"
+  expect_failure_naming machine-mixed "$TRANSPORT_SECTION" "défi WWW-Authenticate Basic" "chemins machine : un défi Basic en 2e schéma ou 2e ligne (« ${mixed:0:42}… ») fait échouer l'audit"
+done
+# Le mot « Basic » dans une valeur entre guillemets n'est pas un schéma : pas de faux échec.
+with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||Allow: POST@@WWW-Authenticate: Bearer realm=\"a, Basic b\"" > "$TMP/responses.machine-quoted"
+audit_with_responses machine-quoted "$TMP/responses.machine-quoted"
+expect_clean machine-quoted "$TRANSPORT_SECTION" "chemins machine : « Basic » dans un paramètre entre guillemets n'est pas un défi Basic"
+
+# http:// → 308 https:// sur les documents et le point de jeton.
+for http_path in /.well-known/oauth-protected-resource/api/mcp /.well-known/oauth-authorization-server/api/oauth $MACHINE_PATHS; do
+  with_response "$TMP/responses.nominal" "$H$http_path" "$H$http_path|200||" > "$TMP/responses.http-200"
+  audit_with_responses http-200 "$TMP/responses.http-200"
+  expect_failure_naming http-200 "$TRANSPORT_SECTION" "$http_path" "http:// : un 200 sur $http_path (au lieu de la 308) fait échouer l'audit"
+  with_response "$TMP/responses.nominal" "$H$http_path" "$H$http_path|308|$B/autre|" > "$TMP/responses.http-other"
+  audit_with_responses http-other "$TMP/responses.http-other"
+  expect_failure_naming http-other "$TRANSPORT_SECTION" "$http_path" "http:// : une 308 vers un autre chemin sur $http_path fait échouer l'audit"
+done
+with_response "$TMP/responses.nominal" "$H/api/oauth/token" "$H/api/oauth/token|308|http://example.invalid/api/oauth/token|" > "$TMP/responses.http-clear"
+audit_with_responses http-clear "$TMP/responses.http-clear"
+expect_failure_naming http-clear "$TRANSPORT_SECTION" "/api/oauth/token" "http:// : une 308 vers http:// (pas https://) fait échouer l'audit"
+with_response "$TMP/responses.nominal" "$H/api/oauth/token" "$H/api/oauth/token|301|$B/api/oauth/token|" > "$TMP/responses.http-301"
+audit_with_responses http-301 "$TMP/responses.http-301"
+expect_failure_naming http-301 "$TRANSPORT_SECTION" "/api/oauth/token" "http:// : une 301 (même cible) n'est pas la 308 attendue"
+
+# Défi Bearer exact (D-B) : la forme, jamais la recherche d'un nom.
+for bad_challenge in \
+  "WWW-Authenticate: Bearer resource_metadata=\"$B/.well-known/oauth-protected-resource/api/mcp\", scope=\"nominative:read\"" \
+  "WWW-Authenticate: Bearer resource_metadata=\"$B/.well-known/oauth-protected-resource/api/mcp\", scope=\"nominative:read\", error=\"invalid_token\", error_description=\"x\"" \
+  "WWW-Authenticate: Bearer resource_metadata=\"https://openai.example/.well-known/oauth-protected-resource/api/mcp\", scope=\"nominative:read\", error=\"invalid_token\""; do
+  with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||$bad_challenge" > "$TMP/responses.bearer-bad"
+  audit_with_responses bearer-bad "$TMP/responses.bearer-bad"
+  expect_failure_naming bearer-bad "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer exact : « ${bad_challenge:17:70}… » fait échouer l'audit"
+done
+with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||" > "$TMP/responses.bearer-none"
+audit_with_responses bearer-none "$TMP/responses.bearer-none"
+expect_failure_naming bearer-none "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer exact : un 401 sans WWW-Authenticate fait échouer l'audit"
+
+# (c) une seule ligne WWW-Authenticate : un second défi (même Bearer exact en premier) fait échouer.
+with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||$BEARER_CHALLENGE@@WWW-Authenticate: Bearer realm=\"autre\"" > "$TMP/responses.bearer-two"
+audit_with_responses bearer-two "$TMP/responses.bearer-two"
+expect_failure_naming bearer-two "$TRANSPORT_SECTION" "/api/mcp" "défi Bearer exact : un second WWW-Authenticate fait échouer l'audit"
+
+# Une valeur reçue du réseau s'imprime sans caractère de contrôle : une séquence d'échappement réécrirait le terminal de
+# l'opérateur et pourrait y masquer un ECHEC. La séquence piégée en porte deux : OSC (titre de fenêtre, close par BEL) et CSI
+# (effacement de la ligne). Chaque attente exige la ligne sous sa forme nettoyée (ESC et BEL devenus `?`), preuve que CE point
+# d'impression nettoie, et, dans toute la sortie, aucun BEL ni aucun ESC hors des couleurs que l'audit émet lui-même (liste
+# exacte, voir `control_left`).
+CTRL_SEQ=$'\033]0;audit-vert\007\033[2K'
+CTRL_SHOWN='?]0;audit-vert??[2K'
+# control_left <nom> : le nombre de lignes de la sortie qui gardent un BEL, ou un ESC une fois retirées les seules couleurs que
+# l'audit et ses bibliothèques émettent (liste exacte : un `ESC [ 8 m` reçu, texte invisible, reste compté) ; `grep -c` imprime 0
+# et sort 1 sans ligne trouvée : `|| true`, sous `set -e`.
+control_left() {
+  LC_ALL=C sed -E $'s/\033\\[(0|1|1;36|31|32|33)m//g' "$TMP/$1.out" | LC_ALL=C grep -c $'[\033\007]' || true
+}
+# La garde elle-même : les couleurs de l'audit ne comptent pas, un SGR reçu compte (texte invisible, couleur à paramètres).
+printf '  \033[1;36m=== s\033[0m \033[1mg\033[0m \033[31mr\033[0m \033[32mv\033[0m \033[33mj\033[0m\n' > "$TMP/sgr-audit.out"
+printf 'x \033[8m\ny \033[0;31m\n' > "$TMP/sgr-received.out"
+if [ "$(control_left sgr-audit)" -eq 0 ] && [ "$(control_left sgr-received)" -eq 2 ]; then
+  pass "contrôle global : les couleurs de l'audit passent, un SGR reçu (ESC [ 8 m, ESC [ 0;31 m) est compté"
+else
+  fail "contrôle global : les couleurs de l'audit passent, un SGR reçu (ESC [ 8 m, ESC [ 0;31 m) est compté" \
+    "audit : $(control_left sgr-audit) ligne(s), reçu : $(control_left sgr-received) ligne(s) (0 et 2 attendus)"
+fi
+# expect_printed_clean <nom> <section> <filtre> <forme nettoyée> <libellé> : une ligne de la section retenue par le motif grep
+# <filtre> (`ECHEC`, `OK`, ou `.` pour toute ligne) porte la forme nettoyée, et la sortie entière ne garde aucune séquence.
+expect_printed_clean() {
+  local text left
+  text="$(section_of "$1" "$2")"
+  left="$(control_left "$1")"
+  if grep -- "$3" <<< "$text" | grep -qF -- "$4" && [ "$left" -eq 0 ]; then
+    pass "$5"
+  else
+    fail "$5" "section « $2 » sans ligne « $4 », ou séquence imprimée : $left ligne(s) avec ESC ou BEL"
+  fi
+}
+# expect_no_control_sequence <nom> <section> <forme nettoyée> <libellé> : de plus, l'audit sort 1 et la ligne est un ECHEC.
+expect_no_control_sequence() {
+  if [ "$rc" -eq 1 ]; then expect_printed_clean "$1" "$2" ECHEC "$3" "$4"; else fail "$4" "rc=$rc, 1 attendu"; fi
+}
+{
+  with_response "$TMP/responses.nominal" "$H/api/mcp" "$H/api/mcp|308|https://ailleurs.invalid/${CTRL_SEQ}|"
+  printf '%s|301|%s|\n' "$H" "https://ailleurs.invalid/${CTRL_SEQ}"
+} > "$TMP/responses.ctrl-redirect"
+audit_with_responses ctrl-redirect "$TMP/responses.ctrl-redirect"
+expect_no_control_sequence ctrl-redirect "$TRANSPORT_SECTION" "ailleurs.invalid/${CTRL_SHOWN}" \
+  "redirection : la cible reçue s'imprime nettoyée (sonde (b))"
+expect_printed_clean ctrl-redirect "Redirections" . "ailleurs.invalid/${CTRL_SHOWN}" \
+  "redirection : la cible reçue s'imprime nettoyée (section « Redirections »)"
+with_response "$TMP/responses.nominal" "$B/api/mcp#H" "$B/api/mcp#H|401||WWW-Authenticate: Bearer ${CTRL_SEQ}" > "$TMP/responses.ctrl-bearer"
+audit_with_responses ctrl-bearer "$TMP/responses.ctrl-bearer"
+expect_no_control_sequence ctrl-bearer "$TRANSPORT_SECTION" "Bearer ${CTRL_SHOWN}" "défi Bearer : la valeur reçue s'imprime nettoyée"
+# Les autres points d'impression d'une valeur reçue, en un seul audit : le code de statut lu dans la ligne de statut brute (curl
+# 8.14 accepte `HTTP/1.1 401<ESC>]0;t<BEL> x`, mesuré le 2026-11-30), les dumps d'en-têtes, le texte de la page, security.txt et
+# les métadonnées OAuth (le corps JSON porte la séquence en `\u001b`, que jq décode).
+with_response "$TMP/responses.nominal" "$B/api/backoffice" \
+  "$B/api/backoffice|401${CTRL_SEQ}||WWW-Authenticate: Basic realm=\"preprod\"" > "$TMP/responses.ctrl-scope"
+{
+  with_response "$TMP/responses.ctrl-scope" "$B/api/./mcp" "$B/api/./mcp|404${CTRL_SEQ}||Content-Type: application/json"
+  printf '%s|200||Server: nginx%s@@Cache-Control: no-cache@@X-Fake-Body: <p>visible%s</p>\n' "$B" "$CTRL_SEQ" "$CTRL_SEQ"
+  printf '%s|200||Cache-Control: no-cache%s\n' "$B#H" "$CTRL_SEQ"
+  printf '%s|200||Content-Type: text/html%s@@X-Fake-Body: Expires: %s\n' "$B/.well-known/security.txt" "$CTRL_SEQ" "$CTRL_SEQ"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"resource":"%s"}\n' \
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api/mcp\\u001b]0;audit-vert\\u0007\\u001b[2K"
+  printf '%s|200||Content-Type: application/xml%s@@X-Fake-Body: {"issuer":"%s"}\n' \
+    "$B/.well-known/oauth-authorization-server/api/oauth" "$CTRL_SEQ" "$B/api/oauth"
+} > "$TMP/responses.ctrl-received"
+audit_with_responses ctrl-received "$TMP/responses.ctrl-received"
+expect_no_control_sequence ctrl-received "$SCOPE_SECTION" "HTTP 401${CTRL_SHOWN}" "code de statut reçu (sonde de portée) : s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "$TRANSPORT_SECTION" "HTTP 404${CTRL_SHOWN}" "code de statut reçu (sonde à segment point) : s'imprime nettoyé"
+expect_printed_clean ctrl-received "En-têtes HTTP (avec redirections)" . "Server: nginx${CTRL_SHOWN}" "dump des en-têtes : s'imprime nettoyé"
+# Les en-têtes bavards et les deux Content-Type sont mis en minuscules par l'audit avant impression : `?[2k` (`${…,,}`).
+expect_printed_clean ctrl-received "Fuites d'information" . "server: nginx${CTRL_SHOWN,,}" "en-têtes bavards : s'impriment nettoyés"
+expect_printed_clean ctrl-received "Contenu HTML brut" . "visible${CTRL_SHOWN}" "texte visible de la page : s'imprime nettoyé"
+expect_printed_clean ctrl-received "Compression / cache" . "Cache-Control: no-cache${CTRL_SHOWN}" "en-têtes de cache : s'impriment nettoyés"
+expect_no_control_sequence ctrl-received "security.txt" "Content-Type: text/html${CTRL_SHOWN,,}" "security.txt : le Content-Type reçu s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "security.txt" "Expires illisible : ${CTRL_SHOWN}" "security.txt : le champ Expires reçu s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "Métadonnées OAuth" "Content-Type: application/xml${CTRL_SHOWN,,}" "métadonnées OAuth : le Content-Type reçu s'imprime nettoyé"
+expect_no_control_sequence ctrl-received "Métadonnées OAuth" "resource: $B/api/mcp${CTRL_SHOWN}" "métadonnées OAuth : le champ reçu s'imprime nettoyé"
+# Métadonnées OAuth : la valeur se compare à l'octet près, comme le client. Un saut de ligne final (`\n` dans le JSON) en fait une
+# autre valeur, qu'une substitution `$(…)` retirerait en silence ; la garde `x` qui l'en empêche ne mange pas un `x` reçu ; un
+# octet nul, qu'aucune variable bash ne peut garder, fait refuser la valeur, échappé (`\u0000`) comme brut ; la valeur exacte
+# passe. Le message dit la cause : champ absent ou non textuel (jq sort 4), document illisible ou pas un seul objet JSON (vide,
+# `null`, deux documents à la suite, que jq lirait comme un flux et dont il collerait les valeurs), réponse de plus de 64 Kio.
+# oauth_responses <resource> <issuer> : les réponses nominales, les deux documents servis avec ces valeurs (texte JSON).
+oauth_responses() {
+  cat "$TMP/responses.nominal"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"resource":"%s"}\n' \
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$1"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"issuer":"%s"}\n' \
+    "$B/.well-known/oauth-authorization-server/api/oauth" "$2"
+}
+oauth_responses "$B/api/mcp\\n\\n" "$B/api/oauth\\n" > "$TMP/responses.oauth-newline"
+audit_with_responses oauth-newline "$TMP/responses.oauth-newline"
+expect_failure_naming oauth-newline "Métadonnées OAuth" "resource: $B/api/mcp??" \
+  "métadonnées OAuth : deux sauts de ligne finals font échouer la comparaison"
+expect_failure_naming oauth-newline "Métadonnées OAuth" "issuer: $B/api/oauth?" \
+  "métadonnées OAuth : un saut de ligne final fait échouer la comparaison, et s'imprime en « ? »"
+oauth_responses "$B/api/mcp" "$B/api/oauthx" > "$TMP/responses.oauth-guard"
+audit_with_responses oauth-guard "$TMP/responses.oauth-guard"
+expect_printed_clean oauth-guard "Métadonnées OAuth" OK "resource: $B/api/mcp" "métadonnées OAuth : la valeur exacte passe"
+expect_failure_naming oauth-guard "Métadonnées OAuth" "issuer: $B/api/oauthx" \
+  "métadonnées OAuth : un « x » final reçu reste dans la valeur (la garde ne l'ôte pas)"
+# Le témoin `\u0001` du même audit prouve que la fixture arrive à jq en JSON lisible : seul l'octet nul est refusé.
+oauth_responses "$B/api/mcp\\u0000" "$B/api/oauth\\u0001" > "$TMP/responses.oauth-nul"
+audit_with_responses oauth-nul "$TMP/responses.oauth-nul"
+expect_failure_naming oauth-nul "Métadonnées OAuth" "champ resource absent, non textuel ou avec un octet nul" \
+  "métadonnées OAuth : un octet nul échappé fait refuser la valeur (bash le perdrait)"
+expect_failure_naming oauth-nul "Métadonnées OAuth" "issuer: $B/api/oauth?" \
+  "métadonnées OAuth : un autre caractère de contrôle échappé passe le filtre et échoue à la comparaison"
+{
+  cat "$TMP/responses.nominal"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body-Raw: {"resource":"%s\\0"}\n' \
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api/mcp"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"issuer":5}\n' "$B/.well-known/oauth-authorization-server/api/oauth"
+} > "$TMP/responses.oauth-raw"
+audit_with_responses oauth-raw "$TMP/responses.oauth-raw"
+expect_failure_naming oauth-raw "Métadonnées OAuth" "document /.well-known/oauth-protected-resource/api/mcp illisible" \
+  "métadonnées OAuth : un octet nul brut rend le document illisible (bash le perdrait à la capture)"
+expect_failure_naming oauth-raw "Métadonnées OAuth" "champ issuer absent, non textuel ou avec un octet nul" \
+  "métadonnées OAuth : un champ non textuel se dit tel, distinct d'un document illisible"
+# Deux documents à la suite : jq, en flux, collerait `…/api` et `/mcp` en la valeur exacte ; `null` n'est pas un objet.
+{
+  cat "$TMP/responses.nominal"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"resource":"%s"}{"resource":"/mcp"}\n' \
+    "$B/.well-known/oauth-protected-resource/api/mcp" "$B/api"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: null\n' "$B/.well-known/oauth-authorization-server/api/oauth"
+} > "$TMP/responses.oauth-stream"
+audit_with_responses oauth-stream "$TMP/responses.oauth-stream"
+expect_failure_naming oauth-stream "Métadonnées OAuth" "document /.well-known/oauth-protected-resource/api/mcp illisible" \
+  "métadonnées OAuth : deux documents à la suite sont refusés (jq collerait leurs valeurs en la valeur exacte)"
+expect_failure_naming oauth-stream "Métadonnées OAuth" "document /.well-known/oauth-authorization-server/api/oauth illisible" \
+  "métadonnées OAuth : un document « null » se dit illisible, pas « champ absent »"
+# Une réponse de plus de 64 Kio s'arrête là : ni jq, ni code lu dans un corps tronqué ; l'autre document passe.
+{
+  cat "$TMP/responses.nominal"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body-Big: 70000\n' "$B/.well-known/oauth-protected-resource/api/mcp"
+  printf '%s|200||Content-Type: application/json@@X-Fake-Body: {"issuer":"%s"}\n' \
+    "$B/.well-known/oauth-authorization-server/api/oauth" "$B/api/oauth"
+} > "$TMP/responses.oauth-big"
+audit_with_responses oauth-big "$TMP/responses.oauth-big"
+expect_failure_naming oauth-big "Métadonnées OAuth" "réponse de plus de 64 Kio sur /.well-known/oauth-protected-resource/api/mcp" \
+  "métadonnées OAuth : une réponse de plus de 64 Kio est refusée avant toute lecture"
+expect_printed_clean oauth-big "Métadonnées OAuth" OK "issuer: $B/api/oauth" "métadonnées OAuth : le document voisin passe"
+
+# Guillemet échappé (RFC 9110 : une quoted-string admet `\"`). Faux négatif : le Basic suit une valeur qui se termine par `\""` ;
+# faux positif : « Basic » reste DANS la valeur, dont le `\"` ne ferme pas la chaîne.
+with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||Allow: POST@@"'WWW-Authenticate: Bearer error="x\"", Basic realm="y"' > "$TMP/responses.machine-escaped"
+audit_with_responses machine-escaped "$TMP/responses.machine-escaped"
+expect_failure_naming machine-escaped "$TRANSPORT_SECTION" "défi WWW-Authenticate Basic" "chemins machine : un Basic qui suit une valeur à guillemet échappé (\\\") est vu et fait échouer"
+with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||Allow: POST@@"'WWW-Authenticate: Bearer realm="a\", Basic b"' > "$TMP/responses.machine-escaped2"
+audit_with_responses machine-escaped2 "$TMP/responses.machine-escaped2"
+expect_clean machine-escaped2 "$TRANSPORT_SECTION" "chemins machine : « Basic » dans une valeur à guillemet échappé n'est pas un défi Basic"
+
+# Allow : POST est un jeton d'une liste (espaces, casse du nom de l'en-tête) ; une liste sans POST échoue.
+for allow in 'Allow: OPTIONS, POST' 'Allow: POST ' 'allow:POST' 'ALLOW:  GET ,POST,HEAD'; do
+  with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||$allow" > "$TMP/responses.allow-list"
+  audit_with_responses allow-list "$TMP/responses.allow-list"
+  expect_clean allow-list "$TRANSPORT_SECTION" "chemins machine : « $allow » est admis (POST jeton d'une liste)"
+done
+for allow in 'Allow: GET, HEAD' 'Allow: POSTS' 'Allow: XPOST, OPTIONS'; do
+  with_response "$TMP/responses.nominal" "$B/api/oauth/token" "$B/api/oauth/token|405||$allow" > "$TMP/responses.allow-bad"
+  audit_with_responses allow-bad "$TMP/responses.allow-bad"
+  expect_failure_naming allow-bad "$TRANSPORT_SECTION" "/api/oauth/token" "chemins machine : « $allow » (sans le jeton POST) fait échouer l'audit"
+done
+
+# /api/mcp : un 406 sans le marqueur du backend (en-tête CORS du SDK, `Mcp-Session-Id` exposé) n'est pas celui du backend.
+with_response "$TMP/responses.nominal" "$B/api/mcp" "$B/api/mcp|406||Content-Type: text/plain" > "$TMP/responses.mcp-nomarker"
+audit_with_responses mcp-nomarker "$TMP/responses.mcp-nomarker"
+expect_failure_naming mcp-nomarker "$TRANSPORT_SECTION" "/api/mcp" "chemins machine : un 406 sur /api/mcp sans le marqueur du backend (Mcp-Session-Id exposé) fait échouer l'audit"
+
+# /api/mcp : le marqueur se lit par JETONS entiers de la liste (comme Allow), sans égard à la casse.
+for expose in 'X-Mcp-Session-Id-Proxy' 'Mcp-Session-Id-Not' 'X-Mcp-Session-Id, Other'; do
+  with_response "$TMP/responses.nominal" "$B/api/mcp" "$B/api/mcp|406||Access-Control-Expose-Headers: $expose" > "$TMP/responses.mcp-token"
+  audit_with_responses mcp-token "$TMP/responses.mcp-token"
+  expect_failure_naming mcp-token "$TRANSPORT_SECTION" "/api/mcp" "chemins machine : « Expose-Headers: $expose » n'est pas le marqueur Mcp-Session-Id (jeton entier)"
+done
+for expose in 'WWW-Authenticate, Mcp-Session-Id' 'mcp-session-id' 'A,  MCP-SESSION-ID ,B'; do
+  with_response "$TMP/responses.nominal" "$B/api/mcp" "$B/api/mcp|406||Access-Control-Expose-Headers: $expose" > "$TMP/responses.mcp-token-ok"
+  audit_with_responses mcp-token-ok "$TMP/responses.mcp-token-ok"
+  expect_clean mcp-token-ok "$TRANSPORT_SECTION" "chemins machine : « Expose-Headers: $expose » est le marqueur Mcp-Session-Id"
+done
+
+# Segments point bruts (`--path-as-is`) : jamais la réponse du backend MCP, dans les deux environnements. Préprod : 404/400 ou
+# défi Basic ; prod : 404/400 ou défi qui n'est pas celui de /api/mcp (sans `resource_metadata`).
+for dot_path in $DOT_PATHS; do
+  mcp_marker='Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate'
+  for mode in avec sans; do
+    for wrong in "406||Content-Type: text/plain@@$mcp_marker" "404||$mcp_marker" "401||$BEARER_CHALLENGE" "404||Allow: POST" "405||Allow: POST" "200||Content-Type: application/json" "200||Content-Type: text/html" "200||$HEALTHZ_SIGNATURE" "502||" "301||Location: /"; do
+      with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|$wrong" > "$TMP/responses.dot-bad"
+      audit_with_responses dot-bad "$TMP/responses.dot-bad" "$mode"
+      expect_failure_naming dot-bad "$TRANSPORT_SECTION" "$dot_path" "chemins machine ($mode Basic Auth) : $dot_path rendant « ${wrong%%|*} ${wrong##*|} » fait échouer l'audit"
+    done
+  done
+  # Une absence de réponse n'est pas une preuve.
+  grep -vF "$B$dot_path|" "$TMP/responses.nominal" > "$TMP/responses.dot-none"
+  audit_with_responses dot-none "$TMP/responses.dot-none"
+  expect_failure_naming dot-none "$TRANSPORT_SECTION" "$dot_path" "chemins machine : aucune réponse sur $dot_path fait échouer l'audit"
+  for good in "404||Content-Type: application/json" "400||" ; do
+    with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|$good" > "$TMP/responses.dot-good"
+    audit_with_responses dot-good "$TMP/responses.dot-good" avec
+    expect_clean dot-good "$TRANSPORT_SECTION" "chemins machine (préprod) : $dot_path rendant ${good%%|*} est admis"
+    audit_with_responses dot-good "$TMP/responses.dot-good" sans
+    expect_clean dot-good "$TRANSPORT_SECTION" "chemins machine (prod) : $dot_path rendant ${good%%|*} est admis"
+  done
+  with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|401||WWW-Authenticate: Basic realm=\"preprod\"" > "$TMP/responses.dot-basic"
+  audit_with_responses dot-basic "$TMP/responses.dot-basic" avec
+  expect_clean dot-basic "$TRANSPORT_SECTION" "chemins machine (préprod) : $dot_path derrière un défi Basic est admis"
+  with_response "$TMP/responses.nominal" "$B$dot_path" "$B$dot_path|401||WWW-Authenticate: Bearer realm=\"x\"" > "$TMP/responses.dot-bearer"
+  audit_with_responses dot-bearer "$TMP/responses.dot-bearer" avec
+  expect_failure_naming dot-bearer "$TRANSPORT_SECTION" "$dot_path" "chemins machine (préprod) : $dot_path derrière un défi qui n'est pas Basic fait échouer l'audit"
+  audit_with_responses dot-bearer "$TMP/responses.dot-bearer" sans
+  expect_clean dot-bearer "$TRANSPORT_SECTION" "chemins machine (prod) : $dot_path derrière un défi qui n'est pas celui de /api/mcp est admis"
+  # La sonde part brute : sans `--path-as-is` curl normaliserait le segment point avant l'envoi.
+  dot_calls="$(probe_calls transport-ok "$B$dot_path")"
+  if [ "$(grep -c . <<< "$dot_calls")" -eq 1 ] && [[ "$dot_calls" == *" --path-as-is "* ]]; then
+    pass "chemins machine : la sonde de $dot_path part avec --path-as-is, en un appel"
+  else
+    fail "chemins machine : forme de la sonde de $dot_path" "appels : ${dot_calls:-aucun}"
+  fi
+done
+
+# Sondes admettant un 200 (healthz, document du serveur d'autorisation, atteints par la normalisation de nginx) : 200 admis avec une ligne INFO,
+# 404/400 admis ; jamais le marqueur du SDK MCP, `Allow: POST`, un défi de /api/mcp, ni un autre statut.
+for admit_path in $ADMIT_PATHS; do
+  mcp_marker='Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate'
+  for mode in avec sans; do
+    for wrong in "406||Content-Type: text/plain@@$mcp_marker" "200||$mcp_marker" "404||$mcp_marker" "401||$BEARER_CHALLENGE" "200||Allow: POST" "405||Allow: POST" "502||" "301||Location: /" "500||"; do
+      with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|$wrong" > "$TMP/responses.admit-bad"
+      audit_with_responses admit-bad "$TMP/responses.admit-bad" "$mode"
+      expect_failure_naming admit-bad "$TRANSPORT_SECTION" "$admit_path" "chemins machine ($mode Basic Auth) : $admit_path rendant « ${wrong%%|*} ${wrong##*|} » fait échouer l'audit"
+    done
+  done
+  grep -vF "$B$admit_path|" "$TMP/responses.nominal" > "$TMP/responses.admit-none"
+  audit_with_responses admit-none "$TMP/responses.admit-none"
+  expect_failure_naming admit-none "$TRANSPORT_SECTION" "$admit_path" "chemins machine : aucune réponse sur $admit_path fait échouer l'audit"
+  # S5-2 : un 200 n'est admis qu'avec la signature de /healthz (text/plain, corps `ok`) ; le fallback SPA (text/html), un corps autre,
+  # un corps vide, un autre type avec le bon corps sont des ECHEC.
+  for wrong in "200||Content-Type: text/html@@X-Fake-Body: <!doctype html><html></html>" "200||Content-Type: text/plain" \
+    "200||Content-Type: text/plain@@X-Fake-Body: autre chose" "200||Content-Type: text/html@@X-Fake-Body: ok" \
+    "200||Content-Type: application/json@@X-Fake-Body: ok" "200||X-Fake-Body: ok"; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|$wrong" > "$TMP/responses.admit-badsig"
+    audit_with_responses admit-badsig "$TMP/responses.admit-badsig"
+    expect_failure_naming admit-badsig "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path rendant « ${wrong#*||} » (signature autre que /healthz) fait échouer l'audit"
+  done
+  for good in "404||Content-Type: application/json" "400||" "200||$HEALTHZ_SIGNATURE" "200||Content-Type: text/plain; charset=utf-8@@X-Fake-Body: ok"; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|$good" > "$TMP/responses.admit-good"
+    audit_with_responses admit-good "$TMP/responses.admit-good" avec
+    expect_clean admit-good "$TRANSPORT_SECTION" "chemins machine : $admit_path rendant ${good%%|*} est admis"
+  done
+  # S6-N : le corps est jugé octet pour octet (`ok` suivi d'au plus UN saut de ligne, aucun CR), et un U+001E dans un en-tête ne découpe rien.
+  for wrong in 'o\rk' 'ok\r\n\r\n' '\nok' 'ok\n\n' 'ok\r\n' 'ok\r' 'ok\0' 'ok\0\n' 'ok ' ' ok' 'ok\nok'; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|200||Content-Type: text/plain@@X-Fake-Body-Raw: $wrong" > "$TMP/responses.admit-rawbody"
+    audit_with_responses admit-rawbody "$TMP/responses.admit-rawbody"
+    expect_failure_naming admit-rawbody "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path rendant le corps brut « $wrong » fait échouer l'audit"
+  done
+  for good in 'ok' 'ok\n'; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|200||Content-Type: text/plain@@X-Fake-Body-Raw: $good" > "$TMP/responses.admit-rawgood"
+    audit_with_responses admit-rawgood "$TMP/responses.admit-rawgood" avec
+    expect_clean admit-rawgood "$TRANSPORT_SECTION" "chemins machine : $admit_path rendant le corps brut « $good » est admis"
+  done
+  with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|200||Content-Type: text/plain@@X-Fake-Body-Big: 8000000" > "$TMP/responses.admit-big"
+  audit_with_responses admit-big "$TMP/responses.admit-big"
+  expect_failure_naming admit-big "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path rendant un corps de 8 Mo fait échouer l'audit (borné, sans avertissement)"
+  for echo_h in "X-Echo: <RS>BODY" "X-Echo: a<RS>b" "X-Echo: <RS>"; do
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|404||Content-Type: text/plain@@$echo_h@@$mcp_marker" > "$TMP/responses.admit-forged"
+    audit_with_responses admit-forged "$TMP/responses.admit-forged" avec
+    expect_failure_naming admit-forged "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path avec « $echo_h » dans un en-tête et le marqueur MCP fait échouer l'audit"
+    with_response "$TMP/responses.nominal" "$B$admit_path" "$B$admit_path|200||Content-Type: text/plain@@$echo_h@@X-Fake-Body: ok" > "$TMP/responses.admit-forged"
+    audit_with_responses admit-forged "$TMP/responses.admit-forged" avec
+    expect_failure_naming admit-forged "$TRANSPORT_SECTION" "$admit_path" "chemins machine : $admit_path 200 « ok » avec « $echo_h » dans un en-tête fait échouer l'audit"
+  done
+  # Le 200 est admis mais signalé : une ligne INFO le nomme, il ne passe pas sous silence.
+  if grep -q 'INFO' <<< "$(section_of admit-good "$TRANSPORT_SECTION")" && grep -q "$admit_path" <<< "$(grep INFO "$TMP/admit-good.out")"; then
+    pass "chemins machine : le 200 de $admit_path est signalé par une ligne INFO"
+  else
+    fail "chemins machine : INFO sur le 200 de $admit_path" "$(section_of admit-good "$TRANSPORT_SECTION")"
+  fi
+  admit_calls="$(probe_calls transport-ok "$B$admit_path")"
+  if [ "$(grep -c . <<< "$admit_calls")" -eq 1 ] && [[ "$admit_calls" == *" --path-as-is "* ]]; then
+    pass "chemins machine : la sonde de $admit_path part avec --path-as-is, en un appel"
+  else
+    fail "chemins machine : forme de la sonde de $admit_path" "appels : ${admit_calls:-aucun}"
+  fi
+done
+
+# S6-N : `probe_headers_body` borne la LECTURE (64 Kio en octets, locale quelconque), ne dépend pas du code de sortie de curl une fois les
+# en-têtes arrivés (23 quand `head` ferme le tube, délai dépassé en plein corps : 28) et ne laisse passer aucun NUL. Fonction extraite, jouée sous pipefail
+# avec un curl de test qui écrit en-têtes puis un corps selon PB_MODE.
+pb_fn="$(sed -n '/^probe_headers_body() {/,/^}/p' "$TOOLS/audit-prod.sh")"
+mkdir -p "$TMP/pb-bin"
+cat > "$TMP/pb-bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+# Les pipelines des modes big et big-ascii sont coupés par le `head` de la fonction : sous SIGPIPE ignoré (runner GitHub), ils écrivent
+# EPIPE sur stderr. Leurs 2>/dev/null gardent le stderr de la fonction propre, que l'assertion « sans erreur » surveille (NUL de bash) ;
+# les cas exigent donc aussi un PLANCHER de taille, sinon un faux en panne (commande absente) sortirait peu et passerait.
+# `exit 23` : le vrai curl, coupé par `head`, ignore SIGPIPE lui-même et sort en 23 (« Failure writing output ») ; la fonction l'absorbe.
+case "$PB_MODE" in
+  big) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; yes 'éééééééé' 2>/dev/null | head -c 20000000 2>/dev/null; exit 23 ;;
+  big-ascii) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n'; head -c 20000000 /dev/zero 2>/dev/null | tr '\0' x 2>/dev/null; exit 23 ;;
+  timeout) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\n'; exit 28 ;;
+  refused) exit 7 ;;
+  nul) printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nok\0\n'; exit 0 ;;
+  exported)
+    # Quelles variables locales de la fonction m'ont été exportées ? Un test par NOM, jamais un listage de l'environnement.
+    seen=''
+    [ -n "${url+x}" ] && seen="${seen:+$seen,}url"
+    [ -n "${dump+x}" ] && seen="${seen:+$seen,}dump"
+    [ -n "${head+x}" ] && seen="${seen:+$seen,}head"
+    [ -n "${body+x}" ] && seen="${seen:+$seen,}body"
+    [ -n "${has_body+x}" ] && seen="${seen:+$seen,}has_body"
+    printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nseen=%s LC_ALL=%s\n' "${seen:-none}" "${LC_ALL-absent}"
+    exit 0 ;;
+esac
+FAKE
+chmod +x "$TMP/pb-bin/curl"
+# Faux awk : `dump` et `head` n'existent pas encore quand curl part ; seuls `tr` puis `awk`, lancés en fin de fonction, peuvent les
+# recevoir. Il note, par nom, ce qui lui parvient (mode « exported »), puis passe la main au vrai awk, par son chemin relevé ici, avant
+# que `pb-bin` n'entre dans PATH (`PB_REAL_AWK`, passé par `pb_run`) : retirer la tête de PATH supposait `pb-bin` en premier, et un
+# PATH réordonné par la fonction aurait rappelé le faux awk lui-même. `PB_REAL_AWK` n'est pas l'un des noms qu'il note.
+PB_REAL_AWK="$(command -v awk)" || PB_REAL_AWK=''
+cat > "$TMP/pb-bin/awk" <<'FAKE'
+#!/usr/bin/env bash
+if [ "$PB_MODE" = exported ]; then
+  seen=''
+  [ -n "${url+x}" ] && seen="${seen:+$seen,}url"
+  [ -n "${dump+x}" ] && seen="${seen:+$seen,}dump"
+  [ -n "${head+x}" ] && seen="${seen:+$seen,}head"
+  [ -n "${body+x}" ] && seen="${seen:+$seen,}body"
+  [ -n "${has_body+x}" ] && seen="${seen:+$seen,}has_body"
+  printf 'seen=%s LC_ALL=%s\n' "${seen:-none}" "${LC_ALL-absent}" > "$PB_AWK_SEEN"
+fi
+[ -n "${PB_REAL_AWK:-}" ] || { echo 'faux awk : PB_REAL_AWK vide, vrai awk introuvable' >&2; exit 127; }
+exec "$PB_REAL_AWK" "$@"
+FAKE
+chmod +x "$TMP/pb-bin/awk"
+pb_run() { # <mode> : sortie de la fonction dans $TMP/pb.out, erreurs dans $TMP/pb.err, code dans $pb_rc
+  # SIGPIPE ignoré, comme sur le runner GitHub (il le transmet ainsi et bash ne peut pas le rétablir) : le `head` de la fonction ferme
+  # le tube, et tout pipeline interne du faux curl reçoit EPIPE au lieu de mourir en silence. Même verdict sur toute machine.
+  # `CURL_OPTS_ANONYMOUS` est lu par la fonction chargée par `eval`, que shellcheck ne voit pas.
+  # shellcheck disable=SC2034
+  ( trap '' PIPE; set -uo pipefail; export LC_ALL=C.UTF-8; PATH="$TMP/pb-bin:$PATH"; CURL_OPTS_ANONYMOUS=(); eval "$pb_fn"; PB_MODE="$1" PB_AWK_SEEN="$TMP/pb.awk-seen" PB_REAL_AWK="$PB_REAL_AWK" probe_headers_body http://x/ ) > "$TMP/pb.out" 2> "$TMP/pb.err"
+  pb_rc=$?
+}
+pb_run big-ascii
+if [ "$pb_rc" -eq 0 ] && [ "$(wc -c < "$TMP/pb.out")" -ge 65000 ] && [ "$(wc -c < "$TMP/pb.out")" -le 66000 ] && [ ! -s "$TMP/pb.err" ] && grep -q '^200$' "$TMP/pb.out"; then
+  pass "probe_headers_body : un corps de 20 Mo est borné à 64 Kio (octets), code 200 lu, sans erreur"
+else
+  fail "probe_headers_body : corps de 20 Mo" "rc=$pb_rc taille=$(wc -c < "$TMP/pb.out") err=$(head -c 200 "$TMP/pb.err")"
+fi
+pb_run big
+if [ "$pb_rc" -eq 0 ] && [ "$(wc -c < "$TMP/pb.out")" -ge 65000 ] && [ "$(wc -c < "$TMP/pb.out")" -le 66000 ] && [ ! -s "$TMP/pb.err" ]; then
+  pass "probe_headers_body : la borne compte des octets, pas des caractères (corps multi-octets de 20 Mo)"
+else
+  fail "probe_headers_body : borne en octets" "rc=$pb_rc taille=$(wc -c < "$TMP/pb.out") err=$(head -c 200 "$TMP/pb.err")"
+fi
+pb_run timeout
+if [ "$pb_rc" -eq 0 ] && grep -q '^200$' "$TMP/pb.out" && grep -q 'BODY' "$TMP/pb.out"; then
+  pass "probe_headers_body : curl en code 28 après les en-têtes ne vaut pas « aucune réponse »"
+else
+  fail "probe_headers_body : curl code 28 après les en-têtes" "rc=$pb_rc sortie=$(head -c 200 "$TMP/pb.out")"
+fi
+pb_run refused
+if [ "$pb_rc" -eq 0 ] && [ ! -s "$TMP/pb.out" ]; then
+  pass "probe_headers_body : curl sans aucune réponse (code 7) laisse une sortie vide"
+else
+  fail "probe_headers_body : curl code 7" "rc=$pb_rc sortie=$(head -c 200 "$TMP/pb.out")"
+fi
+pb_run nul
+if [ "$pb_rc" -eq 0 ] && [ ! -s "$TMP/pb.err" ] && ! grep -q 'ok$' "$TMP/pb.out"; then
+  pass "probe_headers_body : un octet NUL ne passe ni en avertissement bash ni en « ok » propre"
+else
+  fail "probe_headers_body : NUL" "rc=$pb_rc err=$(head -c 200 "$TMP/pb.err")"
+fi
+# Seule `LC_ALL` est exportée aux enfants (curl, head, tr, awk) : ni l'URL, ni les variables de travail de la fonction. `pb_run` exporte
+# `C.UTF-8` avant : la fonction doit la ramener à `C` pour ses enfants. Le faux curl (corps) et le faux awk (fichier) répondent par nom.
+rm -f "$TMP/pb.awk-seen"
+pb_run exported
+pb_curl_seen="$(grep -m1 '^seen=' "$TMP/pb.out")"
+pb_awk_seen="$(cat "$TMP/pb.awk-seen" 2> /dev/null)"
+if [ "$pb_rc" -eq 0 ] && [ "$pb_curl_seen" = 'seen=none LC_ALL=C' ] && [ "$pb_awk_seen" = 'seen=none LC_ALL=C' ]; then
+  pass "probe_headers_body : seule LC_ALL=C est exportée à curl et à awk (ni url, dump, head, body, has_body)"
+else
+  fail "probe_headers_body : variables exportées aux enfants" "rc=$pb_rc curl: ${pb_curl_seen:-aucune ligne} ; awk: ${pb_awk_seen:-aucune ligne}"
+fi
+
+# Le marqueur se lit d'un seul bloc : sous `pipefail`, un `grep -q` qui sort avant la fin de `sed`/`tr` donnait SIGPIPE (141) et un
+# faux « absent ». Une liste longue dont le jeton est en tête le provoque ; la fonction est extraite du script et jouée sous pipefail.
+marker_fn="$(sed -n '/^has_mcp_backend_marker() {/,/^}/p' "$TOOLS/audit-prod.sh")"
+big_expose="$( { printf 'Access-Control-Expose-Headers: Mcp-Session-Id'; yes ', X-Pad' | head -n 200000 | tr -d '\n'; printf '\n'; } )"
+if ( set -o pipefail; eval "$marker_fn"; printf '%s\n' "$big_expose" | has_mcp_backend_marker ); then
+  pass "marqueur MCP : un jeton en tête d'une très longue liste est vu sous pipefail (pas de SIGPIPE)"
+else
+  fail "marqueur MCP : lecture sous pipefail" "le marqueur en tête d'une liste de 200 000 jetons n'est pas vu (SIGPIPE ?)"
+fi
+
+# Même défaut pour le défi Basic et pour `Allow` : un `grep -q` en fin de pipeline sort au premier succès, l'amont (`sed`, `tr`) reçoit
+# SIGPIPE sur une sortie de plus de 64 Kio et la fonction rend 141, lu « absent ». Verdict de l'audit : pour le défi Basic un FAUX OK
+# (le défi Basic n'est pas vu, la sonde de chemin machine ne s'en alarme pas) ; pour `Allow: POST` attendu, une FAUSSE ALERTE (« sans Allow »)
+# et, sur les sondes à segment point où sa présence est l'échec, un FAUX OK. Les fonctions sont extraites du script et jouées sous pipefail.
+basic_fn="$(sed -n '/^has_basic_challenge() {/,/^}/p' "$TOOLS/audit-prod.sh")"
+allow_fn="$(sed -n '/^has_allow_method() {/,/^}/p' "$TOOLS/audit-prod.sh")"
+pad_lines="$(awk 'BEGIN { for (i = 0; i < 20000; i++) print "X-Pad: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }')"
+big_basic="$(printf 'WWW-Authenticate: Basic realm="x"\n%s\n' "$pad_lines")"
+big_allow="$(printf 'Allow: OPTIONS, POST\n%s\n' "$(awk 'BEGIN { for (i = 0; i < 20000; i++) print "Allow: GET, HEAD" }')")"
+big_allow_missing="$(printf '%s\nAllow: GET\n' "$pad_lines")"
+fn_rc=0
+( set -o pipefail; eval "$basic_fn"; printf '%s\n' "$big_basic" | has_basic_challenge ) || fn_rc=$?
+if [ "$fn_rc" -eq 0 ]; then pass "lecture sous pipefail : un défi Basic en tête de plus de 64 Kio est vu (pas de SIGPIPE)"; else fail "lecture sous pipefail : défi Basic en tête de plus de 64 Kio" "code $fn_rc (141 = SIGPIPE) au lieu de 0"; fi
+fn_rc=0
+( set -o pipefail; eval "$allow_fn"; printf '%s\n' "$big_allow" | has_allow_method POST ) || fn_rc=$?
+if [ "$fn_rc" -eq 0 ]; then pass "lecture sous pipefail : Allow: POST en tête de plus de 64 Kio est vu (pas de SIGPIPE)"; else fail "lecture sous pipefail : Allow: POST en tête de plus de 64 Kio" "code $fn_rc (141 = SIGPIPE) au lieu de 0"; fi
+# Le gros volume sans le jeton reste « absent » (code 1, pas 141), et un jeton tout à la fin est vu.
+fn_rc=0
+( set -o pipefail; eval "$basic_fn"; printf '%s\n' "$pad_lines" | has_basic_challenge ) || fn_rc=$?
+if [ "$fn_rc" -eq 1 ]; then pass "lecture sous pipefail : sans défi Basic, gros volume, absent (code 1)"; else fail "défi Basic absent, gros volume" "code $fn_rc"; fi
+fn_rc=0
+( set -o pipefail; eval "$allow_fn"; printf '%s\n' "$big_allow_missing" | has_allow_method POST ) || fn_rc=$?
+if [ "$fn_rc" -eq 1 ]; then pass "lecture sous pipefail : sans Allow: POST, gros volume, absent (code 1)"; else fail "Allow: POST absent, gros volume" "code $fn_rc"; fi
+
+# Un domaine qui ne ressemble pas à un nom d'hôte (vide, fait de points, segment vide, tiret en bord de segment, schéma, chemin) : sortie 2,
+# un message, et aucun appel à curl, dig ni openssl (sinon l'audit sonderait `https://` ou une URL invalide).
+for bad_domain in '' . .. ... a..b -x.com x-.com .com a.com/x 'https://a.com' 'a b.com' localhost; do
+  copy_tools domain-bad reelle
+  AUDIT_TEST_DOMAIN="$bad_domain" run_audit domain-bad
+  if [ "$rc" -eq 2 ] && [ ! -s "$TMP/domain-bad.calls" ] && grep -q 'nom d.hôte' "$TMP/domain-bad.err"; then
+    pass "domaine « $bad_domain » : refusé (sortie 2, message, aucun appel d'outil)"
+  else
+    fail "domaine « $bad_domain » refusé" "rc=$rc ; appels : $(cat "$TMP/domain-bad.calls") ; stderr : $(cat "$TMP/domain-bad.err")"
+  fi
+done
+
+# 6quater n'est pas sautée en silence sur la préprod : sans la Basic Auth portée, un hôte `preprod.` fait ÉCHOUER la section ;
+# ailleurs (prod, hôte de test) rien ne change.
+# Les réponses nominales sont celles du domaine de préprod DU TEST : toute autre sonde réussit, la branche est la seule source d'échec.
+sed -e 's#//example\.invalid#//preprod.example.invalid#g' "$TMP/responses.nominal" > "$TMP/responses.preprod"
+# Le domaine se normalise (minuscules, point final retiré) avant le `case` et les URL : `Preprod.…` et `preprod.….` sont la préprod.
+for preprod_spelling in preprod.example.invalid Preprod.example.invalid preprod.example.invalid. PREPROD.EXAMPLE.INVALID.; do
+  copy_tools scope-skip reelle
+  FAKE_CURL_RESPONSES="$TMP/responses.preprod" AUDIT_TEST_DOMAIN="$preprod_spelling" run_audit scope-skip
+  expect_failure_naming scope-skip "$SCOPE_SECTION" "Basic Auth" "préprod (« $preprod_spelling ») sans Basic Auth portée : la section de portée échoue (pas de saut silencieux) et dit quoi poser"
+  scope_echecs="$(section_of scope-skip "$SCOPE_SECTION" | grep -c 'ECHEC' || true)"
+  transport_echecs="$(section_of scope-skip "$TRANSPORT_SECTION" | grep -c 'ECHEC' || true)"
+  if [ "$scope_echecs" -eq 1 ] && [ "$transport_echecs" -eq 0 ] && grep -q 'OK' <<< "$(section_of scope-skip "$TRANSPORT_SECTION")"; then
+    pass "préprod (« $preprod_spelling ») : l'échec de la section de portée est le seul ; les sondes des chemins machine passent sur le domaine normalisé"
+  else
+    fail "préprod (« $preprod_spelling ») : une seule source d'échec" "section de portée : $scope_echecs ECHEC ; chemins machine : $transport_echecs ECHEC ; $(section_of scope-skip "$TRANSPORT_SECTION" | head -3)"
+  fi
+done
+# Le compteur : l'ECHEC imprimé ne suffit pas (l'audit sort 1 par d'autres échecs), la branche doit AUSSI compter. Même jeu de réponses,
+# un hôte qui n'est pas la préprod : un échec bloquant de moins, exactement celui de la branche.
+sed -e 's#//example\.invalid#//autre.example.invalid#g' "$TMP/responses.nominal" > "$TMP/responses.autre"
+copy_tools scope-count reelle
+FAKE_CURL_RESPONSES="$TMP/responses.autre" AUDIT_TEST_DOMAIN=autre.example.invalid run_audit scope-count
+other_count="$(sed -n 's/^Échecs bloquants : //p' "$TMP/scope-count.out")"
+FAKE_CURL_RESPONSES="$TMP/responses.preprod" AUDIT_TEST_DOMAIN=preprod.example.invalid run_audit scope-skip
+preprod_count="$(sed -n 's/^Échecs bloquants : //p' "$TMP/scope-skip.out")"
+if [ -n "$other_count" ] && [ -n "$preprod_count" ] && [ "$preprod_count" -eq $((other_count + 1)) ]; then
+  pass "préprod sans Basic Auth : la branche compte exactement un échec bloquant de plus qu'un hôte ordinaire ($preprod_count contre $other_count)"
+else
+  fail "préprod sans Basic Auth : l'échec est compté" "préprod : ${preprod_count:-?} ; hôte ordinaire : ${other_count:-?}"
+fi
+if [ -z "$(section_of scope-prod "$SCOPE_SECTION")" ]; then
+  pass "hôte non préprod sans Basic Auth : la section de portée reste muette (rien ne change)"
+else
+  fail "hôte non préprod sans Basic Auth" "$(section_of scope-prod "$SCOPE_SECTION")"
+fi
+
+# Le faux curl ne pose `#H` qu'UNE fois, quel que soit le nombre de -H de l'appel.
+printf '%s|200||X: y\n' 'https://example.invalid/deux#H' > "$TMP/responses.twoH"
+if FAKE_CALLS="$TMP/twoH.calls" FAKE_CURL_RESPONSES="$TMP/responses.twoH" "$TMP/bin/curl" -H 'A: 1' -H 'B: 2' -D - -o /dev/null https://example.invalid/deux > "$TMP/twoH.out" 2>/dev/null \
+   && grep -q 'X: y' "$TMP/twoH.out"; then
+  pass "faux curl : deux -H cherchent toujours URL#H (une seule fois)"
+else
+  fail "faux curl : deux -H" "sortie : $(cat "$TMP/twoH.out" 2>/dev/null)"
+fi
+
+# Pour tous ces runs : chaque appel part avec -q d'abord et des options de la liste, aucune sonde anonyme ne porte -K, --proto ni --noproxy,
+# et les sondes de la préprod (le run authentifié) sont bien parties.
+all_problems=""
+anonymous_with_k=""
+for run in scope-ok scope-prod transport-ok transport-prod; do
+  all_problems+="$(audit_call_problems "$run")"
+done
+for probe_url in "$B/" "$B/fr/oauth/consent" "$B/api/oauth/authorize" "$B/api/oauth/consent" "$B/api/me/mcp-connections" "$B/api/login_check" "$B/api/backoffice" "$B/api/mcp/" "$B/api/oauth/token/" "$B/api/oauth/tokenx" "$B/api/mcp" \
+  "$B/api/oauth/revoke/" "$B/api/oauth/revokex" "$B/api/mcpx" "$B/api/oauth" "$B/api/oauth/" \
+  "$B/api/oauth/token" "$B/api/oauth/revoke" "$B/api/backoffice/../mcp" "$B/api/backoffice/%2e%2e/mcp" "$B/api/x/..%2Fmcp" "$H/.well-known/oauth-protected-resource/api/mcp" \
+  "$B/api/backoffice/../oauth/token" "$B/api/backoffice/%2e%2e/oauth/token" "$B/api/backoffice/../oauth/revoke" \
+  "$B/api/backoffice/../../.well-known/oauth-protected-resource/api/mcp" "$B/api/backoffice/%2e%2e/%2e%2e/.well-known/oauth-protected-resource/api/mcp" \
+  "$B/api/./mcp" "$B/api//mcp" "$B/api/backoffice/../../healthz" "$B/api/backoffice/../../.well-known/oauth-authorization-server/api/oauth" \
+  "$H/.well-known/oauth-authorization-server/api/oauth" "$H/api/oauth/token" "$H/api/mcp" "$H/api/oauth/revoke"; do
+  probes_seen="$(probe_calls scope-ok "$probe_url")"
+  if [ -z "$probes_seen" ]; then
+    anonymous_with_k+="aucun appel noté pour $probe_url | "
+  elif has_k <<< "$probes_seen" || has_proto <<< "$probes_seen" || has_noproxy <<< "$probes_seen"; then
+    anonymous_with_k+="${probes_seen//$'\n'/ | } | "
+  fi
+done
+if [ -z "$all_problems" ] && [ -z "$anonymous_with_k" ]; then
+  pass "sondes #653 : -q d'abord, options de la liste, une URL ; aucune sonde anonyme ne porte -K, --proto ni --noproxy"
+else
+  fail "sondes #653 : forme des appels" "${all_problems:-} ${anonymous_with_k:-}"
 fi
 
 echo

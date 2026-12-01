@@ -268,6 +268,36 @@ phase 1 parte en release seule ; puis au merge de clôture, qui archive la spec 
       document (tâche 5 du plan T12 : `token_endpoint_auth_method` déclaré, redirections toutes recevables) ; mesurer les délais de résolution
       du pod (`resolv.conf`) et décider d'un `dnsConfig` (limite acceptée : le résolveur natif n'a aucun délai
       propre)
+      **Notes de la release** (tâche 14) : **aucune migration**, **aucune variable d'environnement**.
+      Un objet Ingress de préprod, `cp-ghostotof-mcp-oauth` (`k8s/overlays/preprod/ingress-mcp-oauth.yaml`) :
+      `/api/mcp`, `/api/oauth/token` et `/api/oauth/revoke` en `Exact`, sans Basic Auth ; l'autorisation, le
+      consentement, le compte et la SPA restent derrière elle, `PreprodBasicAuthScopeTest` ferme la liste ;
+      la prod n'a pas de Basic Auth, rien n'y change. Un Job hors kustomize,
+      `k8s/base/mcp-client-register-job.yaml`, lancé par `tools/mcp-client-register.sh` seul (par
+      `run-job.sh`), avec une ConfigMap `mcp-client-register` créée puis supprimée par le script
+      (`k8s/README.md`, « Enregistrer un client MCP »). Deux sections d'audit nouvelles dans
+      `tools/audit-prod.sh` : 6quater (portée de la Basic Auth, préprod seulement) et 6quinquies (chemins
+      machine : aucun défi Basic, 308 vers `https://` au même chemin, défi Bearer exact), à lire vertes au
+      premier `audit-preprod`, puis au premier audit de prod. La page « Brancher votre assistant » (bloc de
+      connexion par client) et la politique de confidentialité (connexions MCP, destinataires, transferts),
+      en FR et en EN. Reste L3 à L10 du plan T14, chacune avec l'accord de l'auteur.
+      **Sort des reports** :
+      - Tâche 8 — Job k8s : fait (Task 3, 6b940112) ; Basic Auth de préprod : faite (Tasks 1 et 2,
+        0170f633 et 514571cc) ; `PrivacyPolicyPage` contre le registre §3.4 : faite (Task 5, 0cfd9a05,
+        puis ec6882d8) ; CORS absent sur les deux documents : soldé, aucun appel navigateur cross-origin ne
+        les atteint (plan T14, Q6) ; HTTP clair : fait, la 308 vers `https://` au même chemin est sondée par
+        l'audit (section 6quinquies) ; 10 req/min par pod sur `/token` : mesuré en L8.
+      - Tâche 9 — `securitySchemes` et `_meta["mcp/www_authenticate"]` en liste : soldés dans le code
+        (#648), ce que ChatGPT en lit est observé en L8 ; 401 `invalid_token` : forme exacte du défi sondée
+        par l'audit (section 6quinquies), face aux vrais clients en L8 ; taille en file : sans objet (#731) ;
+        CORS sans `WWW-Authenticate` exposé : soldé pour la même raison (Q6) ; « Aucun transfert » : fait
+        (Task 5) ; `pdftotext` et une ligne d'audit par appel sans quota par connexion : hors périmètre de
+        T14, reste ouvert ; défi lu au smoke et mentions D8 : fait selon D-B, l'audit vérifie la forme du
+        défi, la recherche du nom reste au groupe PHPUnit `d8` (le secret ne sort pas de ce job).
+      - Tâche 12 — vrais domaines et `NativeHostAddressResolver` : L8 ; sortie réseau : soldée, les
+        `NetworkPolicy` de `k8s/base/network-policies.yaml` ne déclarent que `policyTypes: ['Ingress']` ;
+        document de ChatGPT (`https://chatgpt.com/oauth/client.json`) : L8 ; délais de résolution du pod et
+        `dnsConfig` : L6.
 
 ### Montées épinglées (#731) — préalable à l'ouverture publique de la phase 2
 

@@ -87,4 +87,6 @@ paths:
     mark ready, merge. Nothing else — no `git tag`, no approval click, no `develop` sync unless
     the summary asks for it (then run its `fix/sync-main-…` commands as given). Everything is
     testable offline: `tools/tests/*.test.sh` (run by the
-    `tools-tests` job on temporary git repositories, shellcheck at `warning`+, actionlint pinned).
+    `tools-tests` job on temporary git repositories, shellcheck at `warning`+, actionlint pinned; the audit's
+    suite `audit-prod.test.sh` (~7 min) runs once, in its own `tools-audit-test` job, and
+    `git-config-isolation.test.sh` does not replay it, #653).

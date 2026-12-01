@@ -49,6 +49,7 @@ final class SystemCachePodVolumeTest extends TestCase
         'migrate-job.yaml',
         'seed-job.yaml',
         'create-user-job.yaml',
+        'mcp-client-register-job.yaml',
         'messenger-probe-job.yaml',
         'messenger-stop-workers-job.yaml',
         'messenger-failed-retry-job.yaml',

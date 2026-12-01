@@ -8,6 +8,7 @@ resources:
   - ../../base
   - external-secrets.yaml
   - ingress-healthz.yaml
+  - ingress-mcp-oauth.yaml
 
 # CORS_ALLOW_ORIGIN est une regex (cf. backend/config/packages/nelmio_cors.yaml).
 # <domaine> est un placeholder : à remplacer une fois cp-ghostotof.com acheté
@@ -118,8 +119,11 @@ patches:
   # Métadonnées OAuth de la connexion MCP (#647, k8s/base/ingress-oauth-metadata.yaml) :
   # l'hôte seul, celui de l'ingress principal. Aucune annotation auth-* ici,
   # volontairement : ces deux documents publics échappent à la Basic Auth
-  # (un client MCP ne sait pas y répondre) ; /api/oauth/* et /api/mcp y
-  # restent, par l'ingress principal. OAuthMetadataIngressTest y veille.
+  # (un client MCP ne sait pas y répondre). Seuls ces deux documents et les trois
+  # chemins machine d'ingress-mcp-oauth.yaml (/api/mcp, /api/oauth/token,
+  # /api/oauth/revoke, #653) échappent à la Basic Auth ; l'autorisation et le
+  # consentement y restent, par l'ingress principal. OAuthMetadataIngressTest
+  # et PreprodBasicAuthScopeTest y veillent.
   - target:
       kind: Ingress
       name: cp-ghostotof-oauth-metadata

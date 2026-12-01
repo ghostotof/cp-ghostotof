@@ -1,8 +1,9 @@
 /**
- * Contenu de la page « Brancher votre assistant » (spec 0007, phase 1) : comment
- * ajouter le serveur MCP du site à un client MCP, ce qu'il sert par palier et ce
- * qu'il ne sert jamais. Contenu statique par langue : il décrit le serveur, il
- * n'est pas éditable au backoffice.
+ * Contenu de la page « Brancher votre assistant » (spec 0007, phase 2) : comment
+ * ajouter le serveur MCP du site à un client MCP, ce qu'il sert par palier sans
+ * connexion (anonyme et de base) et ce qu'il ne sert jamais, puis comment le
+ * palier de confiance s'ouvre par une connexion MCP. Contenu statique par
+ * langue : il décrit le serveur, il n'est pas éditable au backoffice.
  *
  * Les configurations à copier n'y figurent pas en texte : elles portent l'URL du
  * serveur, connue à l'exécution seulement (l'origine de la page). Le contenu dit
@@ -49,6 +50,20 @@ export interface McpTier {
   readonly tools: readonly McpServedTool[]
 }
 
+/** Le guide de `clients.guides` qu'une entrée de la connexion décrit (même littéral des deux côtés). */
+export type McpConnectionGuideId = 'claude-code' | 'claude-apps' | 'chatgpt' | 'phpstorm'
+
+/**
+ * Ce que la connexion dit d'un client : une procédure (`steps`, rendue en liste
+ * ordonnée) ou un avis sur son état (`note`, rendu en paragraphe : « 1., 2. »
+ * annoncé pour un état n'a pas de sens). Le champ présent donne le rendu.
+ * Une procédure compte au moins une étape : le tuple non vide le fait vérifier par
+ * `vue-tsc`, une liste ordonnée vide sous le nom du client n'annoncerait rien.
+ */
+export type McpConnectionEntry =
+  | { readonly guideId: McpConnectionGuideId; readonly steps: readonly [string, ...string[]] }
+  | { readonly guideId: McpConnectionGuideId; readonly note: string }
+
 export interface ConnectAssistantContent {
   readonly eyebrow: string
   readonly title: string
@@ -71,6 +86,22 @@ export interface ConnectAssistantContent {
   readonly privacy: {
     readonly text: string
     readonly linkLabel: string
+  }
+  /**
+   * La connexion au palier de confiance (D-E), à part de `served` : `served`
+   * ne liste que ce qui est servi sans connexion. Une entrée par client qui en
+   * a une à décrire, `guideId` renvoyant au guide de `clients.guides`.
+   */
+  readonly connection: {
+    readonly heading: string
+    readonly paragraphs: readonly string[]
+    /**
+     * Mot qui précède le nom du client dans le titre de son bloc (« Depuis Claude
+     * Code ») : ce nom est déjà le titre h3 du guide, sous « Configurer votre
+     * client », et la navigation par titres ne doit pas le montrer deux fois.
+     */
+    readonly clientHeadingPrefix: string
+    readonly byClient: readonly McpConnectionEntry[]
   }
   readonly clients: {
     readonly heading: string
