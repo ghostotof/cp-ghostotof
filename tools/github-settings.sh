@@ -114,6 +114,10 @@ MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
 # n'applique pas le ruleset develop (garde ci-dessous, sortie 4 après les autres
 # étapes ; le ruleset main, dont les trois checks existent, est écrit) jusqu'à la
 # fusion de la spec 0007.
+# `frontend-image-headers`, `backend-nginx-rate-limits`, `rabbitmq-conf` et
+# `postgres-hba` (#789) : jobs de la phase 1 que la release `needs`, déjà dans le
+# pipeline.yml de `develop` ; une fois ce ruleset appliqué, ils sont requis sur
+# toute PR vers `develop`, Dependabot comprise.
 DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test frontend-image-headers backend-nginx-rate-limits rabbitmq-conf postgres-hba)
 
 # ---- garde : les checks requis sont des jobs du pipeline.yml de develop ------------
