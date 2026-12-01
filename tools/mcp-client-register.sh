@@ -180,6 +180,12 @@ for f in client-id name redirect-uris; do
   # copie ; il est renvoyé au script une fois les dispositions rétablies. Un
   # signal ignoré à l'entrée du script ne se piège pas (bash l'interdit) : ces
   # traps y sont sans effet, rien n'est noté, la copie suit son cours comme avant.
+  # Un SIGTERM envoyé au seul script (pas au groupe) attend désormais la fin de la
+  # copie, 5 s au plus et quelques millisecondes en pratique pour 4 Kio : accepté,
+  # et `dd` n'écrit plus dans un dossier en cours d'effacement. `trap -` rétablit
+  # la disposition par défaut, non un trap précédent : aucun trap INT/TERM/HUP
+  # n'existe avant cette boucle, et en ajouter un plus haut demanderait de le
+  # restaurer ici.
   got_signal=""
   trap 'got_signal=INT' INT
   trap 'got_signal=TERM' TERM

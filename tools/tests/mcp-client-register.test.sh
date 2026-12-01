@@ -221,6 +221,7 @@ reset_case() {
   rm -rf "${FAKE_DIR:?}"
   mkdir -p "$FAKE_DIR"
   : > "$FAKE_DIR/calls"
+  last_run=plain
 }
 
 # run_case <ns> <dossier> [VAR=valeur …] : statut dans $status, sortie dans $TMP/out.
@@ -230,7 +231,6 @@ run_case() {
   local ns="$1" dir="$2"
   shift 2
   reset_case
-  last_run=plain
   status=0
   env PATH="$TMP/bin:$PATH" "$@" \
     bash "$TMP/tools/mcp-client-register.sh" "$ns" "$dir" \
@@ -796,6 +796,16 @@ chmod +x "$TMP/uutils/timeout"
 signal_run dd-started PATH="$TMP/uutils:$TMP/slowdd:$TMP/bin:$PATH"
 check "Ctrl-C pendant la copie, timeout à la uutils : arrêt immédiat, ni « copie impossible » ni appel kubectl" copy_interrupted
 
+# TERM (kill) et HUP (terminal raccroché) pendant la copie, même faux `timeout`.
+# Le signal visant tout le groupe, bash le reçoit aussi : sans trap TERM ou HUP il
+# meurt de lui-même (mesuré : ces cas restent verts sans l'un ou l'autre trap, à
+# la différence de SIGINT, que bash diffère jusqu'à la fin de son enfant). Ils
+# gardent le mécanisme note + renvoi : rouges si le `kill -s "$got_signal"` est retiré.
+signal_run -s TERM dd-started PATH="$TMP/uutils:$TMP/slowdd:$TMP/bin:$PATH"
+check "TERM pendant la copie, timeout à la uutils : arrêt immédiat, ni « copie impossible » ni appel kubectl" copy_interrupted
+signal_run -s HUP dd-started PATH="$TMP/uutils:$TMP/slowdd:$TMP/bin:$PATH"
+check "HUP pendant la copie, timeout à la uutils : arrêt immédiat, ni « copie impossible » ni appel kubectl" copy_interrupted
+
 # Le temporaire du script est effacé dans ce chemin aussi (trap EXIT) : TMPDIR
 # dédié, vide une fois le script mort du signal.
 mkdir -p "$TMP/uutils-tmp"
@@ -804,9 +814,8 @@ copy_interrupted_cleaned() { copy_interrupted && [ -z "$(ls -A "$TMP/uutils-tmp"
 check "Ctrl-C pendant la copie, timeout à la uutils : répertoire temporaire effacé" copy_interrupted_cleaned
 
 # SIGINT ignoré à l'entrée (script lancé en arrière-plan par un shell non
-# interactif) : bash ne peut pas le piéger, les traps de la copie sont sans effet
-# et la copie va à son terme, comme avant. (Un Ctrl-C ne atteint pas un travail
-# d'arrière-plan : aucun signal n'est envoyé ici.)
+# interactif) : aucun signal n'est envoyé ici. Le trap qui note le signal est sans
+# effet (bash ne piège pas un signal ignoré à l'entrée) et la copie suit son cours.
 trap '' INT
 run_case preprod "$VALUES"
 trap - INT
