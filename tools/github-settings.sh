@@ -124,6 +124,29 @@ missing_report=""
 # tools/check-release-gates.sh, dont la règle 2 juge le fichier de l'arbre de travail.
 PIPELINE_PATH=.github/workflows/pipeline.yml
 
+# ---- sortie anticipée après un saut : ne pas perdre la garde (#653) -------------------
+# Sous `set -e`, une étape suivante dont l'appel échoue (un `gh api` en panne à
+# l'étape h, par exemple) fait sortir le script avec le code de gh : ni « Terminé,
+# SAUF… » ni la liste des manquants, alors que des rulesets n'ont PAS été appliqués.
+# Un trap EXIT (et non ERR seul : il couvre aussi une interruption, ^C compris, et
+# tout `exit` hors du bilan) réimprime la garde si le script sort avant la fin.
+# Le code de sortie de l'échec est CONSERVÉ, jamais remplacé par 4 : 4 promet que
+# toutes les autres étapes se sont déroulées, ce qui est faux ici, et l'échec réel
+# (code de gh, 130…) est l'information urgente ; le message dit que les rulesets
+# manquent aussi, et que ce n'est pas la sortie 4. Limite acceptée : gh sort en 4
+# lui-même quand l'authentification manque, le message lève l'ambiguïté.
+# Le bilan va sur stdout, comme les étapes : une redirection ne perd pas la garde.
+finished=0
+on_exit() {
+  local status=$?
+  if [ "$status" -ne 0 ] && [ "$finished" -eq 0 ] && { [ "$main_blocked" -eq 1 ] || [ "$develop_blocked" -eq 1 ]; }; then
+    printf '\nINTERROMPU (code %s) avant la fin : %s NON appliqué(s) par la garde des checks requis.\n' "$status" "$skipped_text"
+    printf '%s\n' "$missing_report"
+    printf 'Le code de sortie %s est celui de l'"'"'échec (pas la sortie 4 de la garde) : les étapes suivantes n'"'"'ont pas toutes été jouées.\n' "$status"
+  fi
+}
+trap on_exit EXIT
+
 # pipeline_jobs : les noms de jobs d'un pipeline.yml lu sur l'entrée standard.
 pipeline_jobs() {
   awk '
@@ -411,6 +434,7 @@ for app in actions dependabot; do
   fi
 done
 
+finished=1   # le bilan qui suit est le bon : le trap EXIT ne le double pas
 if [ "$main_blocked" -eq 1 ] || [ "$develop_blocked" -eq 1 ]; then
   # Jamais un succès silencieux : les manquants sont répétés, sortie en 4.
   printf '\nTerminé, SAUF %s, non appliqué(s).\n' "$skipped_text" >&2

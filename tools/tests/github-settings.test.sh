@@ -56,6 +56,11 @@ if [ "${1:-}" = repo ] && [ "${2:-}" = view ]; then
   [ -n "${FAKE_REPO_VIEW:-}" ] && printf '%s\n' "$FAKE_REPO_VIEW"
   exit 0
 fi
+# FAKE_GH_FAIL_ON=<fragment> : tout appel dont la ligne contient ce fragment échoue
+# avec FAKE_GH_FAIL_CODE (défaut 1), comme un `gh api` en panne au milieu du script.
+if [ -n "${FAKE_GH_FAIL_ON:-}" ]; then
+  case "$*" in *"$FAKE_GH_FAIL_ON"*) echo "gh: HTTP 502 (faux gh)" >&2; exit "${FAKE_GH_FAIL_CODE:-1}" ;; esac
+fi
 raw=0 contents=0 stdin=0
 prev=""
 for arg in "$@"; do
@@ -282,6 +287,31 @@ if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$first_main
   pass "un manquant dans chaque tableau : code 4, ni main ni develop écrit, le message nomme les deux"
 else
   fail "un manquant dans chaque tableau : code 4, les deux rulesets sautés" "code $code : $(head -c 500 "$TMP/out")"
+fi
+
+# --- 4 ter. une étape postérieure échoue alors qu'un check manque ---------------------
+# set -e fait sortir le script avec le code de gh : sans le trap EXIT, ni « SAUF »
+# ni la liste des manquants. Le code de l'échec (7 ici) est CONSERVÉ : le message le dit.
+run_case "$TMP/no-develop-check.yml" FAKE_GH_FAIL_ON="-X PUT repos/faux/depot/vulnerability-alerts" FAKE_GH_FAIL_CODE=7
+if [ "$code" -eq 7 ] && ! grep -qF "Terminé" "$TMP/stdout" \
+   && [ "$(grep -cxF -- "$missing_line" "$TMP/out")" -eq 2 ] && [ "$(grep -cxF -- "$missing_line" "$TMP/stdout")" -ge 1 ] \
+   && grep -qF "INTERROMPU" "$TMP/stdout" && grep -qF "NON appliqué : le ruleset develop (étape c)" "$TMP/stdout" \
+   && grep -qF "code 7" "$TMP/stdout" && grep -qF "pas la sortie 4" "$TMP/stdout"; then
+  pass "étape h en échec avec un check manquant : code 7 conservé, manquants et ruleset non appliqué réimprimés sur stdout"
+else
+  fail "étape h en échec avec un check manquant : code 7, manquants réimprimés" "code $code : $(tail -n 14 "$TMP/stdout")"
+fi
+if ruleset_written 'main ' && ! ruleset_written 'develop ' && ! gh_called 'private-vulnerability-reporting'; then
+  pass "étape h en échec : le script s'est bien arrêté là (ruleset main écrit, develop non, étape i jamais atteinte)"
+else
+  fail "étape h en échec : arrêt à l'étape h" "$(cat "$LOGS/gh.log")"
+fi
+# Sans check manquant, le même échec sort avec son code, sans message de garde.
+run_case "$TMP/all.yml" FAKE_GH_FAIL_ON="-X PUT repos/faux/depot/vulnerability-alerts" FAKE_GH_FAIL_CODE=7
+if [ "$code" -eq 7 ] && ! grep -qF "INTERROMPU" "$TMP/out" && ! grep -qF "NON appliqué" "$TMP/out"; then
+  pass "étape h en échec, tous les checks présents : code 7, aucun message de garde"
+else
+  fail "étape h en échec, tous les checks présents : code 7, aucun message de garde" "code $code : $(tail -n 8 "$TMP/out")"
 fi
 
 # --- 5. un nom qui n'est ni une clé de job à 2 espaces : pas un job --------------
