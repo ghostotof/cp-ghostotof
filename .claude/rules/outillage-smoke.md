@@ -202,7 +202,7 @@ instead of reading as a broken redirect; against production, where nothing is ca
 The hint reads the audit's own flag `audit_carries_basic_auth`, set after `smoke_use_auth_config` succeeds, never `SMOKE_AUTH_CONFIG`:
 an inherited value would set that one with nothing carried (CR14-3).
 A probe is one `curl -w '%{http_code} %{redirect_url}'`, read in two fields: the code and the target come from the same response.
-Offline test: `tools/tests/audit-prod.test.sh`, fake `dig`/`curl`/`openssl`.
+Offline test: `tools/tests/audit-prod.test.sh`, fake `dig`/`curl`/`openssl`, run once by the CI job `tools-audit-test` (#653).
 **A fake cut short by the code under test, in a case that asserts an empty stderr** (`yes`, `head -c N /dev/zero | tr`, read by a
 `head -c`: the `probe_headers_body` cases) is tested under `trap '' PIPE`, in CI and locally: the GitHub runner hands every step
 SIGPIPE **ignored**, bash cannot restore a signal ignored at entry (`env --default-signal=PIPE`, coreutils >= 8.31, can; the test keeps
