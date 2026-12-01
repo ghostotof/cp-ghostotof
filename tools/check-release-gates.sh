@@ -3,7 +3,7 @@
 # check-release-gates.sh
 # ---------------------------------------------------------------------------
 # Vérifie que les jobs qui jugent une release en préprod et les checks requis
-# des rulesets disent la même chose (issue #600). Trois règles :
+# des rulesets disent la même chose (issues #600 et #789). Quatre règles :
 #
 #   1. une sonde qui accuse un workload que `rollback-preprod` ne ramène pas
 #      (aujourd'hui : le pg_hba.conf de `postgres`, #596) tourne dans un job
@@ -18,7 +18,23 @@
 #   3. chaque job qui suit directement `deploy-preprod`, `rollback-preprod`
 #      excepté, est un check requis de `main`. Un job rouge mais non requis
 #      laisserait fusionner la PR de release, puis la garde 3 de `deploy-prod`
-#      (un run `success` exigé) refuserait APRÈS l'avancée de `main`.
+#      (un run `success` exigé) refuserait APRÈS l'avancée de `main`;
+#   4. chaque job de qualité dont dépend la release — ancêtre, direct ou
+#      transitif (`needs`), de `release-version` ou de `deploy-prod` — est un
+#      check requis de `develop` (DEVELOP_REQUIRED_CHECKS). Un job rouge mais
+#      non requis laisserait fusionner vers `develop` un code que la release
+#      refusera ensuite, puisqu'elle le `needs` : le contraire du « check requis
+#      = la phase 1 » de la spec 0006 (D9 c). Les jobs de déploiement n'en sont
+#      pas : ils sont écartés par une liste nommée, sans motif ni regex
+#      (EXCLUDED_DEPLOY_JOBS) ; le parcours des ancêtres, lui, traverse ces
+#      jobs, et un job de qualité derrière `build-images` reste jugé. Un nom de
+#      la liste qui n'est plus un job du workflow est une erreur (1), pour
+#      qu'une liste périmée ne reste pas muette ; une racine absente du
+#      workflow est une erreur de lecture (2).
+#
+# Un fichier en CRLF n'est pas corrigé ici : un pipeline.yml en CRLF sort en 2
+# (jobs rollback-preprod et deploy-preprod introuvables) et la règle 4 en hérite,
+# échec fermé ; un github-settings.sh en CRLF est lu sans écart.
 #
 # Le YAML est lu par son indentation, comme check-workflow-timeouts.sh : jobs à
 # 2 espaces sous `jobs:`, clés de job à 4, `needs` en liste en ligne
@@ -40,6 +56,20 @@ DEPLOY_JOB=deploy-preprod
 # Manifestes de sonde dont l'échec ne doit jamais ramener l'application : ils
 # accusent un workload que ROLLBACK_JOB ne touche pas.
 NO_ROLLBACK_PROBES=(k8s/base/postgres-hba-probe-job.yaml)
+# Règle 4 : les deux jobs dont dépend la release, racines du parcours des ancêtres.
+VERSION_JOB=release-version
+PROD_JOB=deploy-prod
+# Règle 4 : les dix jobs de déploiement de la release. Ce ne sont pas des jobs de
+# qualité : ils tournent sur `release/**` ou `main` seulement (la phase 1, celle
+# de `develop`, n'en lance aucun), et leurs résultats sont jugés par les checks
+# requis de `main`, pas par ceux de `develop`. Liste NOMMÉE, jamais un motif ni
+# une regex (`*-preprod`, `deploy-*`) : un nouveau job de qualité au nom proche
+# serait écarté en silence. Tout autre ancêtre de la release est un job de
+# qualité et doit être un check requis de `develop`.
+EXCLUDED_DEPLOY_JOBS=(
+  release-version build-images deploy-preprod smoke-test-preprod audit-preprod
+  postgres-hba-preprod rollback-preprod deploy-prod finalize-release audit-prod
+)
 
 usage() { echo "Usage : $0 [<pipeline.yml> <github-settings.sh>]" >&2; exit 2; }
 case "$#" in
@@ -104,6 +134,16 @@ if [ -z "${is_job[$ROLLBACK_JOB]:-}" ] || [ -z "${is_job[$DEPLOY_JOB]:-}" ]; the
   printf 'Jobs %s et %s introuvables dans %s : lecture impossible.\n' "$ROLLBACK_JOB" "$DEPLOY_JOB" "$pipeline" >&2
   exit 2
 fi
+# Règle 4 : une racine absente (renommée, supprimée) ne jugerait plus rien ; on
+# nomme celle qui manque.
+missing_root=0
+for root in "$VERSION_JOB" "$PROD_JOB"; do
+  if [ -z "${is_job[$root]:-}" ]; then
+    printf 'Job %s introuvable dans %s : lecture impossible.\n' "$root" "$pipeline" >&2
+    missing_root=1
+  fi
+done
+[ "$missing_root" -eq 0 ] || exit 2
 
 # ---- lecture des checks requis --------------------------------------------------
 # required_checks <variable> : les noms entre parenthèses de l'unique ligne
@@ -128,19 +168,31 @@ develop_checks="$(required_checks DEVELOP_REQUIRED_CHECKS)" || exit 2
 
 errors=()
 
+# ancestors_of <job> : les ancêtres de <job> — ses `needs`, directs ou
+# transitifs —, un par ligne, en parcours largeur. Le parcours traverse tous les
+# jobs, exclus ou non ; un job déjà vu n'est ni répété ni reparcouru (un cycle ne
+# boucle pas).
+ancestors_of() {
+  local -A seen=()
+  local queue=("$1") current need
+  while [ "${#queue[@]}" -gt 0 ]; do
+    current="${queue[0]}"
+    queue=("${queue[@]:1}")
+    for need in ${needs_of[$current]:-}; do
+      if [ -z "${seen[$need]:-}" ]; then
+        seen["$need"]=1
+        queue+=("$need")
+        printf '%s\n' "$need"
+      fi
+    done
+  done
+}
+
 # ---- règle 1 : les sondes hors des ancêtres du rollback ------------------------
 declare -A ancestor=()
-queue=("$ROLLBACK_JOB")
-while [ "${#queue[@]}" -gt 0 ]; do
-  current="${queue[0]}"
-  queue=("${queue[@]:1}")
-  for need in ${needs_of[$current]:-}; do
-    if [ -z "${ancestor[$need]:-}" ]; then
-      ancestor["$need"]=1
-      queue+=("$need")
-    fi
-  done
-done
+while read -r job; do
+  ancestor["$job"]=1
+done < <(ancestors_of "$ROLLBACK_JOB")
 
 for manifest in "${NO_ROLLBACK_PROBES[@]}"; do
   launchers="$(awk -v m="$manifest" '$1 == "RUN" && $3 == m { print $2 }' <<<"$facts" | sort -u)"
@@ -173,6 +225,32 @@ for job in "${!is_job[@]}"; do
         *) errors+=("job $job (après $DEPLOY_JOB) n'est pas un check requis de main : rouge, il laisserait pourtant fusionner la PR de release") ;;
       esac
       ;;
+  esac
+done
+
+# ---- règle 4 : chaque job de qualité dont dépend la release est requis sur develop
+excluded=" ${EXCLUDED_DEPLOY_JOBS[*]} "
+for name in "${EXCLUDED_DEPLOY_JOBS[@]}"; do
+  [ -n "${is_job[$name]:-}" ] || errors+=("nom exclu « $name » : aucun job de ce nom dans $pipeline (EXCLUDED_DEPLOY_JOBS est périmée)")
+done
+
+# Pour chaque ancêtre d'une racine, les racines qui en dépendent (« a, b »), pour
+# n'écrire qu'une erreur par job.
+declare -A release_roots=()
+for root in "$VERSION_JOB" "$PROD_JOB"; do
+  while read -r job; do
+    release_roots["$job"]="${release_roots[$job]:+${release_roots[$job]}, }$root"
+  done < <(ancestors_of "$root")
+done
+
+develop_set=" $(printf '%s' "$develop_checks" | tr -s '[:space:]' ' ') "
+for job in "${!release_roots[@]}"; do
+  case "$excluded" in
+    *" $job "*) continue ;;
+  esac
+  case "$develop_set" in
+    *" $job "*) ;;
+    *) errors+=("job $job : la release en dépend (${release_roots[$job]}) mais il n'est pas un check requis de develop (DEVELOP_REQUIRED_CHECKS)") ;;
   esac
 done
 

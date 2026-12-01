@@ -91,10 +91,15 @@ while [ $# -gt 0 ]; do
   shift
 done
 # Checks requis des deux rulesets, une ligne chacun : tools/check-release-gates.sh
-# les relit (issue #600) et échoue si un nom n'est plus un job de pipeline.yml,
-# ou si un job qui suit `deploy-preprod` (hors `rollback-preprod`) manque à
-# MAIN_REQUIRED_CHECKS — rouge mais non requis, il laisserait fusionner la PR
-# de release, et `deploy-prod` refuserait après l'avancée de `main`.
+# les relit (issues #600 et #789) et échoue si un nom n'est plus un job de
+# pipeline.yml, si un job qui suit `deploy-preprod` (hors `rollback-preprod`)
+# manque à MAIN_REQUIRED_CHECKS — rouge mais non requis, il laisserait fusionner
+# la PR de release, et `deploy-prod` refuserait après l'avancée de `main` —, ou
+# si un job de qualité dont dépend la release (ancêtre, direct ou non, de
+# `release-version` ou de `deploy-prod`) manque à DEVELOP_REQUIRED_CHECKS : rouge
+# mais non requis, il laisserait fusionner vers `develop` un code que la release
+# refusera. Les dix jobs de déploiement en sont exclus, par une liste nommée de
+# ce script de contrôle.
 MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
 # Un nom ajouté à l'un des deux tableaux ne s'applique (relance de ce script)
 # qu'une fois son job présent dans le pipeline.yml de `develop` — la garde
@@ -109,7 +114,7 @@ MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
 # n'applique pas le ruleset develop (garde ci-dessous, sortie 4 après les autres
 # étapes ; le ruleset main, dont les trois checks existent, est écrit) jusqu'à la
 # fusion de la spec 0007.
-DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test)
+DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test frontend-image-headers backend-nginx-rate-limits rabbitmq-conf postgres-hba)
 
 # ---- garde : les checks requis sont des jobs du pipeline.yml de develop ------------
 # (#653) La Pipeline ne tourne que sur `push`, une PR affiche les checks du run de
