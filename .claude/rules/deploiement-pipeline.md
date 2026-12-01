@@ -18,11 +18,13 @@ paths:
   - "tools/wait-external-secrets.sh"
   - "tools/smoke-messenger-probe.sh"
   - "tools/rotate-deployer-token.sh"
+  - "tools/mcp-client-register.sh"
   - "tools/tests/run-job.test.sh"
   - "tools/tests/wait-rollout.test.sh"
   - "tools/tests/wait-external-secrets.test.sh"
   - "tools/tests/smoke-messenger-probe.test.sh"
   - "tools/tests/rotate-deployer-token.test.sh"
+  - "tools/tests/mcp-client-register.test.sh"
   - "backend/migrations/**"
   - "backend/src/Shared/Application/Message/MessengerProbeMessage.php"
   - "backend/src/Shared/Infrastructure/Messenger/*MessengerProbe*"
@@ -33,6 +35,7 @@ paths:
   - "backend/tests/Shared/Infrastructure/Kubernetes/MessengerProbeJobManifestTest.php"
   - "backend/tests/Shared/Infrastructure/Messenger/*MessengerProbe*"
   - "backend/tests/Shared/Presentation/Command/MessengerProbeCommandTest.php"
+  - "backend/tests/Mcp/Connection/Infrastructure/Kubernetes/McpClientRegisterJobManifestTest.php"
 ---
 
 # Deployment invariants — Jobs and the deploy pipeline
@@ -46,7 +49,17 @@ paths:
   `tools/run-job.sh <ns> <manifest> <image> <timeout> [NAME=value…]`** (#488) — migration and seed
   in `pipeline.yml`, the messenger probe, the pg_hba probe (#596, its image written in the
   manifest, the image argument `sans-objet`), the manual `create-user` procedure, the three `failed`
-  maintenance Jobs (#521). **Before the cluster is
+  maintenance Jobs (#521), and the manual registration of an MCP client (#653, `mcp-client-register-job.yaml`,
+  launched by `tools/mcp-client-register.sh` only, never by hand — `k8s/README.md`, « Enregistrer un client
+  MCP »). **That Job reads its parameters from a ConfigMap, never from `NAME=value` substitutions** (#653,
+  decision D-D): a client's name holds spaces and it has one to ten redirect URIs, outside the alphabet below,
+  and widening that alphabet would widen the injection for every Job. The script creates the ConfigMap
+  `mcp-client-register` with `kubectl create configmap --from-file` from three files (`client-id`, `name`,
+  `redirect-uris`, one per line) — no value in any `kubectl` argv —, the Job mounts it read-only under
+  `/run/config/mcp-client-register/` and its container reads the files in a `sh -c` without `eval`, then
+  `exec`s the console command, which keeps the whole validation (bounds, scheme, refusal of a CIMD domain).
+  The script deletes the ConfigMap once the Job is over, and only once it is stopped when the wait failed;
+  offline test `tools/tests/mcp-client-register.test.sh` (fake kubectl). **Before the cluster is
   touched** (exit 2): bash ≥ 4, jq and envsubst present (otherwise `wait-rollout.sh` would fail *after* the
   apply, on a Job still running); one object, `kind: Job`, its `metadata.name` (end-of-line comment
   stripped) a DNS-1123 name — never an option, `delete job/NAME`; each `NAME=value` a `${NAME}` of the
@@ -161,7 +174,7 @@ paths:
   timeout). Current values:
   waited 300 s, deadline 360 —
   `migrate-job.yaml`, `messenger-probe-job.yaml`, `messenger-stop-workers-job.yaml`,
-  `messenger-failed-{retry,remove}-job.yaml`, `create-user-job.yaml`; `seed-job.yaml` waited 180,
+  `messenger-failed-{retry,remove}-job.yaml`, `create-user-job.yaml`, `mcp-client-register-job.yaml`; `seed-job.yaml` waited 180,
   deadline 240; `postgres-hba-probe-job.yaml` (#596) waited 120, deadline 180. Counted from the Job's
   creation, `Always` pulls and retry included; `sh`/`php` as
   PID 1 ignore SIGTERM, so the pod dies 30 s after the deadline (grace period). **An `::error::`
@@ -177,7 +190,7 @@ paths:
   That stop does not lengthen the waits (#285); it adds up to 90 s to the failure path, counted in the
   `timeout-minutes` of `deploy-preprod`, `smoke-test-preprod`, `postgres-hba-preprod` and `deploy-prod`. The guard is `tools/tests/run-job.test.sh`, the only one of that
   relation (the PHPUnit manifest tests pin values, not the relation): it reads every `run-job.sh`
-  call of `pipeline.yml`, `tools/smoke-messenger-probe.sh` and `k8s/README.md` (continuation lines
+  call of `pipeline.yml`, `tools/smoke-messenger-probe.sh`, `tools/mcp-client-register.sh` and `k8s/README.md` (continuation lines
   joined, a minimum count per file so a reworded call cannot empty the check), fails on a deadline
   missing or outside the interval, and on a `kind: Job` manifest of `k8s/base` that no call
   launches — a new Job needs its call written, with its wait, in one of those files; a commented

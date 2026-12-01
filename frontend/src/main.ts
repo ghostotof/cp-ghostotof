@@ -51,6 +51,8 @@ import { ADMIN_QUALITY_TRAIT_REPOSITORY } from './application/admin/quality/useA
 import { HttpAdminQualityTraitRepository } from './infrastructure/admin/quality/HttpAdminQualityTraitRepository'
 import { ADMIN_USER_REPOSITORY } from './application/admin/users/useAdminUsers'
 import { HttpAdminUserRepository } from './infrastructure/admin/users/HttpAdminUserRepository'
+import { ADMIN_MCP_REPOSITORY } from './application/admin/mcp/useAdminMcpClients'
+import { HttpAdminMcpRepository } from './infrastructure/admin/mcp/HttpAdminMcpRepository'
 import { ACCOUNT_REPOSITORY } from './application/account/useAccountPasswordSetup'
 import { HttpAccountRepository } from './infrastructure/account/HttpAccountRepository'
 import { CASE_STUDY_REPOSITORY } from './application/caseStudies/useCaseStudies'
@@ -59,8 +61,14 @@ import { ANONYMOUS_CV_REPOSITORY } from './application/anonymousCv/useAnonymousC
 import { HttpAnonymousCvRepository } from './infrastructure/anonymousCv/HttpAnonymousCvRepository'
 import { ASSISTANT_REPOSITORY } from './application/assistant/useAssistant'
 import { HttpAssistantRepository } from './infrastructure/assistant/HttpAssistantRepository'
+import { OAUTH_CONSENT_REPOSITORY } from './application/mcp/useOAuthConsent'
+import { HttpOAuthConsentRepository } from './infrastructure/mcp/HttpOAuthConsentRepository'
+import { MCP_CONNECTIONS_REPOSITORY } from './application/mcp/useMcpConnections'
+import { HttpMcpConnectionsRepository } from './infrastructure/mcp/HttpMcpConnectionsRepository'
 import { BASE_ACCESS_REPOSITORY } from './application/baseAccess/useBaseAccess'
 import { HttpBaseAccessRepository } from './infrastructure/baseAccess/HttpBaseAccessRepository'
+import { setBackofficeSessionReaction } from './infrastructure/admin/shared/BackofficeHttpClient'
+import { createBackofficeSessionReaction } from './presentation/router/backofficeSessionExpiry'
 import { getApiUrl } from './infrastructure/config/getApiUrl'
 
 const app = createApp(App)
@@ -80,6 +88,8 @@ app.provide(CONTRIBUTION_REPOSITORY, new HttpContributionRepository(apiUrl))
 app.provide(CASE_STUDY_REPOSITORY, new HttpCaseStudyRepository(apiUrl))
 app.provide(ANONYMOUS_CV_REPOSITORY, new HttpAnonymousCvRepository(apiUrl))
 app.provide(ASSISTANT_REPOSITORY, new HttpAssistantRepository(apiUrl))
+app.provide(OAUTH_CONSENT_REPOSITORY, new HttpOAuthConsentRepository(apiUrl))
+app.provide(MCP_CONNECTIONS_REPOSITORY, new HttpMcpConnectionsRepository(apiUrl))
 app.provide(BASE_ACCESS_REPOSITORY, new HttpBaseAccessRepository(apiUrl))
 app.provide(INCIDENT_REPOSITORY, new HttpIncidentRepository(apiUrl))
 app.provide(WATCH_REPOSITORY, new HttpWatchRepository(apiUrl))
@@ -96,10 +106,20 @@ app.provide(ADMIN_ABOUT_ME_CARD_REPOSITORY, new HttpAdminAboutMeCardRepository(a
 app.provide(ADMIN_QUALITY_PRINCIPLE_REPOSITORY, new HttpAdminQualityPrincipleRepository(apiUrl))
 app.provide(ADMIN_QUALITY_TRAIT_REPOSITORY, new HttpAdminQualityTraitRepository(apiUrl))
 app.provide(ADMIN_USER_REPOSITORY, new HttpAdminUserRepository(apiUrl))
+app.provide(ADMIN_MCP_REPOSITORY, new HttpAdminMcpRepository(apiUrl))
 app.provide(ACCOUNT_REPOSITORY, new HttpAccountRepository(apiUrl))
 
 app.use(i18n)
 app.use(router)
+
+// Une session finie au backoffice (un 401 : JWT expiré, session antérieure à un
+// changement de mot de passe ; ou un 403 à une écriture partie sans jeton CSRF)
+// ferme la session côté interface et l'annonce par un bandeau, sans quitter la
+// page (#650 R1c, S2) : le texte en cours de saisie n'est pas perdu. Le verdict
+// est jugé par génération de session (#748, R14) : une réponse d'une session
+// révolue ne la finit pas. Un 403 qui n'est pas une fin de session (un refus réel, #748 R17) relit le palier une
+// fois : la réaction est construite ici, avec le `useAuth()` de l'application, qui seul a le dépôt d'authentification.
+setBackofficeSessionReaction(app.runWithContext(() => createBackofficeSessionReaction(useAuth())))
 
 app.mount('#app')
 

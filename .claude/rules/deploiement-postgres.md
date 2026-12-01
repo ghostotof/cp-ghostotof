@@ -365,7 +365,7 @@ paths:
   rule, the hashed generator, the arg and the mount; a list written with blanks around a comma is
   refused — PostgreSQL reads it, the test's split would shift the fields);
   `tools/check-postgres-hba.sh` (`make postgres-hba`, CI job `postgres-hba`, needed by
-  `release-version`) boots the pinned image under the manifest's `runAsUser` with the file and
+  `release-version` and `deploy-prod`) boots the pinned image under the manifest's `runAsUser` with the file and
   **measures** it: from another container, superuser and `cpg_reader` refused with
   `pg_hba.conf rejects connection`, a physical replication connection refused by its rule,
   `cpg_app`/`cpg_migrator` admitted and refused with a wrong password, and, on the image's
@@ -413,10 +413,12 @@ paths:
   guard 3 (a `success` run required) would refuse only **after** `main` moved. `rollout undo` of
   `postgres` was ruled out (a `Recreate` outage on a workload carrying state, back to a revision that
   may itself predate #593 and read PGDATA's file). `tools/check-release-gates.sh` (its test,
-  `tools/tests/check-release-gates.test.sh`, runs in `tools-tests`) keeps the three facts together:
+  `tools/tests/check-release-gates.test.sh`, runs in `tools-tests`) keeps the five facts together:
   the probe's manifest launched by some job and that job no ancestor of `rollback-preprod`; every
   required check of both rulesets a job of `pipeline.yml`; every job that `needs` `deploy-preprod`,
-  the rollback aside, a required check of `main`. A new probe accusing a workload the rollback does
+  the rollback aside, a required check of `main`; every quality job the release depends on is a
+  required check of `develop` (#789); every required check of `develop` needed, directly or not, by
+  both `release-version` and `deploy-prod` (#792). A new probe accusing a workload the rollback does
   not bring back joins its `NO_ROLLBACK_PROBES` list. **The datastores' `rollout status` checks stay
   in `smoke-test-preprod`** (#603), the one case where a check accusing `postgres` or `rabbitmq` may
   trigger the rollback. A datastore that does not come up with the release — new manifest, node, PVC,

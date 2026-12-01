@@ -18,6 +18,14 @@ parameters:
     # URL publique du frontend, pour construire les liens des e-mails sortants
     # (ex. lien de définition de mot de passe d'un utilisateur invité).
     app.frontend_base_url: '%env(APP_FRONTEND_BASE_URL)%'
+    # Base publique de l'API, d'où dérivent l'émetteur OAuth, la ressource MCP
+    # et leurs points (Mcp/Connection/Application/OAuthEndpoints, #647). Vide —
+    # le cas de la préprod et de la prod, où l'API est servie sur l'origine du
+    # frontend —, elle retombe sur app.frontend_base_url : le processeur
+    # `default:` traite une valeur vide comme absente (EnvVarProcessor). Seul le
+    # dev la pose (docker-compose.override.yml), l'API n'y étant pas sur
+    # l'origine de Vite.
+    app.public_api_base_url: '%env(default:app.frontend_base_url:APP_PUBLIC_API_BASE_URL)%'
     # Manifeste des paquets déployés, produit au build et embarqué dans l'image.
     # Sous config/ et non var/ : c'est une donnée du déploiement, figée avec lui,
     # là où var/ est le seul répertoire inscriptible en production.
@@ -30,6 +38,40 @@ parameters:
     # La valeur courante vient de LOG_LEVEL (backend/.env, `debug` dans l'image
     # préprod) ; ce paramètre ne sert que si la variable disparaît.
     app.log_level: 'warning'
+    # Durées de la connexion MCP et de ses jetons (#649), intervalles ISO 8601
+    # lus par ConnectionLifetimes (Mcp/Connection/Domain/ValueObject), qui les
+    # refuse illisibles, nulles ou contradictoires. Une seule valeur pour tous
+    # les environnements, jamais de `%env()%` : SecurityServicesEnvironmentParityTest
+    # compare toute définition `App\` d'un environnement à l'autre (#659), une
+    # durée propre à la prod échapperait à tous les tests.
+    #  - code d'autorisation, de l'émission à l'échange ;
+    #  - jeton d'accès (`expires_in`) ;
+    #  - jeton de rafraîchissement, tourné à chaque usage ;
+    #  - inactivité : sans usage aussi longtemps, la connexion expire ;
+    #  - durée maximale après l'octroi, quel que soit l'usage ;
+    #  - connexion jamais échangée (#730) : un accord dont le code n'a jamais
+    #    été échangé expire aussi tôt après son octroi. Temps écoulé seulement
+    #    (heures, minutes, secondes : aucun jour, mois ni année), plus longue
+    #    que la durée d'un code de deux minutes, plus courte que l'inactivité.
+    app.mcp.lifetime.authorization_code: 'PT10M'
+    app.mcp.lifetime.access_token: 'PT1H'
+    app.mcp.lifetime.refresh_token: 'P30D'
+    app.mcp.lifetime.connection_idle: 'P30D'
+    app.mcp.lifetime.connection_maximum: 'P90D'
+    app.mcp.lifetime.connection_unexchanged: 'PT1H'
+    # Domaines dont un client MCP peut s'identifier par l'URL de son document
+    # de métadonnées (CIMD, #651), lus par AllowedClientDomains
+    # (Mcp/Connection/Domain/ValueObject) : l'hôte du `client_id` doit être
+    # l'une de ces entrées, tel quel — aucun sous-domaine implicite. Des noms
+    # d'hôte en minuscules, sans schéma, port ni chemin ; une liste vide éteint
+    # CIMD. Une seule valeur pour tous les environnements, jamais de `%env()%`,
+    # comme les durées ci-dessus.
+    app.mcp.cimd.allowed_domains: ['claude.ai', 'chatgpt.com']
+    # Rétention des connexions MCP révoquées ou expirées (#649) : la purge
+    # quotidienne (`app:mcp:purge`, défaut de `--older-than`) supprime celles
+    # révoquées avant ce délai. Une expression relative PHP, lue par
+    # RetentionPeriod comme toute durée de purge, d'au moins un jour.
+    app.mcp.revoked_connection_retention: '6 months'
     # Fenêtre de `login_throttling` en minutes, plafond du Retry-After d'un refus de
     # connexion (issue #743). Copie littérale de l'`interval` de security.yaml, qui ne
     # peut pas lire un paramètre : LoginThrottlingIntervalAlignmentTest les tient alignées.
@@ -70,12 +112,19 @@ services:
     App\Ai\Assistant\Application\CareerAssistantInterface: '@App\Ai\Assistant\Infrastructure\SymfonyAi\SymfonyAiCareerAssistant'
 
     # Plateforme Scaleway Generative APIs de l'assistant de carrière (spec 0005 D2,
-    # ADR 0004 D7). Déclarée ici et non dans ai.yaml : symfony/ai-bundle 0.13.0
-    # (src/AiBundle.php, l. 1180, bloc `'scaleway' === $type`) passe le client
-    # `http_client` par défaut en dur et ignore l'option `http_client`, là où le
-    # bloc Anthropic l'honore. Or l'ADR exige le client dédié (timeout 40 s,
-    # max_redirects 0). Le jour où une version du bundle transmet l'option, cette
-    # déclaration retourne dans ai.yaml. Paresseuse comme celle du bundle : aucun
+    # ADR 0004 D7). Déclarée ici et non dans ai.yaml, pour deux raisons.
+    # symfony/ai-bundle, à la version épinglée (composer.json), passe le client
+    # `http_client` par défaut en dur dans son bloc `'scaleway' === $type`
+    # (src/AiBundle.php) et ignore l'option `http_client`, là où le bloc
+    # Anthropic l'honore ; or l'ADR exige le client dédié (timeout 40 s,
+    # max_redirects 0). Et son nœud `scaleway` n'offre pas d'URL de base, où le
+    # projet doit figurer (voir `$baseUrl` ci-dessous). Le jour où le bundle
+    # transmet l'option et accepte cette URL, cette déclaration retourne dans
+    # ai.yaml : ScalewayHttpClientOptionSentinelTest (l'option) et
+    # ScalewayPlatformOptionListSentinelTest (la liste fermée des options du
+    # nœud) rougissent chacune quand l'une des deux raisons peut tomber ; la
+    # marche à suivre est dans .claude/rules/ai.md, « Moving the Scaleway
+    # platform back into `ai.yaml` ». Paresseuse comme celle du bundle : aucun
     # objet n'est construit tant que l'agent n'est pas appelé.
     app.ai.platform.scaleway:
         class: Symfony\AI\Platform\Platform
@@ -113,6 +162,117 @@ services:
         class: Symfony\Component\Cache\Psr16Cache
         arguments: ['@cache.mcp_sessions']
 
+    # Serveur d'autorisation OAuth 2.1 de la connexion MCP (#647), league sans
+    # son bundle : construit par sa fabrique, injecté tel quel dans les
+    # contrôleurs OAuth. La fabrique dit pourquoi l'ordre de sa configuration
+    # compte.
+    League\OAuth2\Server\AuthorizationServer:
+        factory: ['@App\Mcp\Connection\Infrastructure\League\AuthorizationServerFactory', 'create']
+
+    # Les durées de la connexion MCP (#649), construites depuis les paramètres
+    # `app.mcp.lifetime.*` ci-dessus : le serveur d'autorisation en lit les
+    # trois de league, l'authentificateur de /api/mcp l'échéance de la
+    # connexion. Un objet valeur à constructeur privé, d'où la fabrique.
+    App\Mcp\Connection\Domain\ValueObject\ConnectionLifetimes:
+        factory: ['App\Mcp\Connection\Domain\ValueObject\ConnectionLifetimes', 'fromConfiguration']
+        arguments:
+            $codeLifetime: '%app.mcp.lifetime.authorization_code%'
+            $accessLifetime: '%app.mcp.lifetime.access_token%'
+            $refreshLifetime: '%app.mcp.lifetime.refresh_token%'
+            $idleLifetime: '%app.mcp.lifetime.connection_idle%'
+            $maximumLifetime: '%app.mcp.lifetime.connection_maximum%'
+            $unexchangedLifetime: '%app.mcp.lifetime.connection_unexchanged%'
+
+    # Les domaines dont un client CIMD est admis (#651), construits depuis le
+    # paramètre `app.mcp.cimd.allowed_domains` ci-dessus. Un objet valeur à
+    # constructeur privé, d'où la fabrique, qui refuse une entrée mal formée.
+    #
+    # Public, et dans tous les environnements, pour une seule raison :
+    # CimdWiringTest lit dans le conteneur le service que cette définition
+    # construit (un service privé utilisé une fois est inliné, donc introuvable
+    # par le test). Le rendre public sous `when@test` seulement est refusé par
+    # SecurityServicesEnvironmentParityTest (#698 : une définition `App\` est la
+    # même partout). Un objet valeur sans secret : la liste est versionnée
+    # ci-dessus. Il est déjà reçu par injection (HttpClientMetadataFetcher et
+    # CimdClientResolver) : ce n'est donc plus un service sans consommateur. Il ne deviendra privé que le
+    # jour où ce test cesse de le lire ; le plan de la tâche 12 ne fixe pas ce
+    # moment, et la Task 9 (admission) n'y change rien.
+    App\Mcp\Connection\Domain\ValueObject\AllowedClientDomains:
+        public: true
+        factory: ['App\Mcp\Connection\Domain\ValueObject\AllowedClientDomains', 'fromList']
+        arguments:
+            $domains: '%app.mcp.cimd.allowed_domains%'
+
+    # Le client HTTP de la récupération d'un document CIMD (#651, D-D couche 5) :
+    # un transport à lui, entouré de NoPrivateNetworkHttpClient, qui refuse toute
+    # requête vers une adresse privée ou réservée, celle qu'on lui épingle comme
+    # celle où la connexion aboutit réellement.
+    #
+    # Le transport n'est PAS le `http_client` du framework : avec curl, l'option
+    # `resolve` s'écrit dans le cache DNS du multi-handle (`$multi->dnsCache->hostnames`)
+    # et les connexions sont réutilisées, or ce multi-handle est celui de tous les
+    # appels sortants qui partagent le service. L'adresse épinglée pour le nom d'un
+    # tiers y survivrait à la requête, au profit (ou au détriment) des autres.
+    # Un transport propre garde l'effet de `resolve` pour ce seul service.
+    #
+    # Public pour la même raison que AllowedClientDomains : CimdWiringTest le
+    # lit dans le conteneur, et ce service ne peut pas devenir public sous
+    # `when@test` seulement (SecurityServicesEnvironmentParityTest, #698).
+    app.mcp.cimd.http_client:
+        class: Symfony\Component\HttpClient\NoPrivateNetworkHttpClient
+        public: true
+        autoconfigure: false
+        # Le seul effet de l'autoconfiguration à conserver : `ResetInterface`
+        # ne pose plus son tag, on le repose (reset entre deux requêtes d'un
+        # processus long).
+        tags: [{ name: kernel.reset, method: reset }]
+        arguments:
+            - '@app.mcp.cimd.transport'
+            # La liste de la couche 3 (PublicAddressPolicy, source unique), non
+            # celle par défaut de Symfony, qui omet le multicast et les blocs
+            # d'affectations de protocoles. CimdWiringTest le vérifie.
+            - !php/const App\Mcp\Connection\Infrastructure\Cimd\PublicAddressPolicy::SUBNETS
+
+    # Le transport du client ci-dessus : toujours curl, jamais le transport natif
+    # de PHP. L'épinglage (`CURLOPT_RESOLVE`), `max_connect_duration`
+    # (`CURLOPT_CONNECTTIMEOUT_MS`) et les bornes de HttpClientMetadataFetcher
+    # ont été vérifiés pour curl seul ; le transport natif plafonne par exemple
+    # toute lecture de socket à `max_connect_duration` (1 s au lieu des 2 s de
+    # `timeout`). Une fabrique `HttpClient::create()` y retomberait en silence
+    # sans l'extension ; ici, sans elle, le service échoue à sa construction
+    # (`LogicException` du constructeur de CurlHttpClient) : échec fermé. Aucune
+    # option par défaut : chaque requête porte les siennes. CimdWiringTest en
+    # vérifie la classe.
+    #
+    # Sans autoconfiguration (ici, et par précaution sur le décorateur, qui n'en
+    # est pas un) : CurlHttpClient est un LoggerAwareInterface, et
+    # l'autoconfiguration lui poserait `setLogger()`
+    # avec le logger du framework. Il journalise alors `Request: "GET <URL>"`
+    # en `info` : l'URL complète du document, choisie par un appelant anonyme
+    # (le `client_id`), sortirait dans les journaux (préprod en `debug`), alors
+    # que seul l'hôte se journalise. CimdWiringTest vérifie l'absence de logger.
+    app.mcp.cimd.transport:
+        class: Symfony\Component\HttpClient\CurlHttpClient
+        autoconfigure: false
+        tags: [{ name: kernel.reset, method: reset }]
+
+    # Le port de résolution : le système, vérifié puis épinglé par le fetcher.
+    # Les tests le remplacent par une doublure, jamais par un DNS réel.
+    App\Mcp\Connection\Infrastructure\Cimd\HostAddressResolverInterface:
+        alias: App\Mcp\Connection\Infrastructure\Cimd\NativeHostAddressResolver
+        public: true
+
+    # Le port de récupération du document d'un client CIMD, adossé au client
+    # HTTP ci-dessus. Public pour CimdWiringTest, qui le lit dans le conteneur,
+    # pour la même raison qu'AllowedClientDomains (voir plus haut).
+    App\Mcp\Connection\Application\Cimd\ClientMetadataFetcherInterface:
+        alias: App\Mcp\Connection\Infrastructure\Cimd\HttpClientMetadataFetcher
+        public: true
+
+    App\Mcp\Connection\Infrastructure\Cimd\HttpClientMetadataFetcher:
+        arguments:
+            $client: '@app.mcp.cimd.http_client'
+
 when@test:
     services:
         _defaults:
@@ -139,4 +299,15 @@ when@test:
         # retiré à la compilation, il serait introuvable dans le conteneur de
         # test sans ceci.
         App\Ai\Assistant\Infrastructure\Corpus\CorpusRenderer:
+            public: true
+
+        # AuthorizationServerTest lit le serveur d'autorisation tel que la
+        # configuration commune le construit (#647) : un alias public, jamais
+        # une copie de sa définition, qui remplacerait celle de la production
+        # dans le conteneur de test. Le service reste privé partout ailleurs :
+        # les services OAuth le reçoivent par injection (validateur de la
+        # demande, point de jeton, achèvement du consentement), seul ce test le
+        # lit dans le conteneur.
+        test.oauth.authorization_server:
+            alias: League\OAuth2\Server\AuthorizationServer
             public: true

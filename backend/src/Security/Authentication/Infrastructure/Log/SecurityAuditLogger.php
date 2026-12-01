@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Security\Authentication\Infrastructure\Log;
 
+use App\Security\Authentication\Application\AuditOrigin;
 use App\Security\Authentication\Application\SecurityAuditLoggerInterface;
 use App\Security\User\Domain\Entity\CpgUser;
 use App\Shared\Domain\Security\AccountReference;
+use App\Shared\Domain\Security\McpConnectionReference;
 use App\Shared\Infrastructure\Http\CanonicalPath;
 use Monolog\Attribute\WithMonologChannel;
 use Psr\Log\LoggerInterface;
@@ -14,6 +16,7 @@ use SensitiveParameter;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * Implémentation Monolog du journal de sécurité (D5), sur le canal
@@ -46,6 +49,19 @@ final readonly class SecurityAuditLogger implements SecurityAuditLoggerInterface
 
     /** Acteur d'un événement déclenché par une commande CLI planifiée, jamais par une personne. */
     private const string SYSTEM = 'system';
+
+    /**
+     * Cause de révocation d'une connexion MCP expirée (#649), le mot de
+     * `RevocationCause::Expired` : écrit ici, ce contexte ne dépend pas de `Mcp`.
+     */
+    private const string EXPIRED = 'expired';
+
+    /**
+     * Cause de révocation d'une connexion MCP remplacée par un nouvel accord
+     * (#726), le mot de `RevocationCause::Superseded` : écrit ici, ce contexte
+     * ne dépend pas de `Mcp`.
+     */
+    private const string SUPERSEDED = 'superseded';
 
     /** Acteur d'un événement déclenché à la main en ligne de commande, par une personne que rien n'identifie. */
     private const string CONSOLE = 'console';
@@ -93,6 +109,21 @@ final readonly class SecurityAuditLogger implements SecurityAuditLoggerInterface
     public function csrfRejected(): void
     {
         $this->record('csrf-rejected', 'Request rejected by a CSRF guard.');
+    }
+
+    public function mcpClientMetadataRefused(string $clientHost, string $cause): void
+    {
+        $this->record('mcp-client-metadata-refused', 'MCP client metadata document refused.', [
+            'clientHost' => $clientHost,
+            'cause' => $cause,
+        ]);
+    }
+
+    public function mcpClientRowNotAdmitted(string $clientHost): void
+    {
+        $this->record('mcp-client-row-not-admitted', 'MCP client row refused: no admission vouched for it.', [
+            'clientHost' => $clientHost,
+        ]);
     }
 
     public function backofficeAccessDenied(): void
@@ -186,6 +217,106 @@ final readonly class SecurityAuditLogger implements SecurityAuditLoggerInterface
         );
     }
 
+    public function mcpConnectionGranted(McpConnectionReference $connection): void
+    {
+        $this->record('mcp-connection-granted', 'MCP connection granted.', $this->connection($connection));
+    }
+
+    public function nominativeCorpusRead(McpConnectionReference $connection, string $tool): void
+    {
+        $this->record('nominative-corpus-read', 'Nominative corpus read.', [...$this->connection($connection), 'tool' => $tool]);
+    }
+
+    public function mcpConnectionRevoked(McpConnectionReference $connection, string $cause): void
+    {
+        $this->record('mcp-connection-revoked', 'MCP connection revoked.', [...$this->connection($connection), 'cause' => $cause]);
+    }
+
+    public function mcpConnectionSuperseded(McpConnectionReference $revoked, Uuid $supersededBy): void
+    {
+        $this->record('mcp-connection-revoked', 'MCP connection revoked.', [
+            ...$this->connection($revoked),
+            'cause' => self::SUPERSEDED,
+            'supersededBy' => $supersededBy->toRfc4122(),
+        ]);
+    }
+
+    public function mcpConnectionExpired(McpConnectionReference $connection): void
+    {
+        // Acteur forcé à `system`, comme userPurged() : l'expiration naît de
+        // la purge planifiée, hors de toute requête HTTP.
+        $this->record(
+            'mcp-connection-revoked',
+            'MCP connection revoked.',
+            [...$this->connection($connection), 'cause' => self::EXPIRED],
+            self::SYSTEM,
+        );
+    }
+
+    public function mcpAccessTokenRefused(McpConnectionReference $connection, string $cause): void
+    {
+        $this->record('mcp-access-token-refused', 'MCP access token refused.', [...$this->connection($connection), 'cause' => $cause]);
+    }
+
+    public function mcpGrantRefused(McpConnectionReference $connection, string $grantType, string $cause, string $presentingClientId): void
+    {
+        $this->record('mcp-grant-refused', 'MCP grant refused.', [
+            ...$this->connection($connection),
+            'cause' => $cause,
+            'grantType' => $grantType,
+            'presentingClientId' => $presentingClientId,
+        ]);
+    }
+
+    public function sessionRefusedAfterCredentialsChange(CpgUser $account, ?int $presentedVersion): void
+    {
+        $this->record('session-refused-after-credentials-change', 'Session refused: credentials changed since it was opened.', [
+            ...$this->account($account),
+            'presentedVersion' => $presentedVersion,
+            'currentVersion' => $account->getCredentialsVersion(),
+        ]);
+    }
+
+    public function sessionRefusedForAnotherAccount(CpgUser $account, ?string $presentedAccountId): void
+    {
+        $this->record('session-refused-for-another-account', 'Session refused: issued to another account.', [
+            ...$this->account($account),
+            'presentedAccountId' => $presentedAccountId,
+        ]);
+    }
+
+    public function mcpClientRegistered(string $clientId, string $registration, AuditOrigin $origin): void
+    {
+        // Acteur forcé à `console` pour une commande lancée à la main, comme
+        // userCreated() : hors requête, le jeton n'existe pas. Pour une
+        // requête, `null` laisse record() lire le jeton.
+        $this->record(
+            'mcp-client-registered',
+            'MCP client registered.',
+            ['clientId' => $clientId, 'registration' => $registration],
+            AuditOrigin::Console === $origin ? self::CONSOLE : null,
+        );
+    }
+
+    public function mcpClientRevised(string $clientId, int $redirectUriCount, int $addedRedirectCount, int $removedRedirectCount): void
+    {
+        $this->record('mcp-client-revised', 'MCP client revised.', [
+            'clientId' => $clientId,
+            'redirectUriCount' => $redirectUriCount,
+            'addedRedirectCount' => $addedRedirectCount,
+            'removedRedirectCount' => $removedRedirectCount,
+        ]);
+    }
+
+    public function mcpClientRemoved(string $clientId, string $registration, int $cutConnections): void
+    {
+        $this->record('mcp-client-removed', 'MCP client removed.', [
+            'clientId' => $clientId,
+            'registration' => $registration,
+            'cutConnections' => $cutConnections,
+        ]);
+    }
+
     /**
      * Un compte se désigne par son UUID seul (issue #363) : ni son adresse
      * e-mail, ni son identifiant de connexion, qui pour un invité en est
@@ -201,6 +332,22 @@ final readonly class SecurityAuditLogger implements SecurityAuditLoggerInterface
     private function account(AccountReference $user): array
     {
         return ['userId' => $user->accountId()];
+    }
+
+    /**
+     * Le sujet de tout événement d'une connexion MCP (#647, #648, #649) : le
+     * compte, la connexion, le client par son identifiant public — dans cet
+     * ordre, le même pour chacun ; l'appelant y ajoute sa cause ou son outil.
+     *
+     * @return array{userId: string, connectionId: string, clientId: string}
+     */
+    private function connection(McpConnectionReference $connection): array
+    {
+        return [
+            ...$this->account($connection),
+            'connectionId' => $connection->connectionId()->toRfc4122(),
+            'clientId' => $connection->clientId(),
+        ];
     }
 
     /**
@@ -251,7 +398,7 @@ final readonly class SecurityAuditLogger implements SecurityAuditLoggerInterface
     }
 
     /**
-     * @param array<string, bool|string|null> $subject ce que l'événement vise, clés choisies par l'appelant
+     * @param array<string, bool|int|string|null> $subject ce que l'événement vise, clés choisies par l'appelant
      * @param string|null                     $actor   acteur imposé par l'appelant (`system` pour une
      *                                                 commande planifiée, `console` pour une commande
      *                                                 lancée à la main) ; sinon lu dans le jeton de sécurité de

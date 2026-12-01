@@ -11,7 +11,8 @@
     "anonymousCv": "CV sans identité",
     "assistant": "Assistant",
     "career": "Parcours",
-    "lessonsLearned": "Retours d'expérience"
+    "lessonsLearned": "Retours d'expérience",
+    "mcpConnections": "Mes connexions MCP"
   },
   "common": {
     "downloadCv": "Télécharger mon CV",
@@ -32,7 +33,7 @@
     "connectAssistantLink": "Brancher votre assistant",
     "footerNavigation": "Navigation du pied de page",
     "administration": "Administration",
-    "opensInNewTab": "(nouvelle fenêtre)",
+    "opensInNewTab": "(s'ouvre dans un nouvel onglet)",
     "copy": "Copier",
     "copied": "Copié dans le presse-papiers.",
     "copyFailed": "La copie a échoué : sélectionnez le texte pour le copier à la main.",
@@ -42,14 +43,28 @@
     "instantAccessError": "L'accès n'a pas pu être obtenu. Réessayez plus tard.",
     "baseAccessBadge": "Accès de base",
     "endBaseAccess": "Terminer cet accès",
-    "accountMenu": "Menu du compte"
+    "accountMenu": "Menu du compte",
+    "myAccount": "Mon compte",
+    "accessRefused": "Le serveur refuse cette demande à votre session : votre compte n'a peut-être pas, ou plus, l'accès de confiance, ou la session doit être rouverte. Changez de compte, ou reconnectez-vous au même, pour continuer.",
+    "earlierSaveRefused": "Un enregistrement précédent a été refusé par le serveur : votre compte n'a peut-être pas, ou plus, l'accès de confiance, ou la session doit être rouverte. Changez de compte, ou reconnectez-vous au même, pour continuer.",
+    "switchAccount": "Changer de compte"
   },
   "admin": {
     "heading": "Administration",
     "navigation": "Navigation d'administration",
+    "notLoaded": "Contenu non chargé : voyez le message en haut de la page.",
+    "sessionEnded": {
+      "message": "Votre session a pris fin : ce que vous avez saisi est toujours là, mais l'enregistrement est refusé tant que vous n'êtes pas reconnecté.",
+      "signInAgain": "Se reconnecter",
+      "restored": "Session rétablie, vous pouvez enregistrer."
+    },
     "contentNavigation": "Navigation du contenu",
     "comingSoon": "Cette section sera bientôt disponible.",
     "localeLabel": "Langue",
+    "entryLock": {
+      "editing": "La langue d'une entrée existante ne peut pas être modifiée.",
+      "proposal": "Verrouillé par la proposition de traduction en cours ; « Annuler » la retire et vide le formulaire."
+    },
     "nav": {
       "content": "Contenu",
       "technologies": "Technologies",
@@ -60,7 +75,9 @@
       "incidents": "Incidents",
       "anonymousCv": "CV sans identité",
       "caseStudies": "Études de cas",
-      "watch": "Veille"
+      "watch": "Veille",
+      "mcpClients": "Clients MCP",
+      "mcpConnections": "Connexions MCP"
     },
     "order": {
       "moveHandle": "Déplacer : {label}",
@@ -148,7 +165,9 @@
         "meEyebrowLabel": "Titre de section « À propos de moi »",
         "technicalSubtitleLabel": "Sous-titre « Techniquement »",
         "personalSubtitleLabel": "Sous-titre « Humainement »",
-        "hobbiesSubtitleLabel": "Sous-titre « En dehors du travail »"
+        "hobbiesSubtitleLabel": "Sous-titre « En dehors du travail »",
+        "proposalLockedHelp": "Verrouillé par la proposition de traduction affichée : enregistrez-la, ou « Abandonner » pour la retirer.",
+        "proposalDiscard": "Abandonner"
       },
       "siteCard": {
         "listTitle": "Cartes « À propos de ce site »",
@@ -379,6 +398,8 @@
     "translation": {
       "proposeVersion": "Proposer la version {locale}",
       "inProgress": "Traduction en cours…",
+      "expiredCallPending": "La traduction précédente, abandonnée, se termine côté serveur : ce bouton revient dès sa réponse, qui ne change rien au formulaire.",
+      "proseReadonly": "Traduction en cours : les champs de texte sont en lecture seule jusqu'à la réponse, qui peut ouvrir une proposition dans la langue cible ; rien n'est enregistré.",
       "proposalNotice": "Proposition générée par IA à partir de la version {locale} : relisez et corrigez avant d'enregistrer. Rien n'est enregistré tant que vous ne cliquez pas sur Enregistrer.",
       "errors": {
         "validation": "Le contenu à traduire est invalide (champ vide ou trop long).",
@@ -430,6 +451,87 @@
         "loading": "Chargement des vulnérabilités…",
         "loadError": "Le chargement des vulnérabilités a échoué. Réessayez plus tard."
       }
+    },
+    "mcpClients": {
+      "create": "Pré-enregistrer un client MCP",
+      "edit": "Modifier le client MCP",
+      "listTitle": "Clients MCP",
+      "caption": "Les clients MCP, pré-enregistrés ou déclarés, avec leurs connexions actives",
+      "save": "Enregistrer",
+      "cancel": "Annuler",
+      "clientIdLabel": "Identifiant du client",
+      "clientIdImmutableHelp": "Non modifiable : c'est lui que nomment les connexions et les consentements. Pour un autre identifiant, supprimez ce client et enregistrez-en un nouveau.",
+      "nameLabel": "Nom affiché",
+      "redirectUrisLabel": "Redirections autorisées, une par ligne",
+      "pendingReadonly": "Opération en cours : les champs restent en lecture seule jusqu'à la réponse du serveur.",
+      "columns": {
+        "clientId": "Identifiant",
+        "name": "Nom",
+        "registration": "Mode",
+        "redirectUris": "Redirections",
+        "activeConnections": "Connexions actives",
+        "actions": "Actions"
+      },
+      "registrations": {
+        "preregistered": "Pré-enregistré",
+        "cimd": "Déclaré (CIMD)"
+      },
+      "shadowsVerifiedDomain": "Masque un domaine vérifié : ce client ne se modifie plus, supprimez-le pour que le document du domaine fasse foi.",
+      "editAction": "Modifier",
+      "deleteAction": "Supprimer",
+      "removalWarning": "Supprimer un client coupe toutes ses connexions : leurs jetons n'ouvrent plus rien, et elles disparaissent de « Mes connexions MCP » de leur personne.",
+      "cimdNote": "Un client CIMD supprimé revient à la prochaine autorisation tant que son domaine reste autorisé. Ses redirections viennent de son document : elles ne se modifient pas ici.",
+      "confirmRemove": "Supprimer le client {name}, qui n'a aucune connexion active ? | Supprimer le client {name} et couper sa connexion active ? | Supprimer le client {name} et couper ses {count} connexions actives ?",
+      "empty": "Aucun client MCP enregistré.",
+      "loading": "Chargement des clients MCP…",
+      "loadError": "Le chargement des clients MCP a échoué. Réessayez plus tard.",
+      "outcome": {
+        "registered": "Client MCP pré-enregistré.",
+        "revised": "Client MCP modifié.",
+        "removed": "Client MCP supprimé."
+      },
+      "backToCreation": "Le formulaire est revenu au pré-enregistrement d'un nouveau client MCP.",
+      "fieldErrors": {
+        "clientIdRequired": "Saisissez l'identifiant du client.",
+        "nameRequired": "Saisissez le nom du client.",
+        "redirectUrisRequired": "Saisissez au moins une adresse de redirection, une par ligne."
+      },
+      "errors": {
+        "not-found": "Ce client n'existe plus : il a été supprimé depuis la lecture de la liste.",
+        "client-id-taken": "Cet identifiant est déjà celui d'un autre client.",
+        "declared-by-document": "Ce client est déclaré par son document de métadonnées : il ne se modifie pas ici, il se supprime seulement.",
+        "id-of-verified-domain": "Ce client masque un domaine vérifié : il ne se modifie pas, il se supprime.",
+        "validation": "Le serveur a refusé la saisie :",
+        "unknown": "Une erreur est survenue. Réessayez plus tard."
+      }
+    },
+    "mcpConnections": {
+      "listTitle": "Connexions MCP",
+      "terminatedBound": "Les connexions terminées affichées sont les 200 plus récentes.",
+      "loading": "Chargement des connexions MCP…",
+      "loadError": "Le chargement des connexions MCP a échoué. Réessayez plus tard.",
+      "empty": "Aucune connexion MCP.",
+      "caption": "Les connexions MCP de tous les comptes, avec leur client, leurs dates, leur état et leur cause",
+      "columns": {
+        "account": "Compte",
+        "client": "Client",
+        "grantedAt": "Accordée le",
+        "lastUsedAt": "Dernier usage",
+        "expiresAt": "Échéance",
+        "state": "État",
+        "cause": "Cause"
+      },
+      "states": {
+        "active": "Active",
+        "expired": "Échue",
+        "revoked": "Révoquée"
+      },
+      "revokedOn": "Révoquée le",
+      "plannedExpiry": "Échéance prévue",
+      "noCause": "Sans cause",
+      "causes": {
+        "person": "Révoquée par la personne"
+      }
     }
   },
   "forbidden": {
@@ -471,7 +573,9 @@
     "invalidCredentials": "Nom d'utilisateur ou mot de passe incorrect.",
     "rateLimited": "Trop de tentatives de connexion. Réessayez dans quelques minutes.",
     "rateLimitedIn": "Trop de tentatives de connexion. Réessayez dans {minutes} minute. | Trop de tentatives de connexion. Réessayez dans {minutes} minutes.",
-    "genericError": "Une erreur est survenue, veuillez réessayer."
+    "genericError": "Une erreur est survenue, veuillez réessayer.",
+    "reauthNotice": "Confirmez votre identité ou connectez-vous avec un autre compte : vous reviendrez ensuite à la page que vous quittiez.",
+    "sessionEnded": "Votre session a pris fin, reconnectez-vous."
   },
   "contact": {
     "eyebrow": "Contact",
@@ -624,6 +728,10 @@
       "title": "Brancher votre assistant",
       "description": "Ajoutez le serveur MCP du site à Claude, ChatGPT, Cursor ou PhpStorm : son URL, la configuration de chaque client, ce qu'il sert et ce qu'il ne sert jamais."
     },
+    "oauthConsent": {
+      "title": "Autoriser une connexion MCP",
+      "description": "Autoriser ou refuser la connexion d'un assistant au serveur MCP du site."
+    },
     "adminAnonymousCv": {
       "title": "Administration — CV sans identité",
       "description": "Gestion des sections du CV sans identité (palier de base)."
@@ -639,6 +747,18 @@
     "adminWatch": {
       "title": "Administration — Veille",
       "description": "Gestion des produits dont le cycle de vie est suivi."
+    },
+    "adminMcpClients": {
+      "title": "Administration — Clients MCP",
+      "description": "Gestion des clients MCP, pré-enregistrés ou déclarés, autorisés à se connecter au serveur MCP."
+    },
+    "adminMcpConnections": {
+      "title": "Administration — Connexions MCP",
+      "description": "Consultation des connexions MCP de tous les comptes, avec leur client, leurs dates, leur état et leur cause."
+    },
+    "mcpConnections": {
+      "title": "Mes connexions MCP",
+      "description": "Les assistants branchés à votre compte : consultez-les et révoquez celles que vous ne voulez plus."
     }
   },
   "contributions": {
@@ -770,7 +890,6 @@
     "reset": "Nouvelle conversation",
     "errors": {
       "unauthenticated": "Votre session a expiré.",
-      "forbidden": "Votre session ne permet plus d'utiliser l'assistant. Reconnectez-vous.",
       "relogin": "Se reconnecter",
       "validation": "La conversation n'a pas pu être envoyée. Réessayez.",
       "tooLarge": "La conversation est trop longue : commencez-en une nouvelle.",
@@ -780,5 +899,105 @@
       "network": "La connexion a été interrompue. Réessayez.",
       "unknown": "Une erreur inattendue est survenue. Réessayez."
     }
+  },
+  "oauthConsent": {
+    "title": "Autoriser une connexion MCP",
+    "intro": "Un client MCP demande à se connecter au serveur MCP de ce site en votre nom. Vérifiez la demande avant de décider.",
+    "loading": "Chargement de la demande…",
+    "submitting": "Transmission de votre décision…",
+    "account": {
+      "heading": "Le compte",
+      "grantingAs": "Vous accordez cet accès en tant que {username}"
+    },
+    "client": {
+      "heading": "Le client",
+      "domainLabel": "Domaine vérifié",
+      "domainNotice": "Ce site a lu la déclaration de ce client à cette adresse, sur ce domaine : c'est la seule information vérifiée.",
+      "documentLabel": "Adresse de la déclaration",
+      "declaredNameLabel": "Nom déclaré",
+      "declaredNameNotice": "Le nom que ce client se donne lui-même. Ce site ne l'a pas vérifié : fiez-vous au domaine.",
+      "nameLabel": "Nom du client",
+      "nameNotice": "Le nom sous lequel l'administrateur du site a enregistré ce client.",
+      "registrationLabel": "Enregistrement",
+      "registration": {
+        "preregistered": "Client enregistré à l'avance par l'administrateur du site.",
+        "cimd": "Déclaré par le client, dans un document publié sur son domaine."
+      },
+      "redirectLabel": "Retour après votre décision",
+      "redirectNotice": "La page vous renverra vers cet hôte, que vous autorisiez ou non la connexion."
+    },
+    "access": {
+      "heading": "Ce que cette connexion ouvrira",
+      "corpus": "Le corpus nominatif : le parcours professionnel, identité et employeurs compris, en lecture seule.",
+      "provider": "Ce contenu partira vers le fournisseur d'IA de ce client, qui le traitera selon ses propres conditions."
+    },
+    "approve": "Autoriser",
+    "deny": "Refuser",
+    "errors": {
+      "invalid": "Cette demande de connexion est invalide ou a expiré. Recommencez depuis votre assistant.",
+      "sessionEnded": "Votre session a expiré.",
+      "relogin": "Se reconnecter",
+      "reauthenticationRequired": "Pour autoriser cette connexion, reconnectez-vous : votre connexion au site date de plus de dix minutes. Vous reviendrez ensuite à cette même demande.",
+      "reauthenticate": "Me reconnecter pour autoriser",
+      "accountChanged": "Le compte connecté a changé depuis l'affichage de cette demande (par exemple dans un autre onglet) : rien n'a été transmis. Relisez la demande pour voir le compte actuel, puis décidez.",
+      "reload": "Relire la demande",
+      "unsafeRedirect": "L'adresse de retour reçue n'est pas une adresse web de l'hôte annoncé : la page ne l'a pas suivie.",
+      "malformedDecision": "La page n'a pas pu transmettre votre décision. Recommencez depuis votre assistant.",
+      "temporarilyUnavailable": "Le serveur ne peut pas traiter cette demande pour le moment : rien n'a été transmis. Réessayez dans quelques minutes.",
+      "temporarilyUnavailableIn": "Le serveur ne peut pas traiter cette demande pour le moment : rien n'a été transmis. Réessayez dans {minutes} minute. | Le serveur ne peut pas traiter cette demande pour le moment : rien n'a été transmis. Réessayez dans {minutes} minutes.",
+      "retry": "Réessayer",
+      "unknown": "Une erreur inattendue est survenue. Réessayez."
+    }
+  },
+  "mcpConnections": {
+    "title": "Mes connexions MCP",
+    "intro": "Les assistants que vous avez autorisés à lire votre corpus nominatif. Révoquer une connexion la coupe dès la prochaine requête de l'assistant ; pour la rétablir, il faudra l'autoriser de nouveau.",
+    "loading": "Chargement de vos connexions…",
+    "revoking": "Révocation en cours…",
+    "caption": "Vos connexions MCP, avec leur état",
+    "columns": {
+      "client": "Assistant",
+      "grantedAt": "Accordée le",
+      "lastUsedAt": "Dernier usage",
+      "expiresAt": "Échéance",
+      "state": "État",
+      "actions": "Actions"
+    },
+    "terminatedTruncated": "L'historique est limité : seules les dernières connexions terminées sont affichées.",
+    "neverCompleted": "Jamais aboutie",
+    "notRenewedYet": "Pas encore renouvelée",
+    "noExpiry": "Sans échéance",
+    "states": {
+      "active": "Active",
+      "expired": "Échue"
+    },
+    "revokedAt": "le {date}",
+    "causes": {
+      "person": "Révoquée par vous",
+      "client": "Révoquée par le client",
+      "refreshTokenReuse": "Coupée par sécurité : jeton de rafraîchissement réutilisé",
+      "codeReplay": "Coupée par sécurité : code d'autorisation rejoué",
+      "superseded": "Remplacée par une connexion plus récente",
+      "expired": "Échue",
+      "passwordChanged": "Coupée au changement de mot de passe",
+      "trustedTierWithdrawn": "Coupée : le palier de confiance a été retiré",
+      "clientRemoved": "Coupée : le client a été supprimé",
+      "unknown": "Révoquée (cause non reconnue)"
+    },
+    "revoke": "Révoquer",
+    "revokeAria": "Révoquer la connexion de {client}, accordée le {date}",
+    "confirm": "Révoquer la connexion de « {client} », accordée le {date} ? Elle cessera de fonctionner dès la prochaine requête de l'assistant.",
+    "outcome": {
+      "revoked": "La connexion a été révoquée. Elle cesse de fonctionner dès la prochaine requête de l'assistant.",
+      "alreadyGone": "Cette connexion était déjà terminée : rien à révoquer. La liste a été actualisée."
+    },
+    "errors": {
+      "load": "Vos connexions n'ont pas pu être chargées.",
+      "retry": "Réessayer",
+      "revoke": "La connexion n'a pas pu être révoquée. Réessayez plus tard.",
+      "sessionEnded": "Votre session a pris fin.",
+      "signInAgain": "Se reconnecter"
+    },
+    "empty": "Aucune connexion pour l'instant : aucun assistant n'est branché à votre compte."
   }
 }

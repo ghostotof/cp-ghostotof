@@ -5,7 +5,11 @@ import { nextTick } from 'vue'
 import AdminLayout from '../../../src/presentation/layout/AdminLayout.vue'
 import { createAppI18n } from '../../../src/presentation/i18n'
 import { CV_REPOSITORY } from '../../../src/application/cv/useCvDownload'
+import { AUTH_REPOSITORY } from '../../../src/application/auth/useAuth'
+import type { AuthRepository } from '../../../src/domain/auth/repositories/AuthRepository'
+import { sessionFor } from '../../support/authSession'
 import type { CvRepository } from '../../../src/domain/cv/repositories/CvRepository'
+import fr from '../../../src/infrastructure/i18n/locales/fr.json'
 
 const StubPage = { template: '<div />' }
 
@@ -27,6 +31,9 @@ function createTestRouter(): Router {
       { path: '/:locale(fr|en)/admin/case-studies', name: 'admin-case-studies', component: StubPage },
       { path: '/:locale(fr|en)/admin/watch', name: 'admin-watch', component: StubPage },
       { path: '/:locale(fr|en)/admin/users', name: 'admin-users', component: StubPage },
+      // Le backoffice MCP (#652) : mêmes chemins que les routes de l'application (`mcp/clients`, `mcp/connections`).
+      { path: '/:locale(fr|en)/admin/mcp/clients', name: 'admin-mcp-clients', component: StubPage },
+      { path: '/:locale(fr|en)/admin/mcp/connections', name: 'admin-mcp-connections', component: StubPage },
     ],
   })
 }
@@ -38,6 +45,14 @@ function createStubCvRepository(overrides: Partial<CvRepository> = {}): CvReposi
   }
 }
 
+/** Le bandeau de fin de session (#650, S2) relit la session au retour sur l'onglet : il a besoin du dépôt d'authentification. */
+const authRepository: AuthRepository = {
+  login: async () => ({ username: 'super', roles: ['ROLE_SUPER', 'ROLE_USER'] }),
+  logout: async () => undefined,
+  hasWriteToken: () => true,
+  me: async () => sessionFor(null),
+}
+
 async function mountLayout(initialPath: string, cvRepository: CvRepository = createStubCvRepository()) {
   const router = createTestRouter()
   await router.push(initialPath)
@@ -45,7 +60,7 @@ async function mountLayout(initialPath: string, cvRepository: CvRepository = cre
 
   const wrapper = mount(AdminLayout, {
     attachTo: document.body,
-    global: { plugins: [router, createAppI18n()], provide: { [CV_REPOSITORY as symbol]: cvRepository } },
+    global: { plugins: [router, createAppI18n()], provide: { [CV_REPOSITORY as symbol]: cvRepository, [AUTH_REPOSITORY as symbol]: authRepository } },
   })
   await wrapper.vm.$nextTick()
 
@@ -68,7 +83,7 @@ describe('AdminLayout', () => {
     const wrapper = await mountLayout('/fr/admin/technologies')
 
     const toggle = contentToggle(wrapper)
-    expect(toggle.text()).toBe('Contenu')
+    expect(toggle.text()).toBe(fr.admin.nav.content)
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect(wrapper.findAll('.dropdown-item')).toHaveLength(0)
 
@@ -83,14 +98,14 @@ describe('AdminLayout', () => {
     expect(contentToggle(wrapper).attributes('aria-expanded')).toBe('true')
     const items = wrapper.findAll('.dropdown-item')
     expect(items.map((item) => item.text())).toEqual([
-      'Technologies',
-      'À propos',
-      'Qualité',
-      'Contributions',
-      'Incidents',
-      'CV sans identité',
-      'Études de cas',
-      'Veille',
+      fr.admin.nav.technologies,
+      fr.admin.nav.about,
+      fr.admin.nav.quality,
+      fr.admin.nav.contributions,
+      fr.admin.nav.incidents,
+      fr.admin.nav.anonymousCv,
+      fr.admin.nav.caseStudies,
+      fr.admin.nav.watch,
     ])
 
     wrapper.unmount()
@@ -140,7 +155,7 @@ describe('AdminLayout', () => {
     expect(contentToggle(wrapper).classes()).toContain('btn-gradient')
 
     await contentToggle(wrapper).trigger('click')
-    const active = wrapper.findAll('.dropdown-item').find((item) => item.text() === 'Qualité')
+    const active = wrapper.findAll('.dropdown-item').find((item) => item.text() === fr.admin.nav.quality)
     expect(active?.attributes('aria-current')).toBe('page')
 
     wrapper.unmount()
@@ -150,11 +165,63 @@ describe('AdminLayout', () => {
     const wrapper = await mountLayout('/fr/admin/users')
 
     const usersTab = wrapper.get('a[aria-current="page"]')
-    expect(usersTab.text()).toBe('Utilisateurs')
+    expect(usersTab.text()).toBe(fr.admin.nav.users)
     expect(contentToggle(wrapper).classes()).not.toContain('btn-gradient')
     expect(contentToggle(wrapper).classes()).toContain('btn-outline-light')
 
     wrapper.unmount()
+  })
+
+  /**
+   * Le backoffice MCP (#652, spec 0007) : deux onglets de 1er niveau à côté de « Utilisateurs », sur le même motif
+   * (`btn-gradient` et `aria-current="page"` sur la route courante, `btn-outline-light` sinon). Ils ne vont pas dans le
+   * menu « Contenu » : ni l'un ni l'autre n'édite un contenu publié.
+   */
+  describe('backoffice MCP', () => {
+    /** Les onglets de 1er niveau : les liens enfants directs de la navigation (le menu « Contenu » est fermé). */
+    function topLevelLinks(wrapper: Awaited<ReturnType<typeof mountLayout>>) {
+      return wrapper.findAll('nav > a')
+    }
+
+    it('« Clients MCP » et « Connexions MCP » suivent « Utilisateurs », chacun vers sa route', async () => {
+      const wrapper = await mountLayout('/fr/admin/technologies')
+
+      const links = topLevelLinks(wrapper)
+      expect(links.map((link) => link.text())).toEqual([
+        fr.admin.nav.users,
+        fr.admin.nav.mcpClients,
+        fr.admin.nav.mcpConnections,
+      ])
+      expect(links.map((link) => link.attributes('href'))).toEqual([
+        '/fr/admin/users',
+        '/fr/admin/mcp/clients',
+        '/fr/admin/mcp/connections',
+      ])
+
+      wrapper.unmount()
+    })
+
+    it.each([
+      { path: '/fr/admin/mcp/clients', current: fr.admin.nav.mcpClients },
+      { path: '/fr/admin/mcp/connections', current: fr.admin.nav.mcpConnections },
+    ])('sur $path : seul son onglet est courant et actif', async ({ path, current }) => {
+      const wrapper = await mountLayout(path)
+
+      // Un seul lien courant dans toute la navigation, et c'est celui de la route.
+      const currentLinks = wrapper.findAll('a[aria-current="page"]')
+      expect(currentLinks).toHaveLength(1)
+      expect(currentLinks[0]?.text()).toBe(current)
+
+      // Le style actif suit le même lien ; les autres onglets, et « Contenu », restent au style de repos.
+      for (const link of topLevelLinks(wrapper)) {
+        const isCurrent = link.text() === current
+        expect(link.classes()).toContain(isCurrent ? 'btn-gradient' : 'btn-outline-light')
+        expect(link.classes()).not.toContain(isCurrent ? 'btn-outline-light' : 'btn-gradient')
+      }
+      expect(contentToggle(wrapper).classes()).toContain('btn-outline-light')
+
+      wrapper.unmount()
+    })
   })
 
   /**
@@ -166,7 +233,7 @@ describe('AdminLayout', () => {
    */
   describe('téléchargement du CV (ROLE_SUPER)', () => {
     function downloadButton(wrapper: Awaited<ReturnType<typeof mountLayout>>) {
-      return wrapper.findAll('nav button').find((button) => button.text().includes('Télécharger mon CV'))
+      return wrapper.findAll('nav button').find((button) => button.text().includes(fr.common.downloadCv))
     }
 
     it("propose « Télécharger mon CV » dans la navigation d'administration", async () => {
@@ -200,7 +267,7 @@ describe('AdminLayout', () => {
       await downloadButton(wrapper)?.trigger('click')
       await nextTick()
 
-      expect(wrapper.get('[role="alert"]').text()).toBe('Le téléchargement du CV a échoué. Réessayez plus tard.')
+      expect(wrapper.get('[role="alert"]').text()).toBe(fr.common.downloadCvError)
 
       wrapper.unmount()
     })
@@ -211,8 +278,8 @@ describe('AdminLayout', () => {
 
     await contentToggle(wrapper).trigger('click')
 
-    expect(wrapper.get('nav').attributes('aria-label')).toBe('Navigation d\'administration')
-    expect(wrapper.get('.dropdown-menu').attributes('aria-label')).toBe('Navigation du contenu')
+    expect(wrapper.get('nav').attributes('aria-label')).toBe(fr.admin.navigation)
+    expect(wrapper.get('.dropdown-menu').attributes('aria-label')).toBe(fr.admin.contentNavigation)
 
     wrapper.unmount()
   })

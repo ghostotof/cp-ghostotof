@@ -19,6 +19,7 @@ paths:
   - "tools/lib/security-headers.sh"
   - "tools/smoke-login-throttling.sh"
   - "tools/tests/security-headers.test.sh"
+  - "tools/tests/audit-prod.test.sh"
   - "tools/tests/smoke-login-throttling.test.sh"
   - "tools/smoke-mcp.sh"
   - "tools/tests/smoke-mcp.test.sh"
@@ -30,13 +31,23 @@ paths:
 
 > Split out of `.claude/rules/deploiement.md` (#605), whose index lists every deployment rule. The index of every rule is at the top of `.claude/CLAUDE.md`.
 
-- **Eight nginx rate-limit zones, two different jobs.** `contact` (10 r/m), `pwsetup` (20 r/m),
+- **Nine nginx rate-limit zones, two different jobs.** `oauth` (10 r/m, burst 10, `^~ /api/oauth/`, #647), `contact` (10 r/m), `pwsetup` (20 r/m),
   `baseaccess` (20 r/m, issue #77 — each call signs an RS256 JWT), `login` (10 r/m, burst 10,
   ADR 0005 — the backstop under Symfony's `login_throttling`, which is the real ceiling) and
   `assistant` (10 r/m, burst 5, plus `limit_conn assistantconn 1` — each call is billed and each
   stream holds one of a pod's 8 php-fpm workers; the zones live in each sidecar, so an IP gets N times
   these ceilings with N backend pods) protect a *side effect* — sending mail, guessing a token,
   minting a token, guessing a password, spending money.
+  **`oauth` is one counter for the whole authorization server** (#647, ADR 0006 D6): the prefix location
+  covers `/authorize`, `/consent` (its GET and its POST) and the public `/token` and `/revoke` alike, keyed by
+  IP, per pod like every zone — no Symfony limiter behind it, it is the only ceiling tighter than
+  `publicapi`. A legitimate connection costs four or five requests (authorize, consent read then given, code
+  exchanged), then a refresh an hour; a burst of token calls from one address drains the same counter as that
+  address's consent page, accepted. The two metadata documents (`/.well-known/…`) are not under it, they stay
+  under `publicapi`. `check-backend-nginx-rate-limits.sh` probes `/api/oauth/token` (POST) then
+  `/api/oauth/authorize` (GET) **on that same counter** — the GET line with a burst of 0, since the POST
+  drained it: it proves the location covers `/authorize`, not its burst —, and mirrors the location
+  (`.claude/rules/mcp-oauth.md`).
   `mcp` (60 r/m, burst 20, #644, ADR 0006 D6) and `mcpsession` (10 r/m, burst 5) sit on the **exact**
   `location = /api/mcp`, every method (the `GET` boots Symfony too; a CORS preflight costs a token as well).
   `mcp` protects the resource like `publicapi`, at a tenth of its rate, since each request reads and rewrites a
@@ -80,8 +91,8 @@ paths:
   before #675: the third simultaneous `listen` got the 429. Accepted: hosted connectors sharing an egress IP may
   meet the bound when calls overlap — they last milliseconds, and the `mcp` zone binds first; both bounds are to
   be measured again against the real clients in phase 2. The location has its own
-  `client_max_body_size 16k` **and its own `fastcgi_pass`** (like `/api/assistant/`): through `try_files …
-  /index.php`, a `Transfer-Encoding: chunked` body was read after the internal redirect, under `~ ^/index\.php`,
+  `client_max_body_size 16k` **and its own `fastcgi_pass`** (like `/api/assistant/`): through
+  `try_files … /index.php`, a `Transfer-Encoding: chunked` body was read after the internal redirect, under `~ ^/index\.php`,
   which only has the server's 1 MB — the bound held for a `Content-Length` body only (a 480 KB session measured).
   `tools/check-backend-nginx-rate-limits.sh` probes both framings. **What the client can still make the database
   keep** (measured on 2026-10-20, dev): `InboundMessageRefusalListener` refuses batches, client responses and an
@@ -100,8 +111,8 @@ paths:
   (`Content-Length` over the bound) is rendered at find-config, before any zone: an unlimited flow of them
   costs nginx only. Its 413 is nginx's HTML page, like the server's 1 MB one. Accepted: claude.ai and ChatGPT
   connectors call from their providers' egress addresses, which their users share — fine at this site's
-  audience, revisit if phase 2's real clients get throttled. `tools/smoke-mcp.sh`, run by `smoke-test-preprod`
-  (its own `timeout-minutes: 3`), proves it on the real pod: an `initialize` on the public host (a 403 there
+  audience, revisit if phase 2's real clients get throttled. `tools/smoke-mcp.sh` is run by `smoke-test-preprod` (its
+  own `timeout-minutes: 3`). The smoke proves it on the real pod: an `initialize` on the public host (a 403 there
   means `allowed_hosts`, derived from `APP_FRONTEND_BASE_URL`, misses it), the session closed by `DELETE` (its
   status checked: a session left open stays an hour), a 16 KiB + 1 body refused in 413 with `Content-Length` then in
   `chunked` (under a fake session id: no zone of session creations, no PHP), then `GET`s without a session (they
@@ -120,8 +131,8 @@ paths:
   an empty header, `<TAB>0`, `x<0x01>y` and a UUID followed by a tab counted; a well-formed UUID and a 2026-07-28
   POST not counted (the witnesses that the zone does not count everything); a 2025-06-18 one counted. The guard
   sees nginx only, never what PHP reads: the reading chain above is why the key is an allow-list.
-  `publicapi` (600 r/m, burst 200, on
-  `location /`) protects the *resource*: without it every public read reaches PHP and Postgres as
+  The smokes' and the audit's plumbing (the library, the Basic Auth, the guards) is `.claude/rules/outillage-smoke.md`.
+  `publicapi` (600 r/m, burst 200, on `location /`) protects the *resource*: without it every public read reaches PHP and Postgres as
   often as asked. Its ceiling is deliberately far above real use — behind a mobile carrier's CGNAT
   thousands of visitors share one address, and a tight cap would cut them all off at once, which is
   the very DoS audit C7 was about. `/healthz` uses an exact-match `location =`, so kubelet probes are
@@ -174,10 +185,11 @@ paths:
   multipart: API Platform declares `json` only and already answered it with a 415 `/errors/415`, the assistant
   demands `acceptFormat: 'json'`, `login_check` is `json_login`, MCP reads JSON, `logout` and `base-access` take
   no body; no frontend call nor smoke sends one. **`application/x-www-form-urlencoded` is let through on
-  purpose** (decided on 2026-10-22, review of #686): it is not the advisory's parser, and the token endpoint of
-  phase 2's OAuth 2.1 server (ADR 0006 D3) receives it by standard (RFC 6749) — refusing it, here or with
-  `enable_post_data_reading = Off`, would break that endpoint in preprod only, since PHPUnit goes through
-  neither nginx nor the image's ini. The 415 is rendered by `@unsupported_media_type`, problem+json
+  purpose** (decided on 2026-10-22, review of #686): it is not the advisory's parser, and the token and
+  revocation endpoints of phase 2's OAuth 2.1 server (ADR 0006 D3) receive it by standard (RFC 6749, RFC 7009)
+  — refusing it here would break them in preprod only, since PHPUnit goes through neither nginx nor the
+  image's ini. Since #647 they parse the **raw body** themselves (`FormEncodedRequest`, `php://input`), never
+  `$_POST`, so `enable_post_data_reading` no longer bears on them (`.claude/rules/images-docker.md`). The 415 is rendered by `@unsupported_media_type`, problem+json
   `type: /errors/415` (API Platform's own), through `error_page 415` at `server` level. One trap only: an
   `add_header` there would drop the seven security headers (A16) — a location's own `error_page` cannot
   shadow it, the `return` happens before any location is chosen. A Symfony 415 (`text/plain` on an API
@@ -206,8 +218,8 @@ paths:
   preaccess too (measured). It would take a precontent refusal (`try_files` to a named location chosen by a
   `map`), which `= /api/mcp` and `/api/assistant/` cannot use without an internal redirect that reads the body
   under another location's bound (#644's trap). **In preprod and prod the ingress-nginx in front buffers the
-  whole body before reaching the sidecar** (issue #712): `proxy-request-buffering: "on"`, `proxy-body-size:
-  "1m"` and `allowSnippetAnnotations: false`, the controller's and the chart's defaults, are pinned in
+  whole body before reaching the sidecar** (issue #712): `proxy-request-buffering: "on"`,
+  `proxy-body-size: "1m"` and `allowSnippetAnnotations: false`, the controller's and the chart's defaults, are pinned in
   `k8s/ingress-nginx-values.yaml` — read on the cluster on 2026-10-26, read-only: the controller's ConfigMap
   set none of them, no Ingress overrode them by annotation; applied the same day by `helm upgrade` (release
   revision 3), the ConfigMap now carries both, checked read-only. `helm upgrade --reuse-values` keeps a value

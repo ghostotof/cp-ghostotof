@@ -41,6 +41,9 @@ détail des jobs.
    kubectl get ingress -A -o json | jq -r '.items[] | select(.metadata.annotations // {} | keys
      | any(test("proxy-(request-buffering|body-size)|snippet"))) | "\(.metadata.namespace)/\(.metadata.name)"'
    ```
+   Ces commandes ne lisent que le préfixe `nginx.ingress.kubernetes.io/` : vérifier aussi que le
+   contrôleur tourne avec ce préfixe (`--annotations-prefix`) et que sa ConfigMap ne porte ni
+   `server-snippet`, `http-snippet` ni `location-snippet` (voir la §2bis).
 3. **Installer cert-manager** + un `ClusterIssuer` nommé `letsencrypt` (référencé
    par l'annotation `cert-manager.io/cluster-issuer` de l'Ingress) : gère les
    certificats TLS Let's Encrypt automatiquement. Les challenges HTTP-01 passent
@@ -444,7 +447,7 @@ publier d'abord reste la règle, la garde ne fait que transformer l'oubli en un
 3. **L'identifiant de ce projet est le second secret.** Il entre dans le
    chemin des appels (`api.scaleway.ai/<projet>/v1`). Sans lui, l'API vise le
    projet par défaut de l'organisation, sur lequel la politique ne donne aucun
-   droit : réponse **403**, que le bridge 0.13.0 affiche comme « Unknown
+   droit : réponse **403**, que le bridge Scaleway affiche comme « Unknown
    error », et l'assistant répond 503. Ce n'est pas un secret au sens IAM. Il
    reste hors du dépôt public parce qu'il désigne le projet qui porte la
    facturation. Le lire dans la console (Project dashboard > Settings) ou par
@@ -576,9 +579,129 @@ défaire.
 
 ### 2bis. Basic Auth de la préprod (restriction d'accès, posée le 2026-09-12)
 
-La préprod n'est plus censée être publique : Basic Auth sur tout l'ingress
-(annotations `nginx.ingress.kubernetes.io/auth-*` dans l'overlay `preprod`
-uniquement — `prod` reste public). Choisi plutôt qu'un allowlist par IP
+La préprod n'est plus censée être publique : Basic Auth sur l'ingress
+principal (annotations `nginx.ingress.kubernetes.io/auth-*` dans l'overlay
+`preprod` uniquement — `prod` reste public). Deux objets Ingress y échappent
+volontairement, ingress-nginx appliquant ces annotations à tous les chemins
+d'un même objet : `/healthz` (`k8s/overlays/preprod/ingress-healthz.yaml`) et
+les deux documents de métadonnées OAuth de la connexion MCP,
+`/.well-known/oauth-protected-resource/api/mcp` et
+`/.well-known/oauth-authorization-server/api/oauth`
+(`k8s/base/ingress-oauth-metadata.yaml`, #647) — publics et statiques, qu'un
+client MCP lit sans savoir répondre à une Basic Auth. Un troisième objet,
+`cp-ghostotof-mcp-oauth` (`k8s/overlays/preprod/ingress-mcp-oauth.yaml`, #653),
+en sort trois chemins `Exact` appelés par un serveur : `/api/mcp`,
+`/api/oauth/token` et `/api/oauth/revoke`. `/api/oauth/authorize` et la page de
+consentement, que le navigateur de la personne ouvre, restent derrière la Basic
+Auth. La liste fermée des chemins hors Basic Auth est portée par
+`PreprodBasicAuthEscapes` (`backend/tests/Support/`, lue par `PreprodBasicAuthScopeTest`)
+et sondée par `tools/audit-prod.sh` (sections 6quater
+et 6quinquies).
+
+**Règle C1 : la préprod ne contient que du contenu publiable.** `/api/mcp`,
+hors Basic Auth, y sert sans jeton le contenu anonyme et celui du palier de base.
+Ses outils lisent le même contenu que les routes publiques du même palier
+(`#[BackedByRoute]`), et le domaine `Portfolio/*` ne porte aucun état de brouillon :
+tout contenu enregistré en préprod est servi tel quel. Conséquence exacte : un contenu
+saisi en préprod avant une release devient lisible sans Basic Auth par `/api/mcp`
+avant d'être en prod, dès sa saisie. Jamais de donnée nominative réelle en préprod,
+ni de contenu non publiable au palier de base ; le nominatif n'y est servi qu'avec
+un compte de préprod (palier de confiance, connexion OAuth).
+
+*Vérification à la release, par l'opérateur* (lecture seule, kubeconfig
+d'administrateur, terminal séparé, jamais par un agent) : aucun Ingress d'un autre
+namespace ne doit ajouter un chemin hors Basic Auth sur l'hôte de la préprod. La
+commande retient les règles dont l'hôte est vide (valable pour tous les hôtes),
+égal à l'hôte de la préprod, ou un joker qui le couvre (`*.cp-ghostotof.com`, `*`),
+et ajoute une ligne `defaultBackend` pour tout Ingress qui en déclare un (il reçoit
+tout ce qu'aucune règle ne retient). Une règle sans `http` produit quand même une ligne
+(pathType et chemin à `-`) : elle ne sert aucun chemin, mais une annotation d'hôte
+peut s'y accrocher. Colonnes : namespace, nom, classe, `auth-type` (`-` si
+l'annotation est absente), annotations `nginx.ingress.kubernetes.io/*` hors
+`auth-type`, `auth-secret` et `auth-realm` (clés seulement, sans le préfixe, triées,
+`-` si aucune : `server-snippet`, `configuration-snippet`, `use-regex`,
+`rewrite-target`… agissent sur tout l'hôte ou changent l'appariement des chemins),
+pathType, chemin.
+
+```bash
+kubectl get ingress -A -o json | jq -r '
+  "preprod.cp-ghostotof.com" as $h
+  | .items[] | . as $i
+  | ($i.metadata.annotations // {}) as $ann
+  | ($i.spec.ingressClassName // $ann["kubernetes.io/ingress.class"] // "-") as $class
+  | ($ann["nginx.ingress.kubernetes.io/auth-type"] // "-") as $auth
+  | ([$ann | keys[] | select(startswith("nginx.ingress.kubernetes.io/"))
+      | ltrimstr("nginx.ingress.kubernetes.io/")
+      | select(. != "auth-type" and . != "auth-secret" and . != "auth-realm")]
+     | sort | if length == 0 then "-" else join(",") end) as $extra
+  | [$i.metadata.namespace, $i.metadata.name, $class, $auth, $extra] as $head
+  | (if $i.spec.defaultBackend then [$head + ["defaultBackend", "-"]] else [] end)
+    + [ ($i.spec.rules // [])[]
+        | select((.host // "") == "" or .host == $h or .host == "*"
+            or ((.host | startswith("*.")) and (.host[2:] == ($h | split(".")[1:] | join(".")))))
+        | (.http.paths // [{}])[]
+        | $head + [(.pathType // "-"), (.path // "-")] ]
+  | .[] | @tsv'
+```
+
+**Limite de la commande** : elle ne lit que le préfixe `nginx.ingress.kubernetes.io/`. L'opérateur
+vérifie aussi que le contrôleur tourne avec ce préfixe (pas d'`--annotations-prefix` différent dans
+ses arguments) et que sa ConfigMap globale (`ingress-nginx-controller`) ne porte ni `server-snippet`,
+ni `http-snippet`, ni `location-snippet`, et garde `allow-snippet-annotations` à `false`.
+
+Sortie attendue, calculée hors ligne sur le rendu `kubectl kustomize k8s/overlays/preprod`
+(les quatre Ingress de l'overlay, sans cluster) : huit lignes, séparées par des tabulations
+(aucun de nos Ingress ne porte d'annotation nginx hors `auth-*`, la cinquième colonne
+est donc `-` partout).
+
+```text
+preprod	cp-ghostotof	nginx	basic	-	Prefix	/api
+preprod	cp-ghostotof	nginx	basic	-	Prefix	/
+preprod	cp-ghostotof-healthz	nginx	-	-	Exact	/healthz
+preprod	cp-ghostotof-mcp-oauth	nginx	-	-	Exact	/api/mcp
+preprod	cp-ghostotof-mcp-oauth	nginx	-	-	Exact	/api/oauth/token
+preprod	cp-ghostotof-mcp-oauth	nginx	-	-	Exact	/api/oauth/revoke
+preprod	cp-ghostotof-oauth-metadata	nginx	-	-	Exact	/.well-known/oauth-protected-resource/api/mcp
+preprod	cp-ghostotof-oauth-metadata	nginx	-	-	Exact	/.well-known/oauth-authorization-server/api/oauth
+```
+
+Les deux premières lignes sont l'Ingress du site, derrière la Basic Auth (`auth-type`
+`basic`). Les six autres, à `auth-type` `-`, sont les chemins de
+`PreprodBasicAuthEscapes` (`backend/tests/Support/PreprodBasicAuthEscapes.php`) : `/healthz`, les trois chemins `Exact` des serveurs MCP
+et les deux documents de métadonnées OAuth. **Toute ligne en plus, toute colonne
+d'annotations autre que `-` hors des lignes attendues, ou toute ligne à `auth-type` `-`
+qui n'est pas l'un de ces six chemins (`defaultBackend` compris), arrête la release** : un autre Ingress expose un chemin de l'hôte de la préprod sans
+Basic Auth. Un Ingress de cert-manager (solveur HTTP-01, hôte de la préprod) peut
+apparaître le temps d'un renouvellement : il ne vaut qu'avec un chemin
+`/.well-known/acme-challenge/<jeton>`, **sans aucune annotation** (colonne
+d'annotations à `-`), et disparaît à la fin du challenge ; toute autre ligne reste
+bloquante.
+
+Même vérification, deuxième porte (#653) : la Basic Auth ne couvre que ce qui passe par
+ingress-nginx. Un Service `NodePort` ou `LoadBalancer`, ou un `externalIPs`, ouvrirait
+`backend` (ou tout autre pod) sans passer par aucun Ingress. Aucun manifeste du dépôt n'en
+déclare (tous les Services sont `ClusterIP` par défaut) ; la commande voit aussi ce qui
+aurait été posé à la main. `hostNetwork` et `hostPort` n'ont pas besoin d'être lus : le
+label `enforce: baseline` du namespace les refuse. Un Service `ExternalName` n'ouvre rien
+(un alias DNS, sans port ni pod) : le filtre l'écarte, sauf s'il porte un `externalIPs`.
+Ce que ces deux portes ne cherchent pas, puisqu'il faut écrire dans le cluster pour le
+poser : un Service d'un **autre** namespace qui mène aux pods de la préprod (`ExternalName`
+vers un Service de `preprod`, ou Service sans sélecteur et Endpoints ou EndpointSlice posés
+à la main), publié par un Ingress d'un autre hôte ; une route Gateway API (`HTTPRoute`, si
+des CRD Gateway sont installées) ; un `kubectl port-forward`, qui n'ouvre qu'un port local
+à qui détient déjà l'accès au cluster.
+
+```bash
+kubectl get svc -n preprod -o json | jq -r '
+  .items[]
+  | select((.spec.type != "ClusterIP" and .spec.type != "ExternalName")
+      or ((.spec.externalIPs // []) | length) > 0)
+  | [.metadata.name, .spec.type, ((.spec.externalIPs // []) | join(","))] | @tsv'
+```
+
+Sortie attendue : **vide**. Toute ligne arrête la release.
+
+Basic Auth choisie plutôt qu'un allowlist par IP
 source (`whitelist-source-range`) : une IP mobile (4G/5G) vient du CGNAT de
 l'opérateur, partagée et changeante — impossible à allowlister sans soit
 laisser passer une partie du réseau de l'opérateur, soit devoir la mettre à
@@ -625,8 +748,9 @@ docker run --rm -i -v "$TMP:/w:ro" httpd:alpine \
 ```
 
 L'alphabet base64 ne contient ni `:` ni guillemet : le couple reste
-découpable par `curl -u` et par le fichier de config que construisent
-`tools/audit-prod.sh` et `tools/smoke-login-throttling.sh`.
+découpable par `curl -u` et par le fichier de config que construit
+`tools/lib/smoke-http.sh` pour `tools/audit-prod.sh` et les trois scripts de fumée
+(`smoke-login-throttling.sh`, `smoke-dead-session-cookie.sh`, `smoke-mcp.sh`).
 
 #### Première installation
 
@@ -649,7 +773,8 @@ configuration nginx dès qu'il change.
 
 **Secret GitHub Actions associé** (créé côté GitHub, jamais dans ce dépôt) :
 les jobs `audit-preprod` (`tools/audit-prod.sh`) et `smoke-test-preprod`
-(`tools/smoke-login-throttling.sh`) interrogent la préprod — sans
+(`tools/smoke-login-throttling.sh`, `tools/smoke-dead-session-cookie.sh`,
+`tools/smoke-mcp.sh`) interrogent la préprod — sans
 identifiants, l'audit ne recevrait que des 401 et prendrait chacun pour une
 fuite. `PREPROD_BASIC_AUTH` porte les mêmes identifiants que le htpasswd
 ci-dessus, au format `utilisateur:mot_de_passe` (celui que `curl -u` attend,
@@ -806,12 +931,14 @@ secrets Scaleway doivent avoir été publiés avant le push de la branche (§2,
    d'un bloc à la fin. Un affichage d'un bloc signale un tampon resté actif
    quelque part (sidecar ou ingress).
 
-4. **Le journal `ai_usage` l'a comptée**, sans aucun contenu :
+4. **Le journal `ai_usage` l'a comptée**, sans aucun contenu (depuis la racine du dépôt ;
+   la projection garde les lignes `{"unparsed": …}` que le script rend pour tout ce qui n'est
+   pas un enregistrement, une trace de dernier recours ou un morceau coupé par exemple) :
 
    ```bash
    kubectl -n preprod logs deploy/backend -c php-fpm --since=10m \
-     | grep '"channel":"ai_usage"' \
-     | jq -c '.context'
+     | tools/logs-select.sh '.channel == "ai_usage"' \
+     | jq -c 'if has("unparsed") then . else .context end'
    # attendu : {"outcome":"done","messageCount":1,"durationMs":…,"promptTokens":…,"completionTokens":…}
    ```
 
@@ -871,6 +998,14 @@ relancer. Seul le worker vérifie ; l'API ne décode jamais. Accepter l'ancienne
 le temps d'une rotation éviterait cette perte : non fait, à reprendre si les rotations deviennent
 fréquentes. Garder des secrets distincts en préprod et en prod, sans quoi un message capturé dans
 l'une serait accepté par l'autre.
+
+**Connexions MCP** (#647) : la clé qui chiffre les codes d'autorisation et les jetons de
+rafraîchissement du serveur d'autorisation OAuth est dérivée du secret
+(`cp-ghostotof/oauth-encryption/v1`). Une rotation rend illisibles les codes en cours (10 minutes)
+et **tous les jetons de rafraîchissement remis** (30 jours) : chaque client MCP connecté devra se
+reconnecter une fois son jeton d'accès expiré (1 heure au plus), ce qui ouvre une nouvelle
+connexion. Les anciennes restent en base, sans jeton de rafraîchissement utilisable, jusqu'à leur
+expiration ou leur révocation (#649, #650). À annoncer avec la rotation.
 
 ### Cas du `KEY_CONTEXT` des enveloppes Messenger
 
@@ -941,7 +1076,7 @@ kubectl -n "${NS:?preprod ou prod}" exec deploy/backend -c php-fpm -- \
   avant de retirer le garde-fou.
 - **Le `userId` d'une invitation n'apparaît qu'en `-vv`** (dans le corps brut, pour une invitation
   sans génération qui ne se décode pas) : c'est la seule raison de passer `-vv` dans la procédure
-  de `.claude/rules/security-user.md`.
+  de `.claude/rules/security-user-invitation.md`.
 - `deploy/backend -c php-fpm` : le conteneur a l'image, les Secrets et le cache système de la
   release qui sert ; la commande y tourne à côté de php-fpm, sans rien écrire en base.
 
@@ -1810,6 +1945,24 @@ Points qui portent la sécurité de l'ensemble, à ne pas défaire :
   ni même Xdebug (l'image de prod ne l'embarque pas). Vérifiable :
   `kubectl kustomize k8s/overlays/prod | grep -ic xdebug` doit répondre `0`.
 
+- **Hors Basic Auth sur trois chemins** (#653). `/api/mcp`, `/api/oauth/token` et
+  `/api/oauth/revoke` sortent de la Basic Auth (§2bis) : la Basic Auth ne protège
+  plus Xdebug sur ces chemins, et deux portes seulement restent fermées devant lui.
+  La première : `XDEBUG_MODE` vient du Secret `backend-xdebug-trigger`, monté
+  `optional` (`k8s/overlays/preprod/backend-xdebug.yaml`) ; sans ce Secret, ou avec
+  une valeur de moins de 32 caractères, le mode reste `off` et rien n'est profilé.
+  La seconde : le déclencheur, valeur exacte du secret (`xdebug.trigger_value`).
+  Quiconque détient le déclencheur peut donc profiler ces trois chemins sans
+  passer par la Basic Auth. `sizeLimit: 256Mi` (volume `xdebug-profiler`) **n'est
+  pas une protection** : c'est le plafond au-delà duquel le kubelet évince le pod.
+  Remplir le volume de profils (une requête déclenchée en boucle) évince donc le pod
+  `backend` : un déni de service de la préprod pour qui détient le déclencheur. Le
+  manifeste n'est pas modifié. Xdebug 3.5 lit le déclencheur dans un **cookie**, un
+  paramètre GET/POST ou une variable d'environnement, **jamais dans un en-tête HTTP**
+  (`docker/php/xdebug.preprod.ini`). Un déclencheur passé en query string est
+  journalisé par ingress-nginx dans ses journaux d'accès, désormais aussi sur ces
+  chemins publics : utiliser le cookie, jamais la query string.
+
 ### Créer le secret de déclenchement
 
 > **⚠ Terminal séparé, jamais dans une session d'agent** — mêmes règles qu'au
@@ -2038,12 +2191,14 @@ passe tapé dans le mauvais champ. `login-failed` et `login-throttled` portent s
 `userFingerprint` (HMAC sous une clé dérivée d'`APP_SECRET`, insensible à la casse comme le compteur de
 `login_throttling`), et ne désignent le compte (`userId`) que s'il existe et a été chargé :
 pas de `userId` pour un identifiant inconnu, ni **jamais** pour `login-throttled` (refusé
-avant tout chargement). Pour relier un refus aux échecs qui l'ont causé, filtrer sur l'empreinte :
+avant tout chargement). Pour relier un refus aux échecs qui l'ont causé, filtrer sur l'empreinte
+(depuis la racine du dépôt ; une ligne `unparsed` — trace de dernier recours, morceau coupé — sort
+telle quelle, sur une seule colonne, au lieu d'une rangée vide) :
 
 ```bash
 kubectl -n preprod logs deploy/backend -c php-fpm --tail=2000 \
-  | grep '"channel":"security_audit"' \
-  | jq -r 'select(.context.userFingerprint == "<empreinte>") | [.datetime, .context.event, .context.userId // "-", .context.ip] | @tsv'
+  | tools/logs-select.sh '.channel == "security_audit" and .context.userFingerprint == "<empreinte>"' \
+  | jq -r 'if has("unparsed") then ["unparsed", .unparsed] else [.datetime, .context.event, .context.userId // "-", .context.ip] end | @tsv'
 ```
 
 Une rotation d'`APP_SECRET` (procédure : § Rotation / mise à jour d'un Secret, cas
@@ -2053,12 +2208,12 @@ peut porter l'empreinte d'une saisie jamais vue : rien ne s'y relie, lire alors 
 même `ip`. L'empreinte est courte exprès (6 caractères hexadécimaux, 24 bits) : deux saisies
 différentes peuvent coïncider, c'est un indice à IP et fenêtre fixées, pas une preuve entre IP.
 
-Lecture sur un pod, canal d'audit seulement, une ligne lisible par événement :
+Lecture sur un pod (depuis la racine du dépôt), canal d'audit seulement, une ligne lisible par événement :
 
 ```bash
 kubectl -n preprod logs deploy/backend -c php-fpm --tail=500 \
-  | grep '"channel":"security_audit"' \
-  | jq -r '[.datetime, .context.event, .context.userId // .context.user // "-", .context.userFingerprint // "-", .context.actor, .context.ip, .context.path] | @tsv'
+  | tools/logs-select.sh '.channel == "security_audit"' \
+  | jq -r 'if has("unparsed") then ["unparsed", .unparsed] else [.datetime, .context.event, .context.userId // .context.user // "-", .context.userFingerprint // "-", .context.actor, .context.ip, .context.path] end | @tsv'
 ```
 
 Vérification après un déploiement (checkpoint 3 du plan) : un `POST /api/login_check` erroné
@@ -2119,6 +2274,155 @@ et relire ses journaux (`user-created`, ou un nom déjà pris au second essai) a
 disparaît de lui-même au bout d'un jour (`ttlSecondsAfterFinished`), et ses logs avec lui :
 l'acteur `console` de l'événement ne nomme personne, l'attribution de l'`apply` reste celle du
 kubeconfig qui l'a fait.
+
+### Enregistrer un client MCP pré-enregistré (issue #653)
+
+`app:mcp:client:register` crée un client OAuth MCP pré-enregistré (ADR 0006). **Jamais par
+`kubectl exec`** (frontière de `OperatorExecBoundaryTest`) : le Job
+`k8s/base/mcp-client-register-job.yaml` (hors `kustomization.yaml`, comme `create-user-job.yaml`)
+lance la commande dans son propre pod. Les paramètres du client ne passent par **aucun argument**
+de `kubectl` ni de `tools/run-job.sh` : ils sont écrits dans trois fichiers (`client-id`, `name`,
+`redirect-uris`, une redirection par ligne, 1 à 10), versés dans une ConfigMap temporaire
+`mcp-client-register` (`--from-file`), montée en lecture seule sous
+`/run/config/mcp-client-register/`. La préprod d'abord.
+
+La procédure se lance **par le script `tools/mcp-client-register.sh`, jamais en collant des
+commandes** : collées dans zsh (`interactivecomments` désactivé par défaut), les apostrophes des
+commentaires, les backticks et des mots devenus commandes la cassent, et un `cm=0 # …` sans effet
+ferait supprimer par le `trap` la ConfigMap d'un autre opérateur. Le script s'exécute sous bash
+(`#!/usr/bin/env bash`) quel que soit le shell de l'opérateur.
+
+Étape 1 : un dossier privé, hors du dépôt, avec les trois fichiers (les valeurs ci-dessous sont
+des exemples à remplacer). `client-id` et `name` : une seule ligne non vide chacun (le Job refuse
+davantage) ; `redirect-uris` : une URI par ligne, 1 à 10.
+
+```bash
+dir="$(mktemp -d)"
+printf '%s' 'client.example' > "$dir/client-id"
+printf '%s' 'Client Example' > "$dir/name"
+printf '%s\n' 'https://client.example/callback' > "$dir/redirect-uris"
+```
+
+Étape 2 : la préprod d'abord. Le script affiche le contexte `kubectl` et le namespace, puis demande
+de retaper **`<contexte>/<namespace>`** (par exemple `cp-ghostotof/preprod`, `cp-ghostotof` étant
+le contexte qu'il affiche). Le faire, ne rien coller derrière.
+
+```bash
+tools/mcp-client-register.sh preprod "$dir"
+```
+
+`mktemp -d` crée le dossier en `700` sans toucher au `umask` du shell de l'opérateur (un `umask 077`
+lancé à la main resterait actif après la procédure, sur tous ses fichiers suivants).
+
+**Vérifier la préprod avant d'aller plus loin** : statut de sortie `0`, le client visible dans le
+backoffice de préprod (identifiant, nom, URI de redirection), et, si le client le permet, une
+connexion de bout en bout sur la préprod. Seulement ensuite, **dans un second temps**, la prod
+(même dossier, même confirmation, avec le namespace de la prod : `cp-ghostotof/prod`, le **même
+contexte**, puisque les deux environnements partagent le cluster : c'est le namespace qui les
+distingue), puis l'effacement du dossier.
+
+```bash
+tools/mcp-client-register.sh prod "$dir"
+rm -rf "$dir"
+```
+
+Les deux appels ne se collent jamais dans un même bloc. Le garde-fou n'est pas une ligne lue à tort
+comme réponse : avec le collage entre crochets (bracketed paste), le shell garde tout le collage
+comme une seule saisie, et le `read` du script attend la frappe de l'opérateur. Il tient à deux
+choses : la **séparation en deux étapes** (la prod ne part qu'après la vérification de la préprod) et
+la saisie de **`<contexte>/<namespace>`**. La préprod et la prod sont sur **le même cluster** : le
+nom du contexte seul ne les distinguerait pas, d'où le namespace retapé. La confirmation existe aussi
+parce que le cluster est celui du contexte **courant** de `kubectl` (un minikube de formation, par
+exemple). Une fois confirmé, ce contexte est **épinglé** : le script passe `--context` à chaque
+`kubectl`, y compris ceux de `tools/run-job.sh` et de `tools/wait-rollout.sh` (un court script
+`kubectl` placé en tête du `PATH` de ce seul appel), de sorte qu'un `kubectl config use-context`
+lancé dans un autre terminal ne change pas de cluster en cours de route. Aucun kubeconfig aplati n'est
+écrit (il copierait des jetons sur disque).
+
+Le script refuse (statut 2, avant toute écriture) un namespace autre que `preprod` ou `prod`,
+un dossier absent, un des trois fichiers absent, vide, de plus de 4 Kio, ou qui n'est pas un fichier
+ordinaire (lien symbolique, dossier), et une confirmation `<contexte>/<namespace>` qui n'est pas
+retapée à l'identique (entrée vide ou fermée comprise, contexte seul, namespace de l'autre
+environnement). Les trois fichiers sont **copiés d'abord** dans un répertoire privé, avant l'invite,
+puis contrôlés sur les copies (la source n'est plus relue) : un fichier remplacé pendant l'invite par
+un lien ou par un fichier énorme ne part pas dans la ConfigMap. La copie elle-même est **bornée**
+(4097 octets au plus, 5 s au plus, sans suivre de lien) : un fichier énorme n'est jamais lu en entier,
+et un Ctrl-C pendant la copie arrête le script aussitôt.
+Le binaire `kubectl` est résolu par le `PATH` seul, en chemin absolu (une fonction `kubectl` du shell
+de l'opérateur ne s'interpose pas), et `run-job.sh` reçoit le `kubectl` épinglé aussi par ses
+variables (`RUN_JOB_KUBECTL`, `WAIT_ROLLOUT_KUBECTL`), les crochets de test de `wait-rollout.sh`
+retirés, comme `BASH_ENV` (que tout bash non interactif source au démarrage) : ces variables, exportées
+par le shell de l'opérateur, ne détournent ni le `kubectl` épinglé ni l'attente. **Rien de plus n'est
+garanti** : une fonction exportée sous le nom d'une autre commande ou d'un builtin (`type`, `env`, `dd`,
+`jq`…) s'interpose dans le script comme dans `run-job.sh`. Elle relève du shell de l'opérateur, que le
+script n'assainit pas (pas d'`env -i`, qui retirerait aussi ce dont `kubectl` a besoin) : le lancer depuis
+un shell sans fonction exportée (`declare -Fx` n'y liste rien). Un `TMPDIR` relatif ou
+contenant `:` est refusé. Le script arrête sans rien
+supprimer si la lecture du Job échoue autrement que par NotFound (Forbidden, API injoignable) ou si
+un Job `backend-mcp-client-register` est encore actif ; il refuse une image du déploiement `backend`
+vide, avant de rien écrire. Seuls les trois fichiers copiés sont versés dans la ConfigMap. Le `create`
+porte un gestionnaire de champs (`--field-manager`) propre au lancement et rend l'uid de la ConfigMap
+créée ; **le nettoyage ne supprime que la nôtre** : il la relit et ne la supprime que si son uid est
+celui rendu par le `create`, ou, uid inconnu (`create` interrompu ou en échec), si notre gestionnaire
+figure parmi les siens. Le script ne décide jamais sur le texte d'une erreur (`kubectl` 1.35 écrit un
+conflit `failed to create configmap: … already exists`) : un `create` en échec arrête le script, et
+la ConfigMap d'un autre opérateur reste en place. Illisible au nettoyage ou à un autre, elle est
+laissée, annoncée sur stderr avec la commande qui la supprime. Limite : entre cette relecture et la
+suppression (par nom), une autre ConfigMap pourrait prendre la place de la nôtre ; `kubectl` n'offre
+pas de précondition d'uid. Si `run-job.sh` échoue (il sort en 1 aussi quand il n'a pas pu arrêter le
+Job), le script relit le Job : **actif ou illisible, la ConfigMap est laissée en place**, avec la
+commande qui la supprime ; absent, `Complete` ou `Failed`, elle est supprimée. Un signal reçu pendant
+cette relecture (jusqu'à 20 s) est traité comme pendant `run-job.sh` : l'état du Job n'étant pas
+établi, il est d'abord arrêté, et la ConfigMap ne part que si cet arrêt aboutit. Il est couvert hors ligne par `tools/tests/mcp-client-register.test.sh` (faux
+`kubectl`, faux `run-job.sh`).
+
+**Limite acceptée : la course entre deux opérateurs simultanés.** La garde lit puis agit, sans
+verrou : deux opérateurs qui la passent à la même seconde créent chacun leur ConfigMap, le second
+`delete` emporte celle du premier, et le Job du premier lit alors les valeurs du second. Aucun
+verrou côté cluster n'est disponible à ce prix (le `create` d'un objet nommé en tiendrait un, mais
+la ConfigMap porte déjà le nom du Job). La procédure est celle d'un seul opérateur, rare (un client
+enregistré à la main) : se coordonner à l'oral, et relire la sortie du Job (`logs`) pour vérifier
+l'identifiant enregistré. Un Ctrl-C (SIGINT envoyé au groupe de premier plan du terminal), un
+SIGTERM envoyé au groupe du script (`kill -TERM -- -<pgid>`) ou une coupure du terminal (SIGHUP) arrête d'abord le Job au premier plan (`kubectl delete job … --cascade=foreground --wait=true
+--timeout=90s`, comme `tools/run-job.sh`, une fois `run-job.sh` lancé : le pod, qui survit jusqu'à
+30 s, peut sinon encore enregistrer le client ; un second signal est ignoré pendant cet arrêt, qui
+est annoncé sur stderr avant l'attente : « arrêt du Job en cours (environ 100 s au plus) »), puis
+déclare l'issue incertaine sur stderr (vérifier dans le backoffice si le client a été enregistré),
+supprime
+le répertoire des valeurs et la ConfigMap si c'est la nôtre (un signal reçu pendant le `create` ne la
+laisse donc pas sur le cluster : notre gestionnaire de champs la désigne ; si le `create` interrompu
+n'a encore rien laissé de lisible, le script la dit introuvable et donne à titre préventif la commande
+qui la supprime, la requête pouvant être traitée après coup), et sort en 130 (INT), 143 (TERM) ou 129 (HUP) : supprimer la ConfigMap
+sous un pod qui tourne le laisserait en `FailedMount` jusqu'à `activeDeadlineSeconds` et ferait refuser
+le rejeu (« Job encore actif »). **Si cet arrêt du Job échoue** (au-delà d'environ 100 s, API qui refuse), la
+ConfigMap est **laissée en place** et le script l'annonce sur stderr avec la commande qui la supprime
+(`kubectl --context '<contexte>' -n <namespace> delete configmap mcp-client-register`, contexte entre
+apostrophes, à coller telle quelle) : à lancer à la
+main une fois le Job parti, en vérifiant d'abord avec `get job` qu'il n'existe plus ou est terminé. Les
+`kubectl` du gestionnaire de signal et du nettoyage ont un `--request-timeout` (20 s ; 100 s pour
+l'arrêt du Job, qui attend jusqu'à 90 s), sinon une API injoignable ferait pendre le script (un
+second Ctrl-C est ignoré). Une fois `run-job.sh` revenu en succès, ou la relecture qui suit son échec
+décidée, un Ctrl-C ne supprime plus le Job, donc ses journaux. Un SIGTERM envoyé au seul PID du script
+(`kill -TERM <pid>`) n'agit qu'au retour de la commande au premier plan, bash différant le `trap` :
+pendant `run-job.sh`, le Job n'est arrêté qu'à la fin de celui-ci (son attente de 300 s, puis son
+propre arrêt du Job), et l'est alors même terminé en succès, l'issue déclarée incertaine ; viser le
+groupe. `run-job.sh` n'est pas lancé en arrière-plan pour autant : un bash non interactif y
+ignore SIGINT, il continuerait pendant l'arrêt du Job. Une coupure du terminal suit donc le chemin
+d'un Ctrl-C, même quand stderr ne s'écrit plus (terminal raccroché, `| tee` interrompu) : le Job est
+arrêté, puis la ConfigMap supprimée, ou laissée en place si l'arrêt échoue. La commande qui la
+supprime est alors perdue avec le terminal : à la reconnexion, relire `get job` et
+`get configmap mcp-client-register` avant de recommencer. Un Ctrl-C ou un SIGHUP reçu pendant cette
+suppression est ignoré, le nettoyage va au bout (deux appels `kubectl`, 20 s par requête, une découverte
+d'API hors cache en ajoute). Un SIGTERM l'est du script, pas de `kubectl`, qui le rétablit (Go) : envoyé
+au groupe, il coupe l'appel en cours, et la ConfigMap reste, annoncée avec la commande qui la supprime ;
+de même pour un second SIGTERM pendant l'arrêt du Job. Une autre sortie pendant le
+lancement, le Job non arrêté (signal non piégé comme SIGQUIT, erreur), laisse la ConfigMap avec la
+même commande. Seule une interruption que le script ne voit pas (SIGKILL) la laisse sans un mot, et
+la procédure suivante la supprime avant d'en créer une autre.
+
+Le Job ne se rejoue pas (`backoffLimit: 0`) : un refus de la commande (identifiant pris, URI
+invalide) s'y lit dans les journaux, et l'on recommence depuis la création de la ConfigMap. Il
+disparaît de lui-même au bout d'un jour (`ttlSecondsAfterFinished`).
 
 ### Avant de changer `password_hashers` (issue #590)
 
@@ -2202,12 +2506,12 @@ Aucun pod de ce dépôt n'en a l'usage — vérifié plutôt que supposé :
 
 Le champ est posé au niveau du **pod spec** (`spec.template.spec`, et
 `spec.jobTemplate.spec.template.spec` pour les CronJob), pas sur le
-ServiceAccount `default` que ce dépôt ne gère pas. Les dix-sept objets concernés :
+ServiceAccount `default` que ce dépôt ne gère pas. Les dix-huit objets concernés :
 `backend`, `worker`, `frontend`, `postgres`, `rabbitmq`, `adminer`, les
 CronJob `watch-refresh`, `contact-failed-messages-purge` et `cache-items-prune`
-(issue #644), **et les huit Jobs
+(issue #644), **et les neuf Jobs
 hors kustomize** `migrate-job.yaml`, `seed-job.yaml`, `create-user-job.yaml`
-(issue #386), `messenger-probe-job.yaml` (issue #470), `postgres-hba-probe-job.yaml`
+(issue #386), `mcp-client-register-job.yaml` (issue #653), `messenger-probe-job.yaml` (issue #470), `postgres-hba-probe-job.yaml`
 (issue #596) et les trois Jobs de `failed` (issue #521). Ces Jobs ne passent par aucun transformateur, ils
 portent donc le champ directement. (`postgres-roles-job.yaml`, issue #575,
 était le huitième : l'issue #593 l'a retiré.)
@@ -2279,12 +2583,13 @@ coupées : quelques requêtes peuvent répondre 500 pendant la reprise.
 Dans l'ordre, avec un kubeconfig **d'administrateur**, sur la préprod, **avant**
 de fusionner la release :
 
-1. **Hors ligne.** Le rendu doit passer et les quinze pod specs porter le champ :
+1. **Hors ligne.** Le rendu doit passer et les dix-huit pod specs porter le champ :
    ```bash
    kubectl kustomize k8s/overlays/preprod >/dev/null && echo rendu-ok
-   kubectl kustomize k8s/overlays/preprod | grep -c 'automountServiceAccountToken: false'   # 8 attendu
+   kubectl kustomize k8s/overlays/preprod | grep -c 'automountServiceAccountToken: false'   # 9 attendu
    grep -c 'automountServiceAccountToken: false' k8s/base/migrate-job.yaml k8s/base/seed-job.yaml \
-     k8s/base/create-user-job.yaml k8s/base/messenger-probe-job.yaml \
+     k8s/base/create-user-job.yaml k8s/base/mcp-client-register-job.yaml k8s/base/messenger-probe-job.yaml \
+     k8s/base/postgres-hba-probe-job.yaml \
      k8s/base/messenger-stop-workers-job.yaml k8s/base/messenger-failed-retry-job.yaml \
      k8s/base/messenger-failed-remove-job.yaml
    ```

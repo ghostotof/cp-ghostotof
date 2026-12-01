@@ -16,8 +16,11 @@ paths:
 - **Authorization**: a single `access_control` entry in `config/packages/security.yaml`,
   `{ path: ^/api/backoffice(/|$), roles: ROLE_SUPER }`, which **must stay the first entry in the list** — Symfony
   applies only the first matching rule, so a later/looser rule (e.g. `^/api/me`) would never get a chance to
-  override it, but a rule placed *before* it could accidentally widen backoffice access. **Every `path` is
-  anchored with `(/|$)`** (issue #78, pt 2): a rule covers its route and its subtree, nothing else, so
+  override it, but a rule placed *before* it could accidentally widen backoffice access. **Every authorization of
+  `/api` is an `access_control` rule** — never a `#[IsGranted]`, a `denyAccessUnlessGranted`, an `isGranted()` nor an
+  API Platform `security:` (attribute, YAML or XML): `PublicRouteIgnoresRefusedSessionListener` reads « public route »
+  as « route without a rule » (#748 R35); its witnesses are listed in `security-authentication-sessions.md`.
+  **Every `path` is anchored with `(/|$)`** (issue #78, pt 2): a rule covers its route and its subtree, nothing else, so
   `/api/cv-export` is *not* `ROLE_TRUSTED` by accident and a future `/api/case-studies-drafts` is *not*
   `ROLE_USER` by accident. A sibling path therefore inherits no implicit protection — write its rule, or
   `ApiRouteExposureTest` flags it. `tests/Security/AccessControlAnchoringTest.php` pins the anchors against
@@ -46,7 +49,7 @@ paths:
   real chain set `Secure` — a redefinition of `lexik_jwt_authentication.cookie_provider.BEARER` turns it red
   (measured), and by construction so do a decorator in `services.yaml`, a `kernel.response` listener rewriting
   the cookie, a bundle's `prepend()` or a compiler pass, when they act in `test` too; `ApiRouteExposureTest`
-  checks every cookie of its responses against the factory as well (`.claude/rules/security-authentication.md`).
+  checks every cookie of its responses against the factory as well (`.claude/rules/security-authentication-sessions.md`).
   What acts in `prod` alone through the container is `SecurityServicesEnvironmentParityTest`'s (#698, below).
   **Accepted limits** (#714): code that decides on the environment or on `%kernel.debug%` at run time, and code
   conditioned on the request being `https` (functional clients stay in http), still send it in clear with the
@@ -329,9 +332,9 @@ paths:
   that already work, and hands an `html` negotiation back to Symfony before `ApiJsonErrorFormatListener`.
 - **Every quota 429 gets its `Retry-After` from one listener** (issue #273):
   `Shared/Infrastructure/Http/RetryAfterListener` reads any exception implementing
-  `Shared/Domain/Exception/RetryAfterAware` (a PHP 8.4 interface property, `$retryAfter { get; }`, met by
-  the exceptions' promoted `public readonly`). It notes the deadline on the request at **`kernel.exception`
-  priority 64** and sets the header at `kernel.response` — **on a 429 only** (a failed render that ends in a 500 must not carry it) — with an injected `ClockInterface`. The value is
+  `Shared/Domain/Exception/RetryAfterAware` — the thrown one or, walking its `previous` chain, the one with **the latest deadline** (`Shared/Domain/Exception/RetryAfterChain::latestIn()`, the single lookup, the first found on a tie, also used by the OAuth authorization point that renders its 429 without throwing, #651). `RetryAfterAware` is a PHP 8.4 interface property, `$retryAfter { get; }`, met by
+  the exceptions' promoted `public readonly`. It notes the deadline on the request at **`kernel.exception`
+  priority 64** and sets the header at `kernel.response` — **on a 429 only** (a failed render that ends in a 500, or a 400 wrapping a quota cause, must not carry it), and the header is **the maximum, never shortened** (#651, #743 never too early): the deadline rounded up, or a `Retry-After` already on the response when it is a non-negative whole number of seconds and longer — only another listener or a controller can have set it, a reverse proxy writes after the application and `kernel.response` never sees it; an HTTP date or unreadable value is not parsed and the computed one replaces it — with an injected `ClockInterface`. The value is
   the remaining time rounded **up** to whole seconds, computed in integer microseconds (issue #743): never earlier than the real
   deadline. 64 is not
   arbitrary: it must sit above every listener that *builds* the 429 and so stops propagation — API
@@ -339,7 +342,7 @@ paths:
   per-context copy. It must also be traced: `ThrottledRequestAuditCoverageTest` (issue #361) wants every
   `RetryAfterAware` either sorted by `ThrottledRequestAuditListener` or justified, as a per-account quota
   (`PER_ACCOUNT`) or as one traced before it is thrown (`TRACED_UPSTREAM`, the login refusal, issue #399)
-  (see `.claude/rules/security-authentication.md`). `RateLimiterLockFailureListener` stays apart on purpose (fixed delay, priority 16).
+  (see `.claude/rules/security-authentication-audit.md`). `RateLimiterLockFailureListener` stays apart on purpose (fixed delay, priority 16).
   **And every quota 429 carries `type: /errors/rate-limited`** (issue #369), the `type` of the nginx zones
   (`@rate_limited`): one cause, one value for a client to recognise. A quota exception therefore declares
   `implements ProblemExceptionInterface, RetryAfterAware` and `use IsRateLimitedProblem`

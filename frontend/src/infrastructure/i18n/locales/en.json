@@ -11,7 +11,8 @@
     "anonymousCv": "CV without identity",
     "assistant": "Assistant",
     "career": "Career",
-    "lessonsLearned": "Lessons learned"
+    "lessonsLearned": "Lessons learned",
+    "mcpConnections": "My MCP connections"
   },
   "common": {
     "downloadCv": "Download my CV",
@@ -42,14 +43,28 @@
     "instantAccessError": "Access could not be granted. Please try again later.",
     "baseAccessBadge": "Base access",
     "endBaseAccess": "End this access",
-    "accountMenu": "Account menu"
+    "accountMenu": "Account menu",
+    "myAccount": "My account",
+    "accessRefused": "The server refuses this request to your session: your account may not have, or may no longer have, trusted access, or the session needs to be reopened. Switch account, or sign in again to the same one, to continue.",
+    "earlierSaveRefused": "An earlier save was refused by the server: your account may not have, or may no longer have, trusted access, or the session needs to be reopened. Switch account, or sign in again to the same one, to continue.",
+    "switchAccount": "Switch account"
   },
   "admin": {
     "heading": "Administration",
     "navigation": "Administration navigation",
+    "notLoaded": "Content not loaded: see the message at the top of the page.",
+    "sessionEnded": {
+      "message": "Your session has ended: what you typed is still here, but saving is refused until you sign in again.",
+      "signInAgain": "Sign in again",
+      "restored": "Session restored, you can save again."
+    },
     "contentNavigation": "Content navigation",
     "comingSoon": "This section will be available soon.",
     "localeLabel": "Language",
+    "entryLock": {
+      "editing": "The language of an existing entry cannot be changed.",
+      "proposal": "Locked by the current translation proposal; “Cancel” drops it and clears the form."
+    },
     "nav": {
       "content": "Content",
       "technologies": "Technologies",
@@ -60,7 +75,9 @@
       "incidents": "Incidents",
       "anonymousCv": "CV without identity",
       "caseStudies": "Case studies",
-      "watch": "Watch"
+      "watch": "Watch",
+      "mcpClients": "MCP clients",
+      "mcpConnections": "MCP connections"
     },
     "order": {
       "moveHandle": "Move: {label}",
@@ -148,7 +165,9 @@
         "meEyebrowLabel": "\"About me\" section title",
         "technicalSubtitleLabel": "\"Technically\" subtitle",
         "personalSubtitleLabel": "\"Personally\" subtitle",
-        "hobbiesSubtitleLabel": "\"Outside work\" subtitle"
+        "hobbiesSubtitleLabel": "\"Outside work\" subtitle",
+        "proposalLockedHelp": "Locked by the translation proposal shown: save it, or “Discard” to remove it.",
+        "proposalDiscard": "Discard"
       },
       "siteCard": {
         "listTitle": "\"About this site\" cards",
@@ -379,6 +398,8 @@
     "translation": {
       "proposeVersion": "Suggest the {locale} version",
       "inProgress": "Translating…",
+      "expiredCallPending": "The previous translation, abandoned, is still finishing on the server: this button comes back as soon as it answers, and the answer changes nothing in the form.",
+      "proseReadonly": "Translation in progress: the text fields are read-only until the answer, which may open a proposal in the target language; nothing is saved.",
       "proposalNotice": "AI-generated suggestion from the {locale} version: review and correct it before saving. Nothing is saved until you click Save.",
       "errors": {
         "validation": "The content to translate is invalid (empty or too long field).",
@@ -430,6 +451,87 @@
         "loading": "Loading vulnerabilities…",
         "loadError": "Failed to load vulnerabilities. Please try again later."
       }
+    },
+    "mcpClients": {
+      "create": "Pre-register an MCP client",
+      "edit": "Edit the MCP client",
+      "listTitle": "MCP clients",
+      "caption": "The MCP clients, pre-registered or declared, with their active connections",
+      "save": "Save",
+      "cancel": "Cancel",
+      "clientIdLabel": "Client identifier",
+      "clientIdImmutableHelp": "Cannot be changed: it is the one connections and consents refer to. For another identifier, delete this client and register a new one.",
+      "nameLabel": "Display name",
+      "redirectUrisLabel": "Allowed redirections, one per line",
+      "pendingReadonly": "Operation in progress: the fields stay read-only until the server responds.",
+      "columns": {
+        "clientId": "Identifier",
+        "name": "Name",
+        "registration": "Mode",
+        "redirectUris": "Redirections",
+        "activeConnections": "Active connections",
+        "actions": "Actions"
+      },
+      "registrations": {
+        "preregistered": "Pre-registered",
+        "cimd": "Declared (CIMD)"
+      },
+      "shadowsVerifiedDomain": "Shadows a verified domain: this client can no longer be edited, delete it so that the domain's document prevails.",
+      "editAction": "Edit",
+      "deleteAction": "Delete",
+      "removalWarning": "Deleting a client cuts all its connections: their tokens no longer open anything, and they disappear from their person's “My MCP connections”.",
+      "cimdNote": "A deleted CIMD client comes back at the next authorization as long as its domain stays allowed. Its redirections come from its document: they cannot be edited here.",
+      "confirmRemove": "Delete the client {name}, which has no active connection? | Delete the client {name} and cut its active connection? | Delete the client {name} and cut its {count} active connections?",
+      "empty": "No MCP client registered.",
+      "loading": "Loading MCP clients…",
+      "loadError": "Failed to load MCP clients. Please try again later.",
+      "outcome": {
+        "registered": "MCP client pre-registered.",
+        "revised": "MCP client updated.",
+        "removed": "MCP client deleted."
+      },
+      "backToCreation": "The form is back to pre-registering a new MCP client.",
+      "fieldErrors": {
+        "clientIdRequired": "Enter the client identifier.",
+        "nameRequired": "Enter the client name.",
+        "redirectUrisRequired": "Enter at least one redirect URI, one per line."
+      },
+      "errors": {
+        "not-found": "This client no longer exists: it was deleted since the list was read.",
+        "client-id-taken": "This identifier already belongs to another client.",
+        "declared-by-document": "This client is declared by its metadata document: it cannot be edited here, only deleted.",
+        "id-of-verified-domain": "This client shadows a verified domain: it cannot be edited, only deleted.",
+        "validation": "The server refused the input:",
+        "unknown": "An error occurred. Please try again later."
+      }
+    },
+    "mcpConnections": {
+      "listTitle": "MCP connections",
+      "terminatedBound": "The ended connections shown are the 200 most recent.",
+      "loading": "Loading MCP connections…",
+      "loadError": "Failed to load MCP connections. Please try again later.",
+      "empty": "No MCP connection.",
+      "caption": "The MCP connections of every account, with their client, dates, state and cause",
+      "columns": {
+        "account": "Account",
+        "client": "Client",
+        "grantedAt": "Granted on",
+        "lastUsedAt": "Last used",
+        "expiresAt": "Expires",
+        "state": "State",
+        "cause": "Cause"
+      },
+      "states": {
+        "active": "Active",
+        "expired": "Expired",
+        "revoked": "Revoked"
+      },
+      "revokedOn": "Revoked on",
+      "plannedExpiry": "Planned expiry",
+      "noCause": "No cause",
+      "causes": {
+        "person": "Revoked by the person"
+      }
     }
   },
   "forbidden": {
@@ -471,7 +573,9 @@
     "invalidCredentials": "Incorrect username or password.",
     "rateLimited": "Too many login attempts. Please try again in a few minutes.",
     "rateLimitedIn": "Too many login attempts. Please try again in {minutes} minute. | Too many login attempts. Please try again in {minutes} minutes.",
-    "genericError": "Something went wrong, please try again."
+    "genericError": "Something went wrong, please try again.",
+    "reauthNotice": "Confirm your identity or sign in with another account: you will then return to the page you left.",
+    "sessionEnded": "Your session has ended, please sign in again."
   },
   "contact": {
     "eyebrow": "Contact",
@@ -624,6 +728,10 @@
       "title": "Connect your assistant",
       "description": "Add the site’s MCP server to Claude, ChatGPT, Cursor or PhpStorm: its URL, each client’s configuration, what it serves and what it never serves."
     },
+    "oauthConsent": {
+      "title": "Authorize an MCP connection",
+      "description": "Authorize or deny an assistant’s connection to the site’s MCP server."
+    },
     "adminAnonymousCv": {
       "title": "Administration — CV without identity",
       "description": "Manage the sections of the CV without identity (base tier)."
@@ -639,6 +747,18 @@
     "adminWatch": {
       "title": "Administration — Watch",
       "description": "Manage the products whose lifecycle is tracked."
+    },
+    "adminMcpClients": {
+      "title": "Administration — MCP clients",
+      "description": "Manage the MCP clients, pre-registered or declared, allowed to connect to the MCP server."
+    },
+    "adminMcpConnections": {
+      "title": "Administration — MCP connections",
+      "description": "View the MCP connections of every account, with their client, dates, state and cause."
+    },
+    "mcpConnections": {
+      "title": "My MCP connections",
+      "description": "The assistants connected to your account: review them and revoke the ones you no longer want."
     }
   },
   "contributions": {
@@ -770,7 +890,6 @@
     "reset": "New conversation",
     "errors": {
       "unauthenticated": "Your session has expired.",
-      "forbidden": "Your session can no longer use the assistant. Please sign in again.",
       "relogin": "Sign in again",
       "validation": "The conversation could not be sent. Try again.",
       "tooLarge": "The conversation is too long: start a new one.",
@@ -780,5 +899,105 @@
       "network": "The connection was interrupted. Try again.",
       "unknown": "An unexpected error occurred. Try again."
     }
+  },
+  "oauthConsent": {
+    "title": "Authorize an MCP connection",
+    "intro": "An MCP client is asking to connect to this site’s MCP server on your behalf. Check the request before deciding.",
+    "loading": "Loading the request…",
+    "submitting": "Sending your decision…",
+    "account": {
+      "heading": "The account",
+      "grantingAs": "You are granting this access as {username}"
+    },
+    "client": {
+      "heading": "The client",
+      "domainLabel": "Verified domain",
+      "domainNotice": "This site read this client’s declaration at this address, on this domain: it is the only verified information.",
+      "documentLabel": "Declaration address",
+      "declaredNameLabel": "Declared name",
+      "declaredNameNotice": "The name this client gives itself. This site has not verified it: rely on the domain.",
+      "nameLabel": "Client name",
+      "nameNotice": "The name under which the site’s administrator registered this client.",
+      "registrationLabel": "Registration",
+      "registration": {
+        "preregistered": "Client registered in advance by the site’s administrator.",
+        "cimd": "Declared by the client, in a document published on its domain."
+      },
+      "redirectLabel": "Return after your decision",
+      "redirectNotice": "The page will send you back to this host, whether you authorize the connection or not."
+    },
+    "access": {
+      "heading": "What this connection will open",
+      "corpus": "The nominative corpus: the professional career, identity and employers included, read-only.",
+      "provider": "This content will leave for this client’s AI provider, which will process it under its own terms."
+    },
+    "approve": "Authorize",
+    "deny": "Deny",
+    "errors": {
+      "invalid": "This connection request is invalid or has expired. Start again from your assistant.",
+      "sessionEnded": "Your session has expired.",
+      "relogin": "Sign in again",
+      "reauthenticationRequired": "To authorize this connection, sign in again: you signed in to the site more than ten minutes ago. You will then come back to this same request.",
+      "reauthenticate": "Sign in again to authorize",
+      "accountChanged": "The signed-in account has changed since this request was shown (for example in another tab): nothing was sent. Reload the request to see the current account, then decide.",
+      "reload": "Reload the request",
+      "unsafeRedirect": "The return address received is not a web address on the announced host: the page did not follow it.",
+      "temporarilyUnavailable": "The server cannot process this request right now: nothing was sent. Please try again in a few minutes.",
+      "temporarilyUnavailableIn": "The server cannot process this request right now: nothing was sent. Please try again in {minutes} minute. | The server cannot process this request right now: nothing was sent. Please try again in {minutes} minutes.",
+      "retry": "Try again",
+      "malformedDecision": "The page could not send your decision. Start again from your assistant.",
+      "unknown": "An unexpected error occurred. Try again."
+    }
+  },
+  "mcpConnections": {
+    "title": "My MCP connections",
+    "intro": "The assistants you have allowed to read your nominative corpus. Revoking a connection cuts it at the assistant's next request; to restore it, you will have to authorize it again.",
+    "loading": "Loading your connections…",
+    "revoking": "Revoking…",
+    "caption": "Your MCP connections, with their state",
+    "columns": {
+      "client": "Assistant",
+      "grantedAt": "Granted on",
+      "lastUsedAt": "Last used",
+      "expiresAt": "Expires",
+      "state": "State",
+      "actions": "Actions"
+    },
+    "terminatedTruncated": "History is limited: only the most recent ended connections are shown.",
+    "neverCompleted": "Never completed",
+    "notRenewedYet": "Not renewed yet",
+    "noExpiry": "No expiry",
+    "states": {
+      "active": "Active",
+      "expired": "Expired"
+    },
+    "revokedAt": "on {date}",
+    "causes": {
+      "person": "Revoked by you",
+      "client": "Revoked by the client",
+      "refreshTokenReuse": "Cut for security: refresh token reused",
+      "codeReplay": "Cut for security: authorization code replayed",
+      "superseded": "Replaced by a more recent connection",
+      "expired": "Expired",
+      "passwordChanged": "Cut when the password changed",
+      "trustedTierWithdrawn": "Cut: the trusted tier was withdrawn",
+      "clientRemoved": "Cut: the client was deleted",
+      "unknown": "Revoked (unrecognized cause)"
+    },
+    "revoke": "Revoke",
+    "revokeAria": "Revoke the connection of {client}, granted on {date}",
+    "confirm": "Revoke the connection of \"{client}\", granted on {date}? It will stop working at the assistant's next request.",
+    "outcome": {
+      "revoked": "The connection has been revoked. It stops working at the assistant's next request.",
+      "alreadyGone": "This connection had already ended: nothing to revoke. The list has been refreshed."
+    },
+    "errors": {
+      "load": "Your connections could not be loaded.",
+      "retry": "Try again",
+      "revoke": "The connection could not be revoked. Try again later.",
+      "sessionEnded": "Your session has ended.",
+      "signInAgain": "Sign in again"
+    },
+    "empty": "No connection yet: no assistant is connected to your account."
   }
 }

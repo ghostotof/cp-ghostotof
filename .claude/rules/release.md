@@ -45,8 +45,12 @@ paths:
     method `merge` only — squash/rebase are disabled repo-wide because `deploy-prod` finds the
     release as `HEAD^2` —, `smoke-test-preprod` + `audit-preprod` + `postgres-hba-preprod` required
     on the head SHA, kept in step with `pipeline.yml` by `tools/check-release-gates.sh`, issue #600 —
-    no deletion, no force-push). `deploy-prod` never builds: three guards **before** the kubeconfig
-    is even written — HEAD is a merge and `HEAD^2`'s `RELEASE_NOTES.md` gives the version
+    no deletion, no force-push). The same script keeps `develop`'s required checks in step (#789): every
+    quality job that `release-version` or `deploy-prod` needs, directly or not, is a required check of
+    `develop`; the deploy jobs are excluded by a named list, and a name in it that is no longer a job
+    is an error. Conversely (#792), every required check of `develop` is needed, directly or not, by both
+    `release-version` and `deploy-prod`, so the two wait for exactly the same quality jobs.
+    `deploy-prod` never builds: three guards **before** the kubeconfig is even written — HEAD is a merge and `HEAD^2`'s `RELEASE_NOTES.md` gives the version
     (`tools/verify-release-merge.sh`), the four images exist on GHCR, a `success` run of the
     workflow exists for `release/<version>` at that exact commit (`gh run list --commit` wants
     the **full** SHA; the run survives the branch's deletion). The `production` environment keeps
@@ -68,7 +72,30 @@ paths:
     rulesets (`main`, `develop`, tags `v*` — a personal repo refuses the `github-actions` app as
     a bypass actor). Deploy-key pushes **do** trigger workflows, unlike `GITHUB_TOKEN`'s, hence
     the `[skip ci]` on the copy commit. Rotation and the whole D9 setup: `tools/github-settings.sh`
-    (idempotent) and its README.
+    (idempotent) and its README. **It refuses to apply anything unless every required check is a job of
+    the `pipeline.yml` of the target repository's `develop`** (#653; read through the API with the `gh`
+    already required — `gh api` raw content, ref `develop`, in the repository the script writes to, so
+    `--repo` is judged, not the clone; no `git fetch`, never the working tree; `main`'s too, a release
+    branch being cut from `develop`): a name missing there leaves every PR to `develop` on « Expected ».
+    On a missing name it prints each one and **skips only the write of the ruleset that carries it**:
+    one flag per ruleset, a name of `MAIN_REQUIRED_CHECKS` skips `main` (step b), a name of
+    `DEVELOP_REQUIRED_CHECKS` skips `develop` (step c), both if both arrays miss one, the other ruleset
+    being written. The script then runs every other step, the read-only ones included, so the secrets
+    check (step k) the README asks for after a rotation stays possible, and **exits 4 at the end** as
+    soon as one ruleset is skipped, the message (which ruleset is not applied) repeated; never a silent success; the
+    tags ruleset, which carries no check, is still written; rerun once the job is merged into `develop`.
+    That summary goes to **stdout**, like the steps (a `> log.txt` keeps it); only the fatal messages
+    (exit 2 or 3) go to stderr. If a later step fails (`set -e`: a `gh api` down at step h), an `EXIT`
+    trap reprints the missing names and the rulesets left unapplied, and the script **keeps the failure's
+    exit code** (not 4: 4 promises that every other step ran, and the real failure is the urgent news; the
+    message says it is not the guard's 4. Accepted limit: `gh` itself exits 4 when unauthenticated, the
+    message tells the two apart). Exit 3 if the call fails, the answer is empty or holds no job, or —
+    without `--repo` — `gh repo view` fails or returns nothing (the current repository cannot be named):
+    nothing can be judged and a failed call usually means `gh` or the network is down, so it stops before
+    the first write. **The target repository's `develop` branch must exist** (a fresh fork or a repository
+    without it fails the read, exit 3, nothing applied; no fallback to `main`, which lacks the jobs).
+    No bypass. Test:
+    `tools/tests/github-settings.test.sh` (fake `git`, which must never be called, and fake `gh`).
   - **Never write `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]` in a
     commit or merge message** — GitHub silently skips the push's run (it happened to the very
     commit that introduced `finalize-release`). Only the copy commit above carries it.
@@ -87,4 +114,6 @@ paths:
     mark ready, merge. Nothing else — no `git tag`, no approval click, no `develop` sync unless
     the summary asks for it (then run its `fix/sync-main-…` commands as given). Everything is
     testable offline: `tools/tests/*.test.sh` (run by the
-    `tools-tests` job on temporary git repositories, shellcheck at `warning`+, actionlint pinned).
+    `tools-tests` job on temporary git repositories, shellcheck at `warning`+, actionlint pinned; the audit's
+    suite `audit-prod.test.sh` (~7 min) runs once, in its own `tools-audit-test` job, and
+    `git-config-isolation.test.sh` does not replay it, #653).

@@ -39,16 +39,24 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 #[AsEventListener(event: RequestEvent::class, priority: 20)]
 final readonly class CsrfCookieRequestSubscriber
 {
-    private const array UNSAFE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
+    /**
+     * Les méthodes qui changent l'état : seules soumises au double-submit. Publique parce que
+     * `ApiRouteExposureTest` (invariant n° 8) la lit pour savoir quelles requêtes sondées doivent
+     * porter la paire `XSRF-TOKEN` : la source de vérité du contrôle est ici, une liste recopiée
+     * dans le test pourrait s'en écarter sans que rien ne rougisse.
+     */
+    public const array UNSAFE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
 
     /**
      * - /api/login_check : n'a pas encore de cookie XSRF-TOKEN (posé au login,
      *   donc après cette requête).
-     * - /api/contact : endpoint public, jamais atteint avec une session ou un
-     *   cookie BEARER à protéger (un visiteur anonyme n'a pas d'"état ambiant"
-     *   qu'un attaquant pourrait faire agir à son insu) — la protection
-     *   double-submit-cookie n'a pas de sens ici. Le spam reste un risque
-     *   distinct, traité par le honeypot de ContactMessageResource.
+     * - /api/contact : endpoint public. Le SPA lui envoie ses cookies comme à toute
+     *   route de son origine ; la route ne lit aucune identité, donc aucun "état
+     *   ambiant" qu'un attaquant pourrait faire agir à son insu — la protection
+     *   double-submit-cookie n'a pas de sens ici. Un `BEARER` refusé n'y fait plus
+     *   répondre 401 (#748, R35 : une route publique sert l'anonyme, voir
+     *   PublicRouteIgnoresRefusedSessionListener). Le spam reste un risque distinct,
+     *   traité par le honeypot de ContactMessageResource.
      * - /api/account/base-access (ADR 0003 D6) : même raisonnement — l'appelant
      *   est anonyme par définition (c'est le but de l'endpoint) et n'a donc
      *   aucun cookie XSRF-TOKEN préexistant à double-soumettre.
@@ -66,7 +74,20 @@ final readonly class CsrfCookieRequestSubscriber
      *   porte aucun jeton XSRF. L'exclusion n'est sûre que parce que le
      *   firewall `mcp` (security.yaml) ne lit jamais de cookie : une requête
      *   intersite portant le BEARER d'une personne de confiance n'y emprunte
-     *   aucune identité. Chemin EXACT, comme les précédents.
+     *   aucune identité. Son seul authentificateur (#648, McpBearerAuthenticator)
+     *   lit l'en-tête `Authorization: Bearer`, jamais un cookie : le
+     *   navigateur ne l'ajoute jamais de lui-même, et une page tierce n'a pas
+     *   le jeton d'une connexion MCP. Chemin EXACT, comme les précédents.
+     *
+     * - /api/oauth/token et /api/oauth/revoke (#647, RFC 6749 §3.2, RFC 7009) :
+     *   appelés par le client MCP, hors navigateur, qui ne porte aucun jeton
+     *   XSRF. Même raisonnement que /api/mcp : l'exclusion n'est sûre que parce
+     *   que leur firewall `oauth` (security.yaml) n'a aucun authentificateur et
+     *   ne lit aucun cookie — une requête intersite portant le BEARER d'une
+     *   personne n'y emprunte aucune identité, et n'a rien à faire agir :
+     *   échanger un code exige son vérificateur PKCE, révoquer un jeton exige
+     *   le jeton. Le consentement (/api/oauth/consent), qui lit la personne,
+     *   reste sous la garde. Chemins EXACTS.
      *
      * /api/login_check et /api/account/base-access POSENT un cookie BEARER :
      * être hors double-submit ne les met pas hors CSRF pour autant (login-CSRF,
@@ -80,6 +101,8 @@ final readonly class CsrfCookieRequestSubscriber
         '/api/account/password-setup',
         '/api/account/password-setup/validate',
         McpEndpoint::PATH,
+        '/api/oauth/token',
+        '/api/oauth/revoke',
     ];
 
     // Le nom vient de la fabrique qui pose le cookie (issue #87) : lu et écrit
@@ -142,6 +165,9 @@ final readonly class CsrfCookieRequestSubscriber
         // Symfony l'exécute bien comme /api/logout.
         $path = CanonicalPath::of($request);
 
+        // Le préfixe large est voulu, pas `CanonicalPath::isUnderApi()` : le pare-feu `api` est `^/api` non
+        // ancré (A23), une route `/apix` y lirait `BEARER` ; ancrer ce test sortirait une écriture authentifiée
+        // du double-submit (`CsrfCookieRequestSubscriberTest`, cas `/apix`).
         if (!str_starts_with($path, '/api')) {
             return false;
         }
