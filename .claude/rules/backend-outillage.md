@@ -78,7 +78,8 @@ going back to the GitHub API. Exit codes 2 (download) / 3 (integrity) / 1 (confi
 job summary (`.github/scripts/summary-language-tools.sh`): only a 2 says "re-run", a 3 says
 "don't", none reads as a code defect. The script lives in `docker/php/` because that directory is
 mounted in the dev container and `tools/` is not. The job is blocking only on the `--fail-on` list
-of low-false-positive codes and is *not* in `build-images`' `needs` yet (re-evaluate mid-October).
+of low-false-positive codes; since #792, `release-version` and `deploy-prod` both `need` it (so
+`build-images` waits for it through `release-version`), as for every required check of `develop`.
 No baseline: the repo is clean apart from
 six `config.unknown_key` **warnings** on `ai.yaml` (`ai.agent.{translator,career_assistant}.model.name/options`, three per agent), keys that
 Symfony accepts because the bundle declares `model` as a `variableNode` (its only rule: a string, or an array
