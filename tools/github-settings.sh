@@ -48,12 +48,13 @@
 #      que lit seul un push de Dependabot.
 #
 # GARDE (#653) : avant la première écriture, chaque nom de MAIN_REQUIRED_CHECKS
-# et de DEVELOP_REQUIRED_CHECKS doit être un job du pipeline.yml de
-# `origin/develop` (`git fetch origin develop` puis `git show`, jamais l'arbre de
-# travail). Sinon toute PR vers `develop` reste sur « Expected » : le script
-# s'arrête (4) en nommant les manquants, à relancer une fois leur job fusionné
-# dans `develop`. Un fetch ou une lecture en échec arrête aussi (3). Aucun
-# contournement.
+# et de DEVELOP_REQUIRED_CHECKS doit être un job du pipeline.yml de la branche
+# `develop` du dépôt CIBLE (`--repo`, sinon le dépôt courant : le même que les
+# écritures), lu par l'API (`gh api` en contenu brut, ref `develop`) — ni le clone,
+# ni l'arbre de travail, ni un `git fetch`. Sinon toute PR vers `develop` reste sur
+# « Expected » : le script s'arrête (4) en nommant les manquants, à relancer une
+# fois leur job fusionné dans `develop`. Une lecture en échec, une réponse vide ou
+# sans job arrête aussi (3). Aucun contournement.
 #
 # Le seul acteur de bypass des trois rulesets est le type « Deploy keys »
 # (actor_type DeployKey) : un dépôt personnel refuse l'application
@@ -67,7 +68,7 @@ repo=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="${2:?}"; shift ;;
-    -h|--help) sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "github-settings.sh : option inconnue « $1 »" >&2; exit 2 ;;
   esac
   shift
@@ -94,12 +95,13 @@ DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend
 # (#653) La Pipeline ne tourne que sur `push`, une PR affiche les checks du run de
 # sa branche source : un check requis qui n'est pas un job du workflow de `develop`
 # laisse TOUTE PR vers `develop` (Dependabot compris) sur « Expected » sans fin.
-# Échec fermé, avant le moindre appel à l'API ; pas de variable de contournement.
-# Codes : 3 = origin/develop illisible (fetch, lecture, aucun job), 4 = check absent.
+# Échec fermé, avant la première écriture ; pas de variable de contournement.
+# Le fichier est lu dans le dépôt qu'on s'apprête à modifier, par l'API : le clone
+# peut être un fork, ou n'avoir qu'une refspec qui ne suit pas `develop`.
+# Codes : 3 = fichier illisible (appel en échec, réponse vide, aucun job), 4 = check absent.
 # Le YAML est lu par son indentation (jobs à 2 espaces sous `jobs:`), comme
 # tools/check-release-gates.sh, dont la règle 2 juge le fichier de l'arbre de travail.
 PIPELINE_PATH=.github/workflows/pipeline.yml
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # pipeline_jobs : les noms de jobs d'un pipeline.yml lu sur l'entrée standard.
 pipeline_jobs() {
@@ -112,19 +114,21 @@ pipeline_jobs() {
 }
 
 # require_checks_in_develop : s'arrête (exit 3 ou 4) sans rien avoir écrit.
+# Lit le fichier dans $repo (la variable des écritures, résolue juste avant),
+# branche `develop`, en contenu brut : sans l'en-tête Accept, l'API répond en JSON.
 require_checks_in_develop() {
-  local content jobs check missing=()
-  if ! git -C "$repo_root" fetch --quiet origin develop; then
-    echo "github-settings.sh : « git fetch origin develop » a échoué ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+  local content jobs check missing=() where="$PIPELINE_PATH (branche develop de $repo)"
+  if ! content="$(gh api -H 'Accept: application/vnd.github.raw' "$api/contents/$PIPELINE_PATH?ref=develop")"; then
+    echo "github-settings.sh : la lecture de $where par l'API GitHub a échoué ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
     exit 3
   fi
-  if ! content="$(git -C "$repo_root" show "origin/develop:$PIPELINE_PATH")"; then
-    echo "github-settings.sh : origin/develop:$PIPELINE_PATH illisible ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+  if [ -z "$content" ]; then
+    echo "github-settings.sh : la lecture de $where a rendu une réponse vide ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
     exit 3
   fi
   jobs="$(pipeline_jobs <<<"$content")"
   if [ -z "$jobs" ]; then
-    echo "github-settings.sh : aucun job lu sous « jobs: » dans origin/develop:$PIPELINE_PATH ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+    echo "github-settings.sh : aucun job lu sous « jobs: » dans $where ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
     exit 3
   fi
   for check in "${MAIN_REQUIRED_CHECKS[@]}"; do
@@ -135,7 +139,7 @@ require_checks_in_develop() {
   done
   if [ "${#missing[@]}" -gt 0 ]; then
     {
-      echo "github-settings.sh : check(s) requis absent(s) du pipeline.yml de origin/develop :"
+      echo "github-settings.sh : check(s) requis absent(s) du pipeline.yml de la branche develop de $repo :"
       printf '  - %s\n' "${missing[@]}"
       echo "Un check requis qui n'est pas un job du workflow de develop laisse TOUTE PR vers develop"
       echo "(Dependabot compris) bloquée sur « Expected » : la Pipeline ne tourne que sur push et une PR"
@@ -145,10 +149,10 @@ require_checks_in_develop() {
     exit 4
   fi
 }
-require_checks_in_develop
 
 [ -n "$repo" ] || repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 api="repos/$repo"
+require_checks_in_develop
 
 step() { printf '\n== %s\n' "$*"; }
 ok()   { printf '   ok   %s\n' "$*"; }

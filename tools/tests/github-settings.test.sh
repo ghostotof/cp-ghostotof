@@ -3,14 +3,15 @@
 # github-settings.test.sh
 # ---------------------------------------------------------------------------
 # Test hors ligne de la garde de tools/github-settings.sh (#653) : chaque
-# check requis des rulesets doit être un job du pipeline.yml de `origin/develop`,
-# sans quoi toute PR vers `develop` attend « Expected » sans fin.
+# check requis des rulesets doit être un job du pipeline.yml de la branche
+# `develop` du dépôt CIBLE (lu par l'API), sans quoi toute PR vers `develop`
+# attend « Expected » sans fin.
 #
 # Le script n'est lancé que sous un PATH qui place devant tout le reste un faux
-# `git` (il sert le workflow de test à la place de `origin/develop`) et un faux
-# `gh` (il note ses appels et ne touche aucun réseau) : jamais un appel réel à
-# l'API GitHub, jamais un `fetch` réel. Une écriture = un appel `gh api -X
-# PATCH|PUT|POST|DELETE`.
+# `gh` (il sert le workflow de test pour l'appel qui lit le fichier, note tous
+# ses appels et ne touche aucun réseau) et un faux `git` qui échoue au moindre
+# appel (la garde ne doit plus rien lire dans le clone) : jamais un appel réel à
+# l'API GitHub. Une écriture = un appel `gh api -X PATCH|PUT|POST|DELETE`.
 #
 # Usage :  tools/tests/github-settings.test.sh
 # ---------------------------------------------------------------------------
@@ -27,34 +28,40 @@ pass()  { printf '  ok   %s\n' "$1"; }
 fail()  { printf '  FAIL %s\n       %s\n' "$1" "$2"; failures=$((failures + 1)); }
 
 # ---- faux binaires ---------------------------------------------------------------
-# git : `fetch` réussit sauf FAKE_GIT_FETCH_FAIL=1 ; `show origin/develop:<chemin>`
-# sert FAKE_PIPELINE sauf FAKE_GIT_SHOW_FAIL=1 (fichier illisible). Tout autre
-# usage échoue (99) : le script ne doit rien lire d'autre dans git.
+# git : n'a plus rien à faire ici. Tout appel est noté puis refusé (99) : la garde
+# juge le dépôt cible par l'API, jamais le clone (ni `fetch`, ni `show`).
 cat >"$BIN/git" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_LOG_DIR/git.log"
-[ "${1:-}" = "-C" ] && shift 2
-case "${1:-}" in
-  fetch)
-    if [ "${FAKE_GIT_FETCH_FAIL:-0}" = 1 ]; then
-      echo "fatal: unable to access 'origin' (faux git)" >&2
-      exit 128
-    fi
-    ;;
-  show)
-    if [ "${FAKE_GIT_SHOW_FAIL:-0}" = 1 ] || [ "${2:-}" != "origin/develop:.github/workflows/pipeline.yml" ]; then
-      echo "fatal: path does not exist (faux git)" >&2
-      exit 128
-    fi
-    cat "$FAKE_PIPELINE"
-    ;;
-  *) echo "faux git : usage inattendu : $*" >&2; exit 99 ;;
-esac
+echo "faux git : usage inattendu : $*" >&2
+exit 99
 SH
-# gh : note l'appel, n'imprime rien, réussit.
+# gh : note chaque appel (une ligne) et, pour `--input -`, le corps reçu sur
+# l'entrée standard (gh.stdin). L'appel qui lit le pipeline.yml de `develop`
+# (GET .../contents/<fichier>?ref=develop) sert FAKE_PIPELINE à qui demande le
+# contenu BRUT (`Accept: application/vnd.github.raw`), un JSON sans contenu sinon,
+# comme l'API ; FAKE_GH_CONTENT_FAIL=1 le fait échouer. Tout le reste : rien
+# imprimé, succès.
 cat >"$BIN/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_LOG_DIR/gh.log"
+raw=0 contents=0 stdin=0
+prev=""
+for arg in "$@"; do
+  [ "$arg" = "Accept: application/vnd.github.raw" ] && raw=1
+  case "$arg" in */contents/.github/workflows/pipeline.yml\?ref=develop) contents=1 ;; esac
+  [ "$prev" = "--input" ] && [ "$arg" = "-" ] && stdin=1
+  prev="$arg"
+done
+if [ "$stdin" = 1 ]; then cat >>"$FAKE_LOG_DIR/gh.stdin"; fi
+if [ "$contents" = 1 ]; then
+  if [ "${FAKE_GH_CONTENT_FAIL:-0}" = 1 ]; then
+    echo "gh: Not Found (HTTP 404) (faux gh)" >&2
+    exit 1
+  fi
+  if [ "$raw" = 1 ]; then cat "$FAKE_PIPELINE"; else echo '{"type":"file","encoding":"base64"}'; fi
+fi
+exit 0
 SH
 chmod +x "$BIN/git" "$BIN/gh"
 
@@ -82,6 +89,7 @@ workflow() {
 workflow "$TMP/all.yml" $main_checks $develop_checks
 
 LOGS="$TMP/logs"
+repo_arg=faux/depot
 # run_case <fichier workflow> [VAR=valeur…] : lance le script sous les faux
 # binaires ; code dans $code, sortie dans $TMP/out, journaux dans $LOGS.
 run_case() {
@@ -91,9 +99,10 @@ run_case() {
   mkdir -p "$LOGS"
   code=0
   env PATH="$BIN:$PATH" FAKE_LOG_DIR="$LOGS" FAKE_PIPELINE="$workflow_file" "$@" \
-    bash "$SCRIPT" --repo faux/depot >"$TMP/out" 2>&1 || code=$?
+    bash "$SCRIPT" --repo "$repo_arg" >"$TMP/out" 2>&1 || code=$?
 }
 writes_seen()  { [ -f "$LOGS/gh.log" ] && grep -qE -- '-X (PATCH|PUT|POST|DELETE)' "$LOGS/gh.log"; }
+no_git()       { [ ! -e "$LOGS/git.log" ]; }
 gh_calls()     { if [ -f "$LOGS/gh.log" ]; then wc -l <"$LOGS/gh.log"; else echo 0; fi; }
 out_has()      { grep -qF -- "$1" "$TMP/out"; }
 # listed_missing : les lignes « - <nom> (ruleset <x>) » du message, en « nom:x »,
@@ -113,21 +122,33 @@ echo "github-settings.sh : garde des checks requis (#653)"
 
 # --- 1. tous présents : la garde passe, les écritures partent ------------------
 run_case "$TMP/all.yml"
-if grep -qE '(^| )fetch( --quiet)? origin develop$' "$LOGS/git.log" 2>/dev/null; then
-  pass "tous présents : origin/develop est récupéré avant de juger"
+get_line="api -H Accept: application/vnd.github.raw repos/faux/depot/contents/.github/workflows/pipeline.yml?ref=develop"
+if grep -qxF -- "$get_line" "$LOGS/gh.log"; then
+  pass "tous présents : le fichier est lu par l'API, en brut, sur la ref develop du dépôt cible"
 else
-  fail "tous présents : origin/develop est récupéré avant de juger" "git.log : $(cat "$LOGS/git.log" 2>/dev/null || echo vide)"
+  fail "tous présents : le fichier est lu par l'API, en brut, sur la ref develop du dépôt cible" "gh.log : $(head -c 400 "$LOGS/gh.log" 2>/dev/null || echo vide)"
 fi
-if grep -qF 'origin/develop:.github/workflows/pipeline.yml' "$LOGS/git.log" 2>/dev/null; then
-  pass "tous présents : le workflow est lu dans origin/develop, pas dans l'arbre de travail"
+if no_git; then
+  pass "tous présents : aucun appel git (ni fetch, ni show, ni arbre de travail)"
 else
-  fail "tous présents : le workflow est lu dans origin/develop" "git.log : $(cat "$LOGS/git.log" 2>/dev/null || echo vide)"
+  fail "tous présents : aucun appel git" "git.log : $(cat "$LOGS/git.log")"
 fi
 if [ "$code" -eq 0 ] && writes_seen; then
   pass "tous présents : code 0, le faux gh voit les écritures"
 else
   fail "tous présents : code 0, le faux gh voit les écritures" "code $code : $(head -c 400 "$TMP/out")"
 fi
+
+# --- 1 bis. un dépôt passé par --repo : la garde juge CE dépôt, pas le clone -------
+repo_arg=un/fork
+run_case "$TMP/all.yml"
+fork_get="repos/un/fork/contents/.github/workflows/pipeline.yml?ref=develop"
+if [ "$code" -eq 0 ] && grep -qF -- "$fork_get" "$LOGS/gh.log" && ! grep -qF 'faux/depot' "$LOGS/gh.log" && writes_seen; then
+  pass "--repo un/fork : le fichier est lu dans un/fork, et toute écriture vise un/fork"
+else
+  fail "--repo un/fork : lecture et écritures sur le même dépôt" "code $code : $(head -c 600 "$LOGS/gh.log")"
+fi
+repo_arg=faux/depot
 
 # --- 2. un check de develop absent : arrêt avant toute écriture -----------------
 mapfile -t kept < <(printf '%s\n' $develop_checks | grep -vx -- "$last_develop")
@@ -139,10 +160,10 @@ if [ "$code" -eq 4 ] && [ "$(listed_missing)" = "$(expected_missing "$last_devel
 else
   fail "check de develop absent : code 4, nom exact et raison dans le message" "code $code : $(head -c 400 "$TMP/out")"
 fi
-if ! writes_seen && [ "$(gh_calls)" -eq 0 ]; then
-  pass "check de develop absent : aucun appel gh (donc aucune écriture)"
+if ! writes_seen && [ "$(gh_calls)" -eq 1 ]; then
+  pass "check de develop absent : un seul appel gh (la lecture du fichier), aucune écriture"
 else
-  fail "check de develop absent : aucun appel gh" "$(cat "$LOGS/gh.log")"
+  fail "check de develop absent : un seul appel gh, aucune écriture" "$(cat "$LOGS/gh.log")"
 fi
 if out_has "fusion" && out_has "develop"; then
   pass "check de develop absent : le message dit quand relancer (après la fusion dans develop)"
@@ -190,36 +211,30 @@ else
   fail "nom cité en needs, en commentaire ou en clé à 4 espaces : toujours absent" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
-# --- 6. fetch en échec : arrêt, statut 3, aucune écriture -------------------------
-run_case "$TMP/all.yml" FAKE_GIT_FETCH_FAIL=1
-if [ "$code" -eq 3 ] && out_has "fetch" && ! out_has "Expected" && [ "$(gh_calls)" -eq 0 ]; then
-  pass "fetch en échec : code 3, message de fetch, aucun appel gh"
+# --- 6. lecture par l'API en échec : arrêt, statut 3, aucune écriture --------------
+run_case "$TMP/all.yml" FAKE_GH_CONTENT_FAIL=1
+if [ "$code" -eq 3 ] && out_has "a échoué" && ! out_has "Expected" && [ "$(gh_calls)" -eq 1 ] && ! writes_seen && no_git; then
+  pass "lecture en échec : code 3, message d'échec, la lecture est le seul appel gh, aucun git"
 else
-  fail "fetch en échec : code 3, message de fetch, aucun appel gh" "code $code : $(head -c 400 "$TMP/out")"
+  fail "lecture en échec : code 3, message d'échec, aucune écriture" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
-# --- 7. fichier illisible : arrêt, même statut 3 mais message distinct du fetch -----------------------
-run_case "$TMP/all.yml" FAKE_GIT_SHOW_FAIL=1
-if [ "$code" -eq 3 ] && out_has "illisible" && ! out_has "fetch" && [ "$(gh_calls)" -eq 0 ]; then
-  pass "fichier illisible : code 3, message distinct de celui du fetch, aucun appel gh"
+# --- 7. réponse vide : même statut 3, message distinct de l'échec ---------------------
+: >"$TMP/empty.yml"
+run_case "$TMP/empty.yml"
+if [ "$code" -eq 3 ] && out_has "vide" && ! out_has "a échoué" && [ "$(gh_calls)" -eq 1 ] && ! writes_seen; then
+  pass "réponse vide : code 3, message distinct de celui de l'échec, aucune écriture"
 else
-  fail "fichier illisible : code 3, message distinct de celui du fetch, aucun appel gh" "code $code : $(head -c 400 "$TMP/out")"
+  fail "réponse vide : code 3, message distinct, aucune écriture" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
 # --- 8. fichier sans `jobs:` : arrêt ------------------------------------------------
 printf 'name: Pipeline\non:\n  push:\n' >"$TMP/no-jobs.yml"
 run_case "$TMP/no-jobs.yml"
-if [ "$code" -eq 3 ] && out_has "jobs" && [ "$(gh_calls)" -eq 0 ]; then
-  pass "fichier sans jobs: : code 3, aucun appel gh"
+if [ "$code" -eq 3 ] && out_has "aucun job" && [ "$(gh_calls)" -eq 1 ] && ! writes_seen; then
+  pass "fichier sans jobs: : code 3, aucune écriture"
 else
-  fail "fichier sans jobs: : code 3, aucun appel gh" "code $code : $(head -c 400 "$TMP/out")"
-fi
-: >"$TMP/empty.yml"
-run_case "$TMP/empty.yml"
-if [ "$code" -eq 3 ] && [ "$(gh_calls)" -eq 0 ]; then
-  pass "fichier vide : code 3, aucun appel gh"
-else
-  fail "fichier vide : code 3, aucun appel gh" "code $code : $(head -c 400 "$TMP/out")"
+  fail "fichier sans jobs: : code 3, aucune écriture" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
 # --- 9. pas de contournement par l'environnement ------------------------------------
