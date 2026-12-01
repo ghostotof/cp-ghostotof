@@ -62,8 +62,8 @@ paths:
 
 # Backend and frontend — `Mcp/Connection`: the person's revocation, the account-wide revocations, the abandoned grant, the consent bound to its account (#650, #730)
 
-> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D4; spec `.claude/specs/0007-mcp-server.md`, phase 2 (task 11:
-> « Mes connexions MCP », user stories 34 and 35; plan archived with the spec, `tasks/plan-t11-mes-connexions.md`
+> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D4; spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`, phase 2 (task 11:
+> « Mes connexions MCP », user stories 34 and 35; plan archived with the spec, `.claude/specs/archive/2026-12-01-0007-mcp-server/tasks/plan-t11-mes-connexions.md`
 > until then). Vocabulary: `CONTEXT.md`, « Accès MCP ». Written beside `.claude/rules/mcp-oauth-cycle-de-vie.md`
 > (the lifetimes, the expiry, the repository's revocation and its lock order), which was too close to
 > `tools/check-claude-rules.sh`'s 50 000 bytes to take this: that rule keeps what is common to every revocation and

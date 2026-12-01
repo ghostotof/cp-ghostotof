@@ -17,7 +17,7 @@ paths:
 
 # Backend — `Mcp/Connection`: the daily purge of MCP connections and their tokens (#649, #726)
 
-> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D6; spec `.claude/specs/0007-mcp-server.md`, phase 2 (issue
+> Decisions: `docs/adr/0006-serveur-mcp.md`, D3 and D6; spec `.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`, phase 2 (issue
 > #649, task 9: expiry marked, old revoked connections, then dead tokens, deleted; issue #726, D4: the marking and the
 > deletions in two transactions). Split out of `.claude/rules/mcp-oauth-cycle-de-vie.md` by #726 (49 958 bytes, a
 > sentence short of `tools/check-claude-rules.sh`'s 50 000 bytes), its « The daily purge » bullet moved here word

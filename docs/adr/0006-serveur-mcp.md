@@ -4,7 +4,7 @@
 > **serveur MCP**, **client MCP**, **connexion MCP**, **corpus nominatif**.
 
 - Statut : **accepté** (2026-10-19), à mettre en œuvre — cadrage de l'issue #379, mise en œuvre par
-  la spec 0007 (`.claude/specs/0007-mcp-server.md`), en deux phases (paliers anonyme et de base, puis
+  la spec 0007 (`.claude/specs/archive/2026-12-01-0007-mcp-server/0007-mcp-server.md`), en deux phases (paliers anonyme et de base, puis
   connexion MCP) ; amendé le 2026-10-20 (D7 : la révision sans session est servie, #664), le
   2026-10-21 (D7 : `subscriptions/listen` refusé, #675), le 2026-10-22 (D3 : découverte OAuth et
   autorisation différée, #646), le 2026-10-23 (D3 : `league/oauth2-server` sans son bundle, #647) et le
