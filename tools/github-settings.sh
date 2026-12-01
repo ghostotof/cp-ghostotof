@@ -47,6 +47,14 @@
 #      seulement, dans les secrets Actions **et** dans les secrets Dependabot,
 #      que lit seul un push de Dependabot.
 #
+# GARDE (#653) : avant la première écriture, chaque nom de MAIN_REQUIRED_CHECKS
+# et de DEVELOP_REQUIRED_CHECKS doit être un job du pipeline.yml de
+# `origin/develop` (`git fetch origin develop` puis `git show`, jamais l'arbre de
+# travail). Sinon toute PR vers `develop` reste sur « Expected » : le script
+# s'arrête (4) en nommant les manquants, à relancer une fois leur job fusionné
+# dans `develop`. Un fetch ou une lecture en échec arrête aussi (3). Aucun
+# contournement.
+#
 # Le seul acteur de bypass des trois rulesets est le type « Deploy keys »
 # (actor_type DeployKey) : un dépôt personnel refuse l'application
 # github-actions (vérifié le 2026-09-16, spec §10).
@@ -59,11 +67,86 @@ repo=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="${2:?}"; shift ;;
-    -h|--help) sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "github-settings.sh : option inconnue « $1 »" >&2; exit 2 ;;
   esac
   shift
 done
+# Checks requis des deux rulesets, une ligne chacun : tools/check-release-gates.sh
+# les relit (issue #600) et échoue si un nom n'est plus un job de pipeline.yml,
+# ou si un job qui suit `deploy-preprod` (hors `rollback-preprod`) manque à
+# MAIN_REQUIRED_CHECKS — rouge mais non requis, il laisserait fusionner la PR
+# de release, et `deploy-prod` refuserait après l'avancée de `main`.
+MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
+# Un nom ajouté à l'un des deux tableaux ne s'applique (relance de ce script)
+# qu'une fois son job présent dans le pipeline.yml de `develop` — la garde
+# ci-dessous le refuse sinon, et `main` est jugé comme `develop` (une branche de
+# release est coupée de `develop`). La Pipeline n'écoute que `push`, une PR
+# affiche les checks du run de sa branche source ; une branche coupée d'un
+# `develop` sans ce job (une `fix/*`, une branche Dependabot) ne le rapporte
+# jamais et sa PR attend « Expected » sans fin. Les PR ouvertes avant se mettent
+# à jour sur `develop` (`@dependabot rebase`).
+# `tools-audit-test` (#653) : absent du `develop` d'aujourd'hui, donc le script
+# refuse de tourner (garde ci-dessous) jusqu'à la fusion de la spec 0007.
+DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test)
+
+# ---- garde : les checks requis sont des jobs du pipeline.yml de develop ------------
+# (#653) La Pipeline ne tourne que sur `push`, une PR affiche les checks du run de
+# sa branche source : un check requis qui n'est pas un job du workflow de `develop`
+# laisse TOUTE PR vers `develop` (Dependabot compris) sur « Expected » sans fin.
+# Échec fermé, avant le moindre appel à l'API ; pas de variable de contournement.
+# Codes : 3 = origin/develop illisible (fetch, lecture, aucun job), 4 = check absent.
+# Le YAML est lu par son indentation (jobs à 2 espaces sous `jobs:`), comme
+# tools/check-release-gates.sh, dont la règle 2 juge le fichier de l'arbre de travail.
+PIPELINE_PATH=.github/workflows/pipeline.yml
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# pipeline_jobs : les noms de jobs d'un pipeline.yml lu sur l'entrée standard.
+pipeline_jobs() {
+  awk '
+    /^jobs:[[:space:]]*(#.*)?$/ { in_jobs = 1; next }
+    /^[^[:space:]#]/ { in_jobs = 0; next }
+    !in_jobs { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ { job = $1; sub(/:$/, "", job); print job }
+  '
+}
+
+# require_checks_in_develop : s'arrête (exit 3 ou 4) sans rien avoir écrit.
+require_checks_in_develop() {
+  local content jobs check missing=()
+  if ! git -C "$repo_root" fetch --quiet origin develop; then
+    echo "github-settings.sh : « git fetch origin develop » a échoué ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+    exit 3
+  fi
+  if ! content="$(git -C "$repo_root" show "origin/develop:$PIPELINE_PATH")"; then
+    echo "github-settings.sh : origin/develop:$PIPELINE_PATH illisible ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+    exit 3
+  fi
+  jobs="$(pipeline_jobs <<<"$content")"
+  if [ -z "$jobs" ]; then
+    echo "github-settings.sh : aucun job lu sous « jobs: » dans origin/develop:$PIPELINE_PATH ; impossible de juger les checks requis. Rien n'a été appliqué." >&2
+    exit 3
+  fi
+  for check in "${MAIN_REQUIRED_CHECKS[@]}"; do
+    grep -qxF -- "$check" <<<"$jobs" || missing+=("$check (ruleset main)")
+  done
+  for check in "${DEVELOP_REQUIRED_CHECKS[@]}"; do
+    grep -qxF -- "$check" <<<"$jobs" || missing+=("$check (ruleset develop)")
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    {
+      echo "github-settings.sh : check(s) requis absent(s) du pipeline.yml de origin/develop :"
+      printf '  - %s\n' "${missing[@]}"
+      echo "Un check requis qui n'est pas un job du workflow de develop laisse TOUTE PR vers develop"
+      echo "(Dependabot compris) bloquée sur « Expected » : la Pipeline ne tourne que sur push et une PR"
+      echo "affiche les checks du run de sa branche source. Rien n'a été appliqué."
+      echo "Relancer ce script après la fusion du job dans develop."
+    } >&2
+    exit 4
+  fi
+}
+require_checks_in_develop
+
 [ -n "$repo" ] || repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 api="repos/$repo"
 
@@ -95,20 +178,6 @@ upsert_ruleset() {
 
 bypass='[{"actor_type":"DeployKey","bypass_mode":"always"}]'
 pr_rule='{"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":false,"allowed_merge_methods":["merge"]}}'
-# Checks requis des deux rulesets, une ligne chacun : tools/check-release-gates.sh
-# les relit (issue #600) et échoue si un nom n'est plus un job de pipeline.yml,
-# ou si un job qui suit `deploy-preprod` (hors `rollback-preprod`) manque à
-# MAIN_REQUIRED_CHECKS — rouge mais non requis, il laisserait fusionner la PR
-# de release, et `deploy-prod` refuserait après l'avancée de `main`.
-MAIN_REQUIRED_CHECKS=(smoke-test-preprod audit-preprod postgres-hba-preprod)
-# Un nom ajouté à DEVELOP_REQUIRED_CHECKS ne s'applique (relance de ce script)
-# qu'une fois son job présent dans le pipeline.yml de `develop` : la Pipeline
-# n'écoute que `push`, une PR affiche les checks du run de sa branche source ;
-# une branche coupée d'un `develop` sans ce job (une `fix/*`, une branche
-# Dependabot) ne le rapporte jamais et sa PR attend « Expected » sans fin. Les
-# PR ouvertes avant se mettent à jour sur `develop` (`@dependabot rebase`).
-# `tools-audit-test` (#653) : à appliquer après la spec 0007 dans `develop`.
-DEVELOP_REQUIRED_CHECKS=(test-backend test-frontend sast-backend phpstan-backend rector-backend lsp-check-backend tools-tests tools-audit-test)
 
 # checks_rule <contexte>…  — les checks GitHub Actions portent l'id de l'app 15368.
 checks_rule() {

@@ -445,6 +445,7 @@ jobs:
           tools/tests/summary-language-tools.test.sh
           tools/tests/check-claude-rules.test.sh
           tools/tests/check-release-gates.test.sh
+          tools/tests/github-settings.test.sh
           tools/tests/postgres-image-pins.test.sh
           tools/tests/d8-guard-step.test.sh
           tools/tests/summary-phpunit.test.sh
