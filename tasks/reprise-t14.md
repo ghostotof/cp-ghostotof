@@ -2,7 +2,20 @@
 
 État tenu par `/cpg-dev` : lu en premier par `/cpg-dev reprise spec-0007-t14`.
 
-## Pause pour redémarrage (2026-11-30) — reprendre ici
+## Reprise du 2026-12-01 — reprendre ici
+
+- **Série 21 relue** (`/code-review medium diff d0c19ac5...HEAD`, tête `dd3563aa`) : aucun constat critique, haut, moyen
+  ni faible ; 5 nits écrits dans « Constats écrits non corrigés », aucun à risque réel : **critère d'arrêt atteint**, pas
+  de série 22. La boucle relecture → corrections est close.
+- **Preuves sur la tête** : `tools/tests/audit-prod.test.sh` 542 `ok`, sortie 0, 184 s en local ; shellcheck du job
+  `tools-tests` et `tools/check-claude-rules.sh` : sortie 0. Rien sous `backend/` ni `frontend/` depuis `4cee92ad` : la
+  preuve back et front de la série 16 vaut encore.
+- **Prochaine action** : étape 08 — `git push -u origin feature/spec-0007-t14-livrer-phase-2`, `gh pr create --base
+  feature/379-mcp-paliers` (corps en annexe), Pipeline `success` sur la tête et `mergeable_state` `clean`, durée du job
+  `tools-tests` mesurée (question 13), fusion, branche distante supprimée, #653 fermée à la main, `gh run watch` sur la
+  Pipeline de la mère. **S'arrêter avant L3.**
+
+## Pause pour redémarrage (2026-11-30)
 
 Mise en pause propre à la demande du coordinateur (redémarrage de la machine). Rien de ce qui suit ne dépend du
 scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR est recopié en annexe, en fin de note.
@@ -460,6 +473,17 @@ scratchpad de la session, perdu au redémarrage : le brouillon du corps de PR es
   kustomize » est périmé, comme le commentaire de `k8s/base/kustomization.yaml` l. 47-52 : trois CronJobs, tous dans
   les `resources` de kustomize (l. 12-14) ; la raison tient par les Jobs hors kustomize (huit lisent `backend-config`,
   dont `mcp-client-register-job`). Antérieur à T14, non corrigé (documentation, sévérité basse).
+
+- Relecture série 21 (`/code-review medium`, `diff d0c19ac5...HEAD`) : 5 nits, aucun corrigé (sans risque réel).
+  (1) `tools/audit-prod.sh` l. 386 : la borne de 64 Kio compte aussi la ligne de `-w` (une vingtaine d'octets) : un corps
+  de 65 520 octets serait refusé ; les vrais documents font quelques centaines d'octets. (2) l. 381-382 : au-delà de la
+  coupe, `head -c` ferme le tube et curl `-sS` imprime `curl: (23) Failure writing output…` sur stderr (texte fixe, aucun
+  octet reçu ; même comportement que `probe_headers_body`, variante de la limite « messages de curl sur stderr non
+  nettoyés »). (3) `tools/tests/audit-prod.test.sh`, cas `oauth-big` : un corps de 70 000 `x` ne prouve pas qu'aucun code
+  n'est lu dans une réponse tronquée (un corps qui finit par `\n200 application/json` le prouverait). (4)
+  `outillage-smoke.md` l. 295 : « does not depend on jq's version » vaut pour le NUL brut seul ; les octets `\002` à
+  `\037` ne sont refusés que par jq (la comparaison exacte refuserait quand même). (5) Index de `.claude/CLAUDE.md` :
+  déjà la question 14.
 
 ## Annexe — brouillon du corps de PR (recopié du scratchpad avant le redémarrage)
 
