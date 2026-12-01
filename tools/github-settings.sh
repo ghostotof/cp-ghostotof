@@ -81,7 +81,11 @@ repo=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="${2:?}"; shift ;;
-    -h|--help) sed -n '2,/^# Usage :/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)
+      # Le bloc de commentaires d'en-tête, de la 2e ligne à « Usage » incluse ; sans ce
+      # repère, il s'arrête à la première ligne qui n'est pas un commentaire (pas le script).
+      awk 'NR > 1 && !/^#/ { exit } NR > 1 { print } /^# Usage :/ { exit }' "$0" | sed 's/^# \{0,1\}//'
+      exit 0 ;;
     *) echo "github-settings.sh : option inconnue « $1 »" >&2; exit 2 ;;
   esac
   shift

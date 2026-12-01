@@ -393,6 +393,24 @@ else
   fail "aucune variable d'environnement ne contourne la garde" "code $code : $(head -c 400 "$TMP/out")"
 fi
 
+# --- 10. --help : l'aide s'arrête au bloc de commentaires d'en-tête --------------------
+# Sans le repère « Usage », l'aide ne doit pas dérouler le code du script.
+help_out=$(bash "$SCRIPT" --help); help_code=$?
+if [ "$help_code" -eq 0 ] && [ "$(printf '%s\n' "$help_out" | tail -n 1 | cut -c1-8)" = "Usage : " ] \
+   && ! printf '%s\n' "$help_out" | grep -qF "set -euo pipefail"; then
+  pass "--help : code 0, l'aide se termine sur la ligne « Usage », sans code"
+else
+  fail "--help : code 0, l'aide se termine sur la ligne « Usage »" "code $help_code : $(printf '%s\n' "$help_out" | tail -n 3)"
+fi
+grep -v '^# Usage :' "$SCRIPT" >"$TMP/no-usage.sh"
+help_out=$(bash "$TMP/no-usage.sh" --help); help_code=$?
+if [ "$help_code" -eq 0 ] && ! printf '%s\n' "$help_out" | grep -qF "set -euo pipefail" \
+   && [ "$(printf '%s\n' "$help_out" | wc -l)" -lt "$(wc -l <"$SCRIPT")" ]; then
+  pass "--help sans repère « Usage » : seul l'en-tête est imprimé, pas le script entier"
+else
+  fail "--help sans repère « Usage » : seul l'en-tête est imprimé" "code $help_code : $(printf '%s\n' "$help_out" | wc -l) ligne(s)"
+fi
+
 if [ "$failures" -gt 0 ]; then
   printf '\n%d échec(s)\n' "$failures"
   exit 1
