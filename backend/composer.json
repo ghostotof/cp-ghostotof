@@ -127,7 +127,7 @@
         "phpstan/phpstan-strict-rules": ">=2.1.1",
         "phpstan/phpstan-symfony": "*",
         "phpunit/phpunit": "^13.4.6",
-        "psalm/phar": "^6.20.9",
+        "psalm/phar": "^7.24.1",
         "rector/rector": "^2.8.4",
         "roave/security-advisories": "dev-latest",
         "symfony/browser-kit": "8.1.*",
