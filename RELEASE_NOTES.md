@@ -71,6 +71,10 @@ montées de dépendances.
   v0.30.2 est retiré : `composer audit` ne signale plus rien.
 - **`cross-spawn` 7.1.2** (#788) : avis critique GHSA-ghv9-86vm-4v8m sur une dépendance de dev du frontend,
   qui bloquait `npm audit` et donc la CI de toutes les branches.
+- **Correctifs de la v0.30.3**, déjà en prod depuis le 2026-12-07 et reportés ici (#802, #803) : PHP 8.5.13
+  (FPM, CVE-2026-129289), nginx 1.30.8, PostgreSQL 18.7, RabbitMQ 4.3.8, Node 26.14.0, Symfony 8.1.13, et
+  `vue-i18n` 11.4.26 (GHSA-9qc3-h48f-7h96 et GHSA-786j-gfwp-vhm5, sans exposition : ni `v-html` ni SSR). Six
+  alertes npm modérées (`minimatch`, `glob`, outils de développement) restent en risque accepté.
 - **Session finie** (#748) : `BEARER` et `XSRF-TOKEN` sont des cookies de session, et le premier `401` d'une
   route protégée efface un cookie refusé. Le frontend reconnaît une session finie (un `401`, ou un `403` à une
   écriture envoyée sans jeton CSRF) de la même façon partout, page de consentement et assistant compris.
@@ -93,8 +97,8 @@ montées de dépendances.
 
 - **Backend** : `league/oauth2-server` 9.4.1 (sans le bundle), `defuse/php-encryption` 2.4.0, `league/uri` 7.9.0,
   `mcp/sdk` 0.9.0, `symfony/mcp-bundle` 0.15.0, `symfony/ai-*` 0.15.0, `symfony/psr-http-message-bridge` 8.1.*.
-- **Frontend** : `vue` 3.5.46, `vue-i18n` 11.4.24, `vue-router` 5.5.3, Bootstrap 5.3.9, Vite 8.4.0, ESLint 10.16.0,
-  `typescript-eslint` 8.74.0, `@vue/test-utils` 2.6.0, jsdom 31.0.1 (#773), et les jeux d'icônes (#796).
+- **Frontend** : `vue` 3.5.47, `vue-i18n` 11.4.26, `vue-router` 5.6.1, Bootstrap 5.3.9, Vite 8.4.1, Vitest 5.1.2,
+  ESLint 10.16.0, `typescript-eslint` 8.75.0, `@vue/test-utils` 2.6.0, jsdom 31.0.1 (#773), et les jeux d'icônes (#796).
 - **Actions GitHub** (#771) : `github/codeql-action` 4.39.5 et `docker/login-action` 4.8.0.
 
 ## À savoir pour le déploiement
@@ -115,7 +119,8 @@ montées de dépendances.
 - **Backend avant frontend** : la décision de consentement porte maintenant l'identifiant du compte. Une page de
   consentement restée ouverte pendant le déploiement reçoit un `422` jusqu'à son rechargement.
 - **Rollout du backend** : le hash de `backend-nginx-conf` change (zone `oauth`, location `/api/oauth/`). Le
-  sidecar est remplacé sans coupure. PostgreSQL et RabbitMQ ne redémarrent pas.
+  sidecar est remplacé sans coupure. PostgreSQL et RabbitMQ ne redémarrent pas : leurs images (18.7 et 4.3.8)
+  sont déjà en prod depuis la v0.30.3.
 - **Sortie réseau** : les pods du backend doivent résoudre et joindre `claude.ai:443` et `chatgpt.com:443`.
   Aucune `NetworkPolicy` ne filtre la sortie. Le résolveur natif n'a pas de délai propre.
 
