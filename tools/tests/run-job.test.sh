@@ -221,6 +221,16 @@ else
   fail "create-user-job.yaml : Job backend-create-user, plus aucun placeholder" "$(cat "$user/err" "$user/args")"
 fi
 
+mcpreg="$TMP/real-mcp-client-register"
+run "$mcpreg" preprod "$K8S_BASE/mcp-client-register-job.yaml" "$IMAGE" 300
+if [ "$(cat "$mcpreg/status")" = 0 ] \
+    && grep -qx -- '-n preprod delete job/backend-mcp-client-register --ignore-not-found' "$mcpreg/args" \
+    && ! grep -q '\${' "$mcpreg/applied.yaml"; then
+  pass "mcp-client-register-job.yaml : Job backend-mcp-client-register, plus aucun placeholder"
+else
+  fail "mcp-client-register-job.yaml : Job backend-mcp-client-register, plus aucun placeholder" "$(cat "$mcpreg/err" "$mcpreg/args")"
+fi
+
 # --- Fail-closed : refus en 2, rien n'atteint le cluster --------------------
 # Un placeholder sans valeur partirait littéral dans la spec du pod
 # (`InvalidImageName`, ou un nom de compte « ${CPG_USERNAME} »).
@@ -482,8 +492,9 @@ CALL_PATTERN='run-job\.sh"?[[:space:]]+[^[:space:]]+[[:space:]]+"?[^[:space:]"]*
 # <fichier>:<nombre minimal d'appels> — en deçà, l'expression ne lit plus le
 # fichier et la vérification serait vide. Pipeline : migration (préprod,
 # prod), seed et sonde du pg_hba.conf (#596) ; le témoin ; runbook : rejeu,
-# suppression, arrêt des workers, création de compte.
-SOURCES=".github/workflows/pipeline.yml:4 tools/smoke-messenger-probe.sh:1 k8s/README.md:4"
+# suppression, arrêt des workers, création de compte ; le script
+# d'enregistrement d'un client MCP (#653).
+SOURCES=".github/workflows/pipeline.yml:4 tools/smoke-messenger-probe.sh:1 tools/mcp-client-register.sh:1 k8s/README.md:4"
 REPO="$TOOLS/.."
 all_calls=""
 for source in $SOURCES; do

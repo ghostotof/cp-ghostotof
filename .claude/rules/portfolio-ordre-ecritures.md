@@ -169,7 +169,7 @@ it. No caller does it (the `Administrator`s re-find their entry under the lock a
 call no repository, seeds re-save nothing): the guard makes the rule hold by construction, like #526's,
 instead of relying on the next caller. Every lock that detaches a vanished row goes through
 `RereadUnderLock`, the only caller of `detachVanished()`, never `detach()` — the technology row lock too (#545,
-`.claude/rules/portfolio-contenus.md`), the account administration lock (#551) and the account row lock (#560, `.claude/rules/security-user.md`);
+`.claude/rules/portfolio-contenus.md`), the account administration lock (#551) and the account row lock (#560, `.claude/rules/security-user-invitation.md`);
 only the container's
 instance listens (a hand-built one refuses nothing, so tests take it from the container). Rejected: a check in
 each repository's `save()` (the UnitOfWork cannot tell a detached entity from a new one with a natural id and
@@ -200,7 +200,7 @@ the day one does. **A DQL deletion by id is covered too** (#569): it emits no `p
 instance **managed**, so a change then a `save()` would send an `UPDATE` touching no row, lost in silence (Doctrine
 counts affected rows only for a versioned entity). The two such deletions,
 `PasswordSetupTokenRepository::remove()` and `CpgUserRepository::removePendingInvitation()`
-(`.claude/rules/security-user.md`), run it through `VanishedEntities::deleteById(Query, entity)` (#560: the
+(`.claude/rules/security-user-invitation.md`), run it through `VanishedEntities::deleteById(Query, entity)` (#560: the
 rule written once, the manager read from the query) — the instance detached, and remembered under the
 « removed by this manager » cause — **only when the `DELETE` touched the row**: a row their condition spared (a
 consumed token, an account activated meanwhile) still exists and its instance stays managed. A new DQL deletion

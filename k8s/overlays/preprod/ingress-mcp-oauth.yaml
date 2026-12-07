@@ -1,0 +1,53 @@
+# Chemins « machine » de la connexion MCP, hors Basic Auth en préprod (#653,
+# décision D-A du plan) : ingress-nginx applique les annotations auth-* à
+# l'ensemble des chemins d'un même objet Ingress, il n'existe pas d'annotation
+# d'exclusion par chemin. Ces trois chemins sont appelés par un serveur (le
+# client MCP, le point de jeton, la révocation), qui ne sait pas répondre à un
+# défi Basic : ils vont dans un objet à part, comme ingress-healthz.yaml et
+# k8s/base/ingress-oauth-metadata.yaml.
+#
+# Trois chemins en `Exact`, jamais un `Prefix` `/api/oauth` : l'autorisation
+# (/api/oauth/authorize) et le consentement (/api/oauth/consent) s'ouvrent dans
+# le navigateur de la personne, qui répond au défi Basic comme pour le reste
+# de la préprod ; un Prefix les exposerait à n'importe qui sur Internet. Un
+# `Exact` l'emporte sur le préfixe `/api` de l'Ingress principal et ne capture
+# aucun chemin voisin. Écart assumé au ticket, qui écrivait « /api/oauth ».
+#
+# Pas de bloc `tls` ni d'annotation : l'hôte est couvert par le certificat de
+# l'Ingress principal (ingress-nginx fusionne les objets d'un même hôte dans
+# un seul serveur HTTPS) ; un second `tls` ferait gérer le même Secret par deux
+# Certificate. Sans `tls`, l'objet hérite de la redirection de l'hôte : en HTTP
+# clair, ces chemins répondent 308 vers https://, au même chemin.
+#
+# PreprodBasicAuthScopeTest tient la liste fermée des objets hors Basic Auth.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cp-ghostotof-mcp-oauth
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: preprod.cp-ghostotof.com
+      http:
+        paths:
+          - path: /api/mcp
+            pathType: Exact
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 80
+          - path: /api/oauth/token
+            pathType: Exact
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 80
+          - path: /api/oauth/revoke
+            pathType: Exact
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 80

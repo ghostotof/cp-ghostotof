@@ -5,7 +5,8 @@
 # Les suites de tools/tests/ ne dépendent pas de l'environnement git du poste
 # (issue #304, règle de #26 : la machine hôte n'influence pas le résultat).
 #
-# Rejoue chaque autre suite dans un environnement git hostile, qui couvre
+# Rejoue chaque autre suite (une seule exclue, nommée plus bas : celle de
+# l'audit) dans un environnement git hostile, qui couvre
 # chaque canal par lequel le poste ou l'appelant peut atteindre git :
 #   - configuration globale (GIT_CONFIG_GLOBAL, l'équivalent de ~/.gitconfig) :
 #     signature des commits et des étiquettes, hook pre-commit qui refuse tout,
@@ -59,9 +60,28 @@ EOF
 git init --quiet --bare "$TMP/leurre.git"
 leurre_avant="$(find "$TMP/leurre.git" -type f | sort | xargs cksum)"
 
+# Seule suite non rejouée, désignée par son nom exact (jamais par un motif) :
+# l'audit dure ~7 min en CI et n'appelle pas git (ni audit-prod.sh, ni sa suite,
+# ni leurs bibliothèques : la seule occurrence est le chemin sondé /.git/config).
+# Elle est lancée une fois, par le job `tools-audit-test` (#653) ; la rejouer ici
+# pousserait `tools-tests` au-delà de son plafond sans rien vérifier de plus.
+EXCLUDED_SUITE="audit-prod.test.sh"
+
+# Garde contre une exclusion périmée : si la suite exclue est renommée ou
+# supprimée, l'exclusion ne s'appliquerait plus à rien, en silence.
+if [ ! -f "$HERE/$EXCLUDED_SUITE" ]; then
+  fail "l'exclusion $EXCLUDED_SUITE est périmée" \
+       "la suite exclue n'existe plus dans tools/tests/ : mettre à jour EXCLUDED_SUITE"
+fi
+
 for suite in "$HERE"/*.test.sh; do
   name="$(basename "$suite")"
   [ "$name" = "$SELF" ] && continue
+  if [ "$name" = "$EXCLUDED_SUITE" ]; then
+    # Ni `ok` ni `FAIL` : une ligne qui rend l'exclusion visible.
+    printf '  exclu %s (~7 min en CI, n'"'"'appelle pas git, lancée par le job tools-audit-test, #653)\n' "$name"
+    continue
+  fi
   if env -u GIT_CONFIG_NOSYSTEM -u GIT_WORK_TREE \
        GIT_CONFIG_GLOBAL="$TMP/gitconfig" \
        GIT_CONFIG_PARAMETERS="'commit.gpgsign'='true' 'gpg.program'='/bin/false'" \

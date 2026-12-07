@@ -24,26 +24,45 @@ under `.claude/rules/`, loaded automatically when a file matching its `paths:` i
 | `paliers-et-exposition.md` | Goal #9 in full (the three access tiers' invariants), the « never send what the caller isn't entitled to » rule and its guards (`ApiRouteExposureTest`, `RouterScopeTest`, the parity tests) | adding or changing a route, `security.yaml`, an `access_control` rule, nominative or base-tier content |
 | `environnement-dev.md` | the stack in detail, the two sets of Compose files, versions, every `make` command, the backend and frontend day-to-day, the `.env*` files and dev secrets, services and ports | touching `Makefile`, a Compose file, `.env`, `versions.lock`, `docker/php/`, `phpunit.dist.xml`, an `.env*` question |
 | `flux-git-et-release.md` | Goal #10 in full (git flow, the hotfix exception), the release by hand, `tasks/` and spec archiving | cutting a `hotfix/*` or `release/*` branch, a release, closing a spec, touching `RELEASE_NOTES.md` |
-| `backend-outillage.md` | backend quality tooling, Monolog, API Platform's version and its deprecation guard | touching PHPStan/Rector/Psalm/`lsp:check`, a CI quality job, logging, the `api-platform/*` version, `.github/dependabot.yml` |
+| `backend-outillage.md` | backend quality tooling, Monolog and `tools/logs-select.sh`, target PHP version, API Platform's version and its deprecation guard — and the index of the tests part | touching PHPStan/Rector/Psalm/`lsp:check`, a CI quality job, logging, the `api-platform/*` version, `.github/dependabot.yml` |
+| `backend-tests.md` | backend tests: PHPUnit exception traces, child-process concurrency harness, repository files read from a test, frozen clock for a `Retry-After` | writing or changing a backend test, `phpunit.dist.xml` |
 | `backend-architecture.md` | backend DDD layout, UUID v7 keys, timestamps — and the index of the two below | adding an entity, a bounded context, a migration |
 | `backend-integrite.md` | authenticated envelopes and cache values, derived keys, `KeyedMac` | touching Messenger serialization, a cache pool, an HMAC, `APP_SECRET` |
 | `backend-conventions.md` | exceptions, `#[SensitiveParameter]`, regexes, imports, `sprintf` | writing any backend class |
-| `security-user.md` | `Security/User` | touching accounts, invitations, password setup |
-| `security-authentication.md` | `Security/Authentication` | touching login, JWT, cookies, CSRF, a `kernel.request` guard, the audit log |
+| `security-user.md` | `Security/User` — and the index of the two below | touching accounts, invitations, password setup |
+| `security-user-cas-d-usage.md` | the `Application/` use cases, the account locks (never inside an open transaction), `CpgUser::credentialsVersion`, `upgradePassword()`, the administration under lock | touching a use case of `Security/User/Application`, an account lock, `replacePassword()`, a backoffice user processor |
+| `security-user-invitation.md` | the invitation token created by the Messenger handler, what never reaches the mailer's message or the worker's failure, a token whose e-mail did not leave, a superseded invitation | touching `SendAccountInvitationHandler`, `CpgUserInviter`, `PasswordSetupService`, the invitation e-mail, the pending-invitation purge |
+| `security-authentication.md` | `Security/Authentication`: CSRF guards, base access, `CanonicalPath`, firewall anchoring — and the index of the three below | touching CSRF, a `kernel.request` guard, a firewall or `access_control` pattern, `/api/account/base-access` |
+| `security-authentication-sessions.md` | `BEARER` / `XSRF-TOKEN` cookies, JWT claims (`iat`, `cv`), the refusal of a session opened before the last password change | touching a cookie, a JWT claim, `lexik_jwt_authentication.yaml`, `SessionBeforePasswordChangeRefusalListener` |
+| `security-authentication-connexion.md` | login failure timing, overlong password, `password_hashers` | touching the `login` firewall's failures, `security.yaml`'s `password_hashers` |
+| `security-authentication-audit.md` | `SecurityAuditLogger`: events, contexts, what a record never carries, redactions | touching an audit event, a log context, a Monolog handler, an exception message |
 | `portfolio-contenus.md` | `Portfolio/*` content contexts — and the index of the three below | touching a content context |
 | `portfolio-ordre.md` | ordering and translation groups: model, trigger, scope lock | touching `position`, `translation_group`, the order scope lock |
 | `portfolio-ordre-migrations.md` | migrations on the eight ordered tables, the trigger's blind spots | writing a migration that touches an ordered table |
 | `portfolio-ordre-ecritures.md` | application refusals, writes under the scope lock, detached instances | touching an ordered content's `Administrator` or a write path |
 | `portfolio-watch.md` | `Portfolio/Watch` | touching the tech watch, `/stack`, an outbound call |
 | `ai.md` | `Ai/` (translation, career assistant) | touching anything that calls a language model |
-| `mcp.md` | `Mcp/`, the MCP server on `/api/mcp` — and the index of the two below | touching a tool, `mcp.yaml`, the `mcp` firewall |
+| `mcp.md` | `Mcp/`, the MCP server on `/api/mcp` — and the index of the eleven below | touching a tool, `mcp.yaml`, the `mcp` firewall |
+| `mcp-sessions.md` | MCP sessions: the DBAL pool `cache.mcp_sessions`, the bound (`BoundedSessionStore`), an oversized session's id that does not exist, an unreadable session, a store whose check throws (503; a PostgreSQL outage stays a 404, #770), the binding to the first MCP connection | touching `Mcp/Infrastructure/Session`, `session` in `mcp.yaml`, the pool in `cache.yaml`, the GET's session check, `cache-prune-cronjob.yaml` |
 | `mcp-prompt-d8.md` | the prompt `present_for_role`, the D8 guard (the author never named) | touching the prompt, a published description, `AuthorNeverNamedTest` |
-| `mcp-journaux.md` | the SDK's `mcp` channel, the call log `mcp_usage` | touching `Mcp/Infrastructure/Log`, `monolog.yaml`'s MCP handlers |
+| `mcp-journaux.md` | the SDK's `mcp` channel, the call log `mcp_usage`, the `cache` channel's session-key redaction | touching `Mcp/Infrastructure/Log`, `monolog.yaml`'s MCP handlers |
+| `mcp-oauth.md` | `Mcp/Connection`, the OAuth 2.1 authorization server of phase 2, the consent page | touching an OAuth endpoint, a token, the consent, `ingress-oauth-metadata.yaml` |
+| `mcp-oauth-cycle-de-vie.md` | lifetime of an MCP connection and its tokens (#649): durations in configuration, monotone expiry deadlines, revocation and its cause, a superseding grant | touching a token or connection lifetime, `ConnectionLifetimes`, the expiry, a revocation, the refresh or code repository |
+| `mcp-oauth-rotation-rejeu.md` | the refresh judged under the connection's lock, a compromised connection revoked after the ROLLBACK, the revocation endpoint, a replayed code (#649, split out of `mcp-oauth-cycle-de-vie.md` by #732) | touching `TokenEndpoint`, a league repository, `TokenUnderConnectionLock`, `RevocationController`, `PkceReplayProof` |
+| `mcp-oauth-audits.md` | the refusal audits (#649, #725, #726): a known access token refused at `/api/mcp`, every refusal of an authentic grant at the token endpoint | touching `McpBearerAuthenticator`'s audit, `GrantRefusalAuditInterface`, `LeagueGrantRefusals`, a `GrantRefusal` or `BearerRefusal` cause |
+| `mcp-oauth-purge.md` | the daily purge `app:mcp:purge` (#649, #726): expiry marked, then old revoked connections, then dead tokens, deleted, in two transactions | touching `McpConnectionPurger`, `app:mcp:purge`, its lock order, `messenger-purge-cronjob.yaml` |
+| `mcp-oauth-revocation-personne.md` | the person's revocation and « Mes connexions MCP » (#650), the account-wide revocations at a password change or the loss of the trusted tier, the abandoned grant's one-hour expiry (#730), the consent bound to the account it names (409), the accepted limits and the one accepted deadlock | touching `/api/me/mcp-connections`, `OwnMcpConnections`, `AccountMcpConnectionsRevokerInterface`, `changePassword()`, `setSuperAdmin()`, an invitation link that replaces a password, `code_exchanged_at`, `AccountMenu.vue`, `McpConnectionsPage.vue` |
+| `mcp-oauth-cimd.md` | CIMD (#651): the client identified by the URL of its metadata document, the closed `app.mcp.cimd.allowed_domains` list (never a host shared between accounts), the five SSRF layers and our own DNS resolution, bounded fetch, cache and quota, definitive vs transient refusals, the request attribute and `saveDiscovered()` | touching `Mcp/Connection/**/Cimd`, `CimdClientId`, `AllowedClientDomains`, `ClientMetadataDocument`, `app.mcp.cimd.*`, the `mcp_client_metadata*` limiters or pool, the `registration` column |
+| `mcp-backoffice.md` | the backoffice of MCP clients and connections (#652): removal with its cascade and its audit, the consent's shared lock on the client, the connections list's bound, revision and validation of the fields, the `client-removed` cause in the log only, the lock order, the accepted limits | touching `/api/backoffice/mcp/*`, `McpClientAdministrator`, `McpConnectionStatus`, `ValidMcpClientFields`, `AdminMcp*.vue`, `frontend/src/**/admin/mcp/` |
 | `backoffice-api.md` | backoffice API, API Platform pattern, API errors | adding an endpoint, an API Platform resource, an exception mapping |
 | `seeding.md` | `app:*:seed`, reference-data migrations | touching a seed command or the meaning of seeded data |
 | `frontend.md` | frontend layers, API-backed content, i18n, SEO, lint | any frontend change |
 | `frontend-backoffice.md` | `/admin`, set-password, route guard | touching an admin page or the router |
 | `frontend-a11y.md` | accessibility | adding or changing UI |
+| `frontend-session.md` | an ended session and a refusal on the frontend: the rule (`sessionAwareFetch`, « with a token »), its accepted limits, the two shared errors, one section per client — and the index of the three below | touching a call that sends the session cookie, a 401/403 mapping, a `credentials`, a client's error translation |
+| `frontend-session-bandeau.md` | the session-ended banner (sticky height, two roots, re-announcement), the sign-in-again link (`loginLocation`, `SignInAgainLink`, the flags), the header that follows the banner | touching the banner, `AdminLayout`'s notices, `AppHeader`'s « Connexion », a link to the login, `usePublishedHeight` |
+| `frontend-session-retour.md` | the shared session state (`application/auth/`), the re-check on return, `onSessionRestored` / `onAccountSwitched`, the replay of the navigation, the session generation | touching `useAuth` or an `application/auth/` module, `useSessionRecheckOnFocus`, `AppLayout`'s replay, `tests/support/setup.ts` |
+| `frontend-session-refus.md` | the backoffice's session reaction, a real refusal (403 that is not an ended session): `AccessForbiddenError`, the `/api/me` re-read, `AccessRefusedNotice`, « Changer de compte » | touching a refusal, `followRefusal`, `backofficeSessionExpiry.ts`, `backofficeAccessRefusal.ts`, `common.accessRefused` |
 | `images-docker.md` | Dockerfiles, frontend image, share cards | touching `docker/`, the image build, `.dockerignore` |
 | `deploiement.md` | Kubernetes manifests, ConfigMaps, pod security, stateful PVCs — and the index of the four below | touching `k8s/`, `docker/`, a workflow |
 | `deploiement-pipeline.md` | deploy Jobs, `kubectl exec` boundary, migration before rollout, deploy waits | touching a Job, `pipeline.yml`'s deploy jobs, `run-job.sh`, `wait-rollout.sh`, a migration |
@@ -51,6 +70,7 @@ under `.claude/rules/`, loaded automatically when a file matching its `paths:` i
 | `deploiement-etat-hors-pod.md` | no state on the pod (ADR 0005) | touching `cache`/`lock`/rate limiters, a volume, `lock_timeout` |
 | `deploiement-nginx.md` | nginx rate limits, headers, `security.txt` | touching an nginx conf, a rate-limit zone, a response header |
 | `release.md` | release flow, pipeline internals | touching `pipeline.yml`, a release script, `RELEASE_NOTES.md` |
+| `outillage-smoke.md` | the smokes' and the audit's shared library: the Basic Auth, `smoke_fetch`'s refusals, the guards of `smoke-http.test.sh` | touching `tools/lib/smoke-http.sh`, a `tools/smoke-*.sh`, `tools/audit-prod.sh`'s Basic Auth or their tests |
 
 ## Goals
 
@@ -158,7 +178,9 @@ ADRs (status, dates and amendments live in each ADR):
   `CpgUser::getRoles()` (it grants `ROLE_USER` unconditionally, which is why a tier was added *above*) or
   `BaseAccessController`; and before adding a revocation list, lengthening `token_ttl` or gating anything
   more sensitive than the CV: **`POST /api/logout` does not revoke the JWT** (accepted risk, amended
-  2026-09-21).
+  2026-09-21; reduced on 2026-10-28, #650: a JWT opened before the account's last password
+  change — its credentials version is no longer the account's — is refused by every route of the `api` firewall that requires a role; amended
+  2026-10-29, #748: `BEARER` and `XSRF-TOKEN` are session cookies, and any refused cookie is cleared by the first 401 of a protected route — a public route serves the request as anonymous; amended 2026-11-29, #732: the session JWT carries the id of its account (`aid`) and serves only that account — a JWT of a deleted account no longer serves one recreated under the same username; `POST /api/logout` still does not revoke it).
 - `docs/adr/0004-assistance-ia.md` — anything that calls a language model: one importing class behind an
   interface, bundle pinned exact, no call from a public render path, only publishable backoffice content
   leaves (the nominative CV only to the site's host or self-hosted), never a call on behalf of the base

@@ -16,7 +16,11 @@
   voir D5. En production depuis `v0.9.0` (2026-09-13). Voir « Clôture » en fin de document pour ce
   qui a suivi la release et ce qui reste éditorial. **Amendée le 2026-09-21** (3e audit, constat
   A9) : le risque accepté « le logout ne révoque pas le jeton » est consigné en fin de
-  « Conséquences ». **D1 amendée le 2026-10-19** (ADR 0006, issue #379) : le serveur MCP sert le
+  « Conséquences » — **réduit le 2026-10-28** (#650) : un jeton antérieur au dernier changement de
+  mot de passe du compte est refusé par toute route de l'API qui exige un rôle ; **amendée le 2026-10-29**
+(#748, F1, puis R35) : `BEARER` et `XSRF-TOKEN` sont des cookies de session, tout cookie refusé est effacé par le premier
+401 d'une route protégée, et une route publique sert l'anonyme sans y toucher ; **amendée le 2026-11-29** (#732) :
+un JWT ne sert que le compte qui l'a obtenu. **D1 amendée le 2026-10-19** (ADR 0006, issue #379) : le serveur MCP sert le
   palier de base sans authentification, voir l'encadré sous D1.
 - Date : 2026-09-10
 - Portée : `config/packages/security.yaml`, `src/Security/User`, `src/Security/Authentication`,
@@ -222,8 +226,9 @@ qu'à l'usage.
 ### Risque accepté — le logout ne révoque pas le jeton (amendement du 2026-09-21, 3e audit, constat A9)
 
 Les faits, relevés dans le code. Le jeton de connexion nominative est un JWT RS256 de
-**3600 secondes** (`token_ttl` et `set_cookies.BEARER.lifetime` dans
-`config/packages/lexik_jwt_authentication.yaml`) ; le jeton du palier de base en vaut **900**
+**3600 secondes** (`token_ttl` dans `config/packages/lexik_jwt_authentication.yaml` ; le cookie
+qui le porte est de session depuis le 2026-10-29, `set_cookies.BEARER.lifetime: 0`, voir l'amendement
+plus bas) ; le jeton du palier de base en vaut **900**
 (`BaseAccessController::TOKEN_TTL_SECONDS`, D6). `POST /api/logout` est intercepté par le firewall
 `api`, qui est `stateless` : `CookieLogoutListener` construit un 204 et **expire les deux cookies
 `BEARER` et `XSRF-TOKEN` dans le navigateur**, via les attributs exacts de la pose
@@ -256,6 +261,152 @@ comptes qui cesse d'être anecdotique. Les deux remèdes, avec leur prix :
   remplacement du Secret `jwt-keys` et redéploiement) — coupe-circuit global, immédiat, sans aucun
   état ajouté, mais il invalide **tous** les jetons en cours, y compris ceux du palier de base. À
   réserver à l'incident ; c'est la réponse à « un jeton a fuité et on ne sait pas lequel ».
+
+**Amendement du 2026-10-28 (#650, R1b de la relecture de « Mes connexions MCP », précisé par S1 de la seconde
+relecture) — le risque est réduit : un jeton ouvert avant le dernier changement de mot de passe du compte est
+refusé, jugé sur la version des identifiants qu'il porte.** Le JWT reste non
+révocable *individuellement* — `POST /api/logout` n'écrit toujours aucun état, un jeton copié avant la
+déconnexion reste valable jusqu'à son échéance, et la clé de signature reste le coupe-circuit global —,
+mais il ne survit plus au mot de passe qu'il a prouvé. C'est la remédiation d'un cookie volé : la personne
+(ou un `ROLE_SUPER`, `PUT /api/backoffice/users/{id}/password`, ou le lien d'invitation qui remplace ou pose
+un mot de passe) change le mot de passe, et **toute requête suivante portant un cookie ouvert avant le
+changement reçoit un 401** — sur toute route de l'API authentifiée par le cookie qui exige un rôle, pas seulement au
+consentement MCP où la règle est née (R1) ; une route publique sert la session close comme l'anonyme et l'audite
+(amendement du 2026-10-29, R35). Le premier 401 efface les deux cookies d'authentification, comme la déconnexion :
+un cookie mort resterait dans le navigateur (l'amendement du 2026-10-29 étend cet effacement à tout cookie refusé par
+une route protégée).
+
+**Le mécanisme : une version des identifiants, pas une date** (S1 de la seconde relecture, décision de
+l'auteur du 2026-10-28). La première forme (R1/R1b) comparait l'`iat` du JWT à
+`cpg_user.credentials_changed_at` (colonne ajoutée puis retirée, `Version20261028200000`, dans le même déploiement : elle n'a jamais été livrée). Elle avait deux défauts : une connexion qui a lu l'**ancien** hachage
+(sans verrou, `UserCheckerListener`), vérifié le bcrypt (~270 ms) puis signé son JWT une seconde après la date
+du changement — lue avant son COMMIT, tronquée à la seconde — passait, et obtenait même une connexion MCP de
+trente jours ; et un décalage d'horloge entre pods refusait à tort une reconnexion légitime. Désormais :
+
+- **`cpg_user.credentials_version`** (`INT NOT NULL DEFAULT 0`) est avancée d'un cran par
+  `CpgUser::replacePassword()` — les deux écrivains d'un changement, `CpgUserAdministrator::changePassword()` et
+  `PasswordSetupService::activate()`, dans la fermeture du verrou du compte (l'incrément en mémoire est sûr
+  sur l'instance relue `FOR UPDATE`) —, **jamais** par `upgradePassword()` (le re-hachage garde le même
+  secret) ni à la création du compte ;
+- **le JWT en porte une copie, posée à sa création** (revendication `cv`, écouteur Lexik `JWT_CREATED`
+  `CredentialsVersionClaimListener`) depuis le `CpgUser` dont le hachage vient d'être vérifié — jamais relue en
+  base : c'est ce qui ferme la course, la connexion qui a lu l'ancien hachage porte l'ancienne version quel que
+  soit l'instant où son jeton est signé. L'accès de base émet un jeton sans compte, donc sans revendication ;
+- **chaque requête compare par égalité** la revendication à la version du compte rechargé
+  (`CpgUser::claimsAStaleCredentialsVersion()`), sur le firewall `api` seul
+  (`SessionBeforePasswordChangeRefusalListener`) et, en défense en profondeur, au consentement MCP. Une
+  revendication **absente vaut 0** : un jeton émis avant le déploiement reste servi tant que le mot de passe n'a
+  pas changé (sinon chaque session ouverte au déploiement sauterait) et est refusé dès qu'il a changé. Une
+  revendication présente qui n'est pas un entier est refusée.
+
+Pourquoi cela ne rouvre pas le refus d'une liste de révocation (« un état serveur consulté à chaque
+requête »). Rien n'est ajouté à lire : le compte est déjà rechargé en base à chaque requête authentifiée
+(`cpg_users`), la colonne est sur cette ligne, et la revendication est dans le payload que Lexik vient de
+décoder. La comparaison se fait sur le passeport, sans requête SQL ni seconde vérification de signature, et
+jamais pour un compte dont le mot de passe n'a pas changé. Écartés : un `jti` révoqué en base (la lecture par
+requête que l'ADR refuse), un authentificateur Lexik décoré (recopier une classe du vendor),
+`JWTAuthenticatedEvent` (émis après la création du jeton, pour l'enrichir), un `UserChecker` (il ne reçoit
+jamais le payload) et, pour la décision elle-même, la comparaison de dates (les deux défauts ci-dessus).
+
+Ce que cela ne ferme pas, et qui reste accepté : la **déconnexion** (elle ne change aucun mot de passe) ;
+un cookie volé d'un compte dont personne ne change le mot de passe. La limite de « la même seconde », refusée
+dans les deux sens par la forme à date, a **disparu** : se reconnecter aussitôt après un changement est servi.
+Ne sont pas concernés l'accès de base (un `BaseAccessUser` reconstruit du payload, sans compte donc sans mot
+de passe) ni le jeton d'une connexion MCP (opaque, relu en base, déjà révoqué par le changement de mot de
+passe). Aucun JWT n'est rafraîchi par le site : un rafraîchissement ajouté un jour devra reporter la
+revendication `cv` d'origine (celle du jeton rafraîchi, jamais une relecture de la version courante, qui
+absoudrait un jeton volé) et l'instant d'authentification d'origine dans une revendication à lui. Les
+conditions qui rouvrent la décision (ci-dessus) sont inchangées.
+
+**Amendement du 2026-10-29 (#748, F1, décision de l'auteur) — `BEARER` et `XSRF-TOKEN` sont des cookies de
+session, et tout cookie refusé est effacé par son premier 401.** Les faits : `set_cookies.BEARER.lifetime` vaut
+désormais `0` (Lexik n'écrit alors ni `Expires` ni `Max-Age`) et `AuthCookieFactory::bearer()` et `xsrf()` n'acceptent
+plus d'échéance, au login comme à l'accès de base ; le JWT garde son `exp` — `token_ttl` (3600) ou les 900 secondes de
+l'accès de base, inchangés. Ce que cela change : le risque « navigateur fermé » — un cookie qui survit à la
+fermeture du navigateur, donc une session lisible **et inscriptible** par la personne suivante sur la machine —
+**disparaît, sauf navigateur qui restaure la session** (Chrome « Continuer là où vous en étiez », Firefox
+« Restaurer la session »), où les cookies de session reviennent avec la session : limite acceptée, le jeton ne vit de
+toute façon pas au-delà de son `exp`. Un `XSRF-TOKEN` de session et un `BEARER` de session meurent ensemble : la
+boucle « session finie » que produisait un `XSRF-TOKEN` jeté pendant que le `BEARER` survivait (#748, CR3) n'a plus
+lieu d'être.
+
+La contrepartie est écrite dans le code : le cookie n'expire plus avec le JWT, et Lexik authentifie dès qu'un `BEARER`
+est présent, quelle que soit la route (`JWTAuthenticator::supports()`). Un cookie refusé — JWT expiré, JWT invalide,
+session antérieure au changement de mot de passe (amendement précédent) — resterait jusqu'à la fermeture du navigateur.
+**Sur une route qui exige un rôle, son premier 401 efface donc les deux cookies** (`StaleSessionCookiesClearingListener`,
+`JWT_EXPIRED` et `JWT_INVALID`, par les attributs exacts de la pose) : la requête suivante est anonyme et servie.
+**Sur une route publique, rien de tel : elle sert l'anonyme et ne touche pas au cookie** (décision de l'auteur du
+2026-10-29, R35, qui remplace `credentials: 'omit'` (R23) et le rejeu d'« Accès instantané » (R24)) :
+`PublicRouteIgnoresRefusedSessionListener`, un écouteur de `LoginFailureEvent` sur le seul dispatcher du firewall `api`,
+remplace la réponse 401 de Lexik par `null` quand l'`AccessMap` — la source de vérité que lit l'`AccessListener`, sans
+seconde liste de ce qui est public — ne demande rien pour la requête. Une route protégée garde son 401 et l'effacement ;
+l'invariant n° 8 de `ApiRouteExposureTest` pince, sur chaque route et chaque méthode, qu'un `BEARER` refusé ne donne
+jamais un autre statut que l'anonyme. Une session antérieure au changement de mot de passe présentée à une route
+publique est servie comme l'anonyme — rien de plus ne lui est donné — et reste auditée à chaque requête. **Limite
+acceptée** : l'échéance d'un JWT de **login** n'est pas exposée au frontend, donc la première requête authentifiée qui suit
+son expiration prend le 401 (une lecture : 401 ; une écriture : 401, puis, cookies effacés, le 403 sans jeton du CSRF) et
+le frontend le lit comme une session finie ; le SPA lit `GET /api/me` à chaque chargement, ce qui fait tomber un cookie mort
+dès le premier. L'accès de base expire côté frontend sur l'horloge du poste, un effet d'affichage sans appel réseau.
+**Deuxième limite acceptée (CR3-2)** : l'effacement vise un nom de cookie, pas la valeur envoyée ; le serveur ne sait pas
+qu'un cookie plus neuf a été posé après l'envoi de la requête, et un `Set-Cookie` n'est jamais conditionnel : la réponse 401
+tardive d'une requête authentifiée encore en vol avec un cookie mort efface alors les cookies neufs (fenêtre d'un
+aller-retour ; la suite se répare d'elle-même par la reconnexion) — plus étroite depuis R35, puisqu'une lecture publique
+n'efface plus rien. **Tolérance d'horloge** : `clock_skew` vaut 5
+secondes (`iat` et `exp`), pour qu'un écart d'horloge entre deux pods ne devienne pas un 401 qui efface la session. Ce
+que cela ne change pas : un jeton copié reste valable jusqu'à son `exp`
+(`POST /api/logout` n'écrit toujours aucun état), la clé de signature reste le coupe-circuit global, et les
+conditions qui rouvrent la décision (ci-dessus) sont inchangées. Une session ouverte avant le déploiement garde ses
+cookies persistants, une heure au plus.
+
+**Amendement du 2026-11-29 (#732) — un JWT de session ne sert que le compte qui l'a obtenu.** Le fait : le
+fournisseur d'utilisateurs du firewall `api` recharge le compte **par nom d'utilisateur** (`user_id_claim` n'est pas
+réglé dans `lexik_jwt_authentication.yaml`, le JWT porte `username`). Le JWT d'un compte supprimé — par un `ROLE_SUPER`,
+ou par la purge d'une invitation en attente — servait donc, pendant le reste de son `token_ttl` (3600 secondes), le
+compte recréé sous le même nom (`app:user:create`, ou la réinvitation de la même adresse, dont le nom est dérivé),
+avec les rôles du nouveau compte : les deux versions des identifiants valent 0, la revendication `cv` (amendement du
+2026-10-28) ne les distingue pas. Désormais :
+
+- **le JWT porte l'identifiant de son compte**, sous la revendication `aid` (l'UUID, forme RFC 4122), posée à sa
+  création par `CredentialsVersionClaimListener` depuis le `CpgUser` dont le mot de passe vient d'être vérifié, jamais
+  relue en base. Pas `sub` : un lecteur la prendrait pour l'identifiant par lequel le fournisseur charge le compte, qui
+  reste le nom d'utilisateur. L'accès de base émet un jeton sans compte, donc sans revendication ;
+- **chaque requête compare** cette revendication à l'identifiant du compte rechargé
+  (`CpgUser::claimsAnotherAccount()`), sur le firewall `api` seul (`SessionOfAnotherAccountRefusalListener`, priorité
+  300 : au-dessus de `UserCheckerListener` (256) et du jugement de `cv` (128), qui n'a pas de sens sur un autre
+  compte). Le compte n'est pas chargé par `UserProviderListener` (2048 et 1024), qui ne fait rien pour un JWT : le
+  `UserBadge` de Lexik porte son propre chargeur, appelé au premier `getUser()` du passeport, celui de cet écouteur ;
+  un compte supprimé échoue donc au même point qu'un compte recréé. Aucun `user_checker` n'est configuré aujourd'hui,
+  mais un futur `UserChecker` qui refuserait un compte désactivé ou verrouillé ne doit jamais répondre avant le
+  contrôle d'identité : sa réponse dirait quelque chose du compte recréé. Le
+  consentement MCP, qui passe par ce firewall, est couvert. Rien n'est ajouté à lire : le passeport porte déjà le
+  payload et le compte, comme pour `cv` ;
+- **une revendication absente est servie** : un jeton émis avant le déploiement n'en porte pas, et le refuser ferait
+  sauter chaque session ouverte à ce moment. La tolérance a une borne : l'arrêt du dernier pod d'avant
+  #732 (un déploiement progressif, ou un `rollout undo`, peut encore signer des jetons sans `aid`), puis `token_ttl`
+  (3600) + `clock_skew` (5). Les jetons de `lexik:jwt:generate-token` générés après le déploiement passent par
+  `JWT_CREATED` et portent `cv` et `aid` ; un jeton généré par cette commande sur un pod d'avant #732 n'a pas `aid`, et
+  avec `--ttl 0` pas d'`exp` non plus : la borne ne l'atteint pas, il reste servi jusqu'à ce que le suivi #784 retire
+  cette tolérance. Une revendication présente
+  qui n'est pas une chaîne est refusée ;
+- **le refus est indiscernable d'un compte supprimé** : même statut, même corps
+  (`{"code":401,"message":"Invalid credentials."}`), et le 401 d'une route protégée efface les deux cookies
+  (amendement du 2026-10-29) ; une route publique sert l'anonyme. Aucun oracle « ce nom existe de nouveau ». Pour le
+  compte supprimé, ce corps est celui que rend `AuthenticatorManager` tant que `expose_security_errors` vaut `none`
+  (il masque la `UserNotFoundException`), valeur désormais épinglée en tête de `security.yaml` pour tous les
+  environnements : avec `all`, le compte supprimé répondrait « Username could not be found. » ; `account_status` garde
+  la `UserNotFoundException` masquée et ne démasque que les `AccountStatusException`, qui rendraient leur message. Le
+  refus d'un autre compte n'est pas masqué : son exception rend le même message par son `getMessageKey()`. Ni cette
+  valeur ni ce message ne se changent sans relire #732. Un écart de temps subsiste : un compte supprimé échoue au
+  chargement, un compte recréé poursuit par la comparaison et l'écriture synchrone de la ligne d'audit, de l'ordre
+  d'une ligne de journal, non mesuré. Accepté : il faut déjà détenir un JWT signé de l'ancien compte, et la gigue
+  réseau le noie. Chaque refus est audité (`session-refused-for-another-account` : les deux identifiants, jamais le jeton ni le nom d'utilisateur).
+
+Ce que cela ne change pas : `POST /api/logout` n'écrit toujours aucun état, et **le risque accepté ci-dessus reste** — un
+jeton copié avant la déconnexion reste valable jusqu'à son `exp`, la clé de signature reste le coupe-circuit global, et
+les conditions qui rouvrent la décision sont inchangées. Ce qui disparaît est un cas précis : un compte supprimé (par
+exemple parce que compromis) puis recréé dans l'heure ne revit plus sous les anciens jetons. Un rafraîchissement de JWT
+ajouté un jour devra reporter l'`aid` d'origine, comme le `cv` d'origine. Écarté : régler `user_id_claim` sur l'UUID, ce
+qui oblige `getUserIdentifier()` à rendre l'UUID et touche `json_login`, le fournisseur en chaîne et l'accès de base.
 
 ## Alternatives écartées
 

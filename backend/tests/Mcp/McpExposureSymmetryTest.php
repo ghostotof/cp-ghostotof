@@ -7,7 +7,9 @@ namespace App\Tests\Mcp;
 use ApiPlatform\Metadata\Exception\OperationNotFoundException;
 use ApiPlatform\Metadata\HttpOperation;
 use ApiPlatform\Metadata\Resource\Factory\ResourceMetadataCollectionFactoryInterface;
+use App\Mcp\Application\NominativeCorpusReaderInterface;
 use App\Mcp\Application\RoutePayloadReaderInterface;
+use App\Mcp\Connection\Application\BearerChallenge;
 use App\Mcp\Presentation\Tool\AccessTier;
 use App\Mcp\Presentation\Tool\BackedByRoute;
 use App\Portfolio\Contribution\Presentation\ApiResource\ContributionResource;
@@ -79,6 +81,9 @@ final class McpExposureSymmetryTest extends KernelTestCase
         'POST /api/login_check' => 'Parcours d\'authentification : aucun contenu.',
         'POST /api/logout' => 'Parcours : expire les cookies, aucun contenu.',
         'GET|POST|DELETE|OPTIONS /api/mcp' => 'Le serveur MCP lui-même.',
+        'GET /api/oauth/authorize' => 'Parcours OAuth de la connexion MCP (#647) : valide une demande d\'autorisation et redirige, aucun contenu.',
+        'POST /api/oauth/token' => 'Parcours OAuth de la connexion MCP (#647) : échange un code ou un rafraîchissement contre des jetons, aucun contenu.',
+        'POST /api/oauth/revoke' => 'Parcours OAuth de la connexion MCP (#647) : révoque un jeton (RFC 7009), aucun contenu.',
 
         // --- Infrastructure API Platform : aucune donnée métier.
         'GET|HEAD /api/docs.{_format}' => 'Schéma OpenAPI, désactivé en préprod et en prod (when@prod).',
@@ -100,7 +105,10 @@ final class McpExposureSymmetryTest extends KernelTestCase
      */
     public const array TOOLS_WITHOUT_ROUTE = [
         'get_contact_info' => ['Adresse de la page publique du formulaire de contact (palier anonyme) : la route /api/contact est une écriture.', ['string']],
-        'get_nominative_corpus' => ['Corpus nominatif (palier de confiance, connexion MCP) : ses sources sont celles que CorpusSourcesTest fixe. Aucune dépendance en phase 1 : rien du corpus ne peut passer.', []],
+        'get_nominative_corpus' => [
+            'Corpus nominatif (palier de confiance, connexion MCP, #648) : ses sources sont celles que CorpusSourcesTest fixe, rendues par le renderer de l\'assistant de parcours. L\'outil délègue l\'accès, le rendu et l\'audit à NominativeCorpusReaderInterface, qui lit l\'identité par Security seulement (ADR 0006 D4) ; refusé, l\'erreur d\'outil et son défi (BearerChallenge).',
+            [NominativeCorpusReaderInterface::class, BearerChallenge::class],
+        ],
     ];
 
     /**
