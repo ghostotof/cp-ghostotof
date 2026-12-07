@@ -64,7 +64,7 @@ jobs:
     timeout-minutes: 15 # habituel ~2 min, démarrage de RabbitMQ compris (#479)
     services:
       database:
-        image: postgres:18.6-alpine # celle de la prod : verify.sql compare le texte des définitions (#611), tools/tests/postgres-image-pins.test.sh
+        image: postgres:18.7-alpine # celle de la prod : verify.sql compare le texte des définitions (#611), tools/tests/postgres-image-pins.test.sh
         env:
           POSTGRES_DB: cp_ghostotof
           POSTGRES_USER: app
