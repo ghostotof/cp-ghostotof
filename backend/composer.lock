@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e98117b009be08feb5508469aaef13b0",
+    "content-hash": "5a87d87876e33977c5ca36cc3c8d7b39",
     "packages": [
         {
             "name": "api-platform/doctrine-common",
@@ -12243,16 +12243,16 @@
         },
         {
             "name": "psalm/phar",
-            "version": "6.20.9",
+            "version": "7.28.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/psalm/phar.git",
-                "reference": "a0465306a64e7a77789329cc6d79dea6e1ec84bf"
+                "reference": "7fb8bdff5d870eacb8452f249d2af524d6bf0b85"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/psalm/phar/zipball/a0465306a64e7a77789329cc6d79dea6e1ec84bf",
-                "reference": "a0465306a64e7a77789329cc6d79dea6e1ec84bf",
+                "url": "https://api.github.com/repos/psalm/phar/zipball/7fb8bdff5d870eacb8452f249d2af524d6bf0b85",
+                "reference": "7fb8bdff5d870eacb8452f249d2af524d6bf0b85",
                 "shasum": ""
             },
             "require": {
@@ -12272,9 +12272,9 @@
             "description": "Composer-based Psalm Phar",
             "support": {
                 "issues": "https://github.com/psalm/phar/issues",
-                "source": "https://github.com/psalm/phar/tree/6.20.9"
+                "source": "https://github.com/psalm/phar/tree/7.28.0"
             },
-            "time": "2026-11-05T00:45:46+00:00"
+            "time": "2026-12-05T00:48:48+00:00"
         },
         {
             "name": "rector/rector",
